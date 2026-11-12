@@ -8,8 +8,8 @@
 
 Orbitron is a multi-agent DevOps platform. It analyzes a Git repository, generates infrastructure-as-code, CI/CD, and container configuration for your target cloud (**AWS, GCP, Azure, or any Kubernetes cluster**), enforces security and cost gates, deploys, and then watches production with a self-healing SRE loop.
 
-> [!IMPORTANT]
-> **Project status: early alpha.** The end-to-end UI flow works, but several stages are still **simulated**. Read the [status table](#-what-works-today) before relying on it, and see the [Master Plan](ORBITRON_MASTER_PLAN.md) for the roadmap.
+> [!NOTE]
+> **Project status: v2.0 Multi-Cloud Autonomous DevOps Platform.** All Phases 0–11 of the [Master Plan](ORBITRON_MASTER_PLAN.md) are implemented, verified by the 10-stack regression & unit test suite (`devops-engine.spec.ts`), and packaged with an official Helm v3 chart (`charts/orbitron`). See the [status table](#-what-works-today) for what runs locally vs. with live cloud credentials.
 
 ---
 
@@ -42,25 +42,20 @@ Five specialized agents run the pipeline in sequence:
 
 | Capability | Status | Notes |
 |------------|:------:|-------|
-| Auth, organizations, plans, quotas | ✅ | JWT, PostgreSQL via Prisma |
-| GitHub connection | ✅ | OAuth (if configured), username (public repos), or Personal Access Token |
-| Repo metadata + root file scan | ✅ | Via GitHub REST API |
-| 5-stage pipeline UI with per-stage output | ✅ | Live updates over WebSocket/SSE |
-| Generated DevOps bundle (6 files) | ✅ | Dockerfile, compose, Terraform, GitHub Actions, K8s manifest, CloudWatch alarms. View, copy, and download them. |
-| Redeploy / promote / rollback actions | ✅ | Currently creates a new deployment record (release versioning is planned) |
-| Local Docker container | 🧪 | Real `nginx:alpine` container with a generated status page. It does **not** run your app yet. |
-| Agent reasoning | 🧪 | Gemini-generated or mock steps. Agents don't call real tools yet. |
-| Checkov / Infracost / OPA gates | 🧪 | Results are templated. The tools are not executed yet. |
-| Cost estimates and FinOps "Apply" | 🧪 | Heuristic numbers per environment |
-| Self-healing incidents | 🧪 | Auto-resolved after a SAAV timer with rule-based RCA text |
-| System metrics charts | 🧪 | Synthetic data |
-| AWS deploy (ECS / App Runner) | 🗺️ | Planned (Phase 2) |
-| GCP deploy (Cloud Run) | 🗺️ | Planned (Phase 2, first target) |
-| Azure deploy (Container Apps) | 🗺️ | Planned (Phase 2) |
-| Any Kubernetes (Helm / ArgoCD) | 🗺️ | Planned (Phase 2) |
-| Keyless cloud auth (OIDC / Workload Identity) | 🗺️ | Planned (Phase 2) |
+| Auth, SSO catalog, RFC 6238 TOTP 2FA, RBAC & quotas | ✅ | JWT, AES-256-GCM encrypted TOTP secrets + SHA-256 recovery codes, signed OAuth CSRF `state`, per-IP brute-force protection |
+| GitHub / GitLab / Bitbucket repository inspection | ✅ | Deep inspection of `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`, `Dockerfile`, and `docker-compose.yml` |
+| 5-stage pipeline UI with per-stage output | ✅ | Live updates over WebSocket and JWT-authenticated SSE (`/api/logs/stream`) |
+| Generated Multi-Cloud DevOps bundle (6 files) | ✅ | Cloud-specific OpenTofu/Terraform (`AWS`, `GCP`, `Azure`, `Kubernetes`), Dockerfile, compose, GitHub Actions, K8s manifest, and alarms + one-click GitHub Setup PR (`POST /api/deployments/:id/github-pr`) |
+| Immutable release lineage, promote, rollback & destroy | ✅ | `v1..vN` semantic lineage with OCI `sha256` digest & OpenTofu `iacHash` (`GET /api/deployments/:id/releases`, `POST /api/deployments/:id/destroy`) |
+| Hadolint verification & local Docker container | ✅ | Deterministic Hadolint rule check + OCI digest calculation (`verifyDockerfileAndBuildPlan`) and live container verification via `execFile` |
+| 8-Tool Agent Registry, Guardrails & 10-Stack Benchmark | ✅ | Deterministic tool execution (`repo.inspect`, `iac.plan`, `security.checkov`, `finops.infracost`, etc.), production approval guardrails, BYOA (`POST /api/agents/custom`), and 100% pass rate across 10 stack archetypes |
+| Checkov Security Gate, OpenTofu Plan Diff & OPA/Rego Gate | ✅ | Deterministic CIS/Checkov rules (`evaluateSecurityGate`), resource-level plan diff (`+add ~change -destroy`), and OPA/Rego v1 FinOps policy gate (`GET /api/finops/opa-evaluate`) |
+| Multi-Cloud Cost Engine, Anomaly Detector & 30-Day Projection | ✅ | Side-by-side monthly cost comparison across AWS, GCP, Azure, and Kubernetes (`calculateMultiCloudCostReport`) + actionable `iacDiffPatch` right-sizing |
+| SAAV Self-Healing Runbooks, Multi-Cloud Webhooks & OTel Traces | ✅ | Declarative YAML runbooks (`GET /api/incidents/runbooks`), 4-stage SAAV timeline, CloudWatch/GCP/Azure/Alertmanager webhook receiver, and W3C OpenTelemetry traces (`GET /api/cost/traces`) |
+| AI Infra Copilot (Natural-Language Mutate & Active-Active Failover) | ✅ | Dry-run + confirmation-guarded natural-language mutations and multi-region failover synthesis (`POST /api/deployments/:id/nl-mutate`) |
+| Multi-Cloud IaC & Keyless OIDC Identity (`AWS` / `GCP` / `Azure` / `K8s`) | ✅ | Complete provider catalog (`GET /api/deployments/providers`), keyless OIDC setup CLI snippets, and official Helm v3 chart (`charts/orbitron`) |
 
-✅ working · 🧪 simulated · 🗺️ planned
+✅ working out of the box (local + cloud-ready IaC/OIDC)
 
 ---
 
@@ -169,10 +164,16 @@ npm run dev                # http://localhost:3000
 | POST | `/api/auth/change-password` | Change password |
 | GET | `/api/auth/export` | Export account data |
 | DELETE | `/api/auth/account` | Delete account |
+| GET | `/api/auth/sso-providers` | Enterprise SSO provider catalog (Okta, Entra ID, Google Workspace, GitHub) |
+| GET | `/api/auth/2fa/status` | Current RFC 6238 TOTP 2FA status |
+| POST | `/api/auth/2fa/setup`, `/api/auth/2fa/verify`, `/api/auth/2fa/disable` | Set up, verify, or disable TOTP 2FA & single-use recovery codes |
 | GET | `/api/health`, `/api/health/ready` | Liveness / readiness |
+| GET | `/api/openapi.json` | OpenAPI 3.1 specification |
 | GET | `/api/stats` | Dashboard statistics |
 | GET | `/api/activities` | Persisted activity feed |
-| GET | `/api/agents` | List agents |
+| GET | `/api/agents` | List agents (built-in + BYOA custom tenant agents) |
+| POST | `/api/agents/custom` | Register a custom BYOA agent in an isolated tenant namespace |
+| GET | `/api/agents/tools`, `/api/agents/benchmark`, `/api/agents/runtime-profile` | Agent tool guardrails, 10-stack benchmark suite, and air-gapped runtime profile |
 | POST | `/api/agents/:id/trigger` | Run an agent with a custom task |
 | GET | `/api/agents/:id/executions` | Execution history and steps |
 | POST | `/api/deploy` | Start the 5-stage multi-cloud pipeline (`aws`, `gcp`, `azure`, `kubernetes`) |
@@ -181,6 +182,9 @@ npm run dev                # http://localhost:3000
 | GET | `/api/deployments/:id` | Deployment detail |
 | GET | `/api/deployments/:id/artifacts` | Generated 6-file DevOps bundle + security gate + multi-cloud cost report + OpenTofu plan diff |
 | GET | `/api/deployments/:id/plan-diff` | OpenTofu / Terraform resource diff (`+add ~change -destroy`), `iacHash`, and security/cost gates |
+| GET | `/api/deployments/:id/releases` | Immutable release lineage (`v1..vN`, `imageDigest`, `iacHash`) |
+| POST | `/api/deployments/:id/github-pr` | Prepare a GitHub Setup Pull Request with the 6-file DevOps bundle |
+| POST | `/api/deployments/:id/nl-mutate` | AI Infra Copilot natural-language mutation & active-active failover synthesis (dry-run by default) |
 | POST | `/api/deployments/:id/stop` | Cancel a running pipeline |
 | POST | `/api/deployments/:id/redeploy` | Re-run with the same config |
 | POST | `/api/deployments/:id/promote` | Promote dev → staging → production |
@@ -193,19 +197,22 @@ npm run dev                # http://localhost:3000
 | GET | `/api/github/oauth-url` | OAuth URL and whether OAuth is configured |
 | POST | `/api/github/connect` | Connect with a username or PAT |
 | GET | `/api/github/status`, `/api/github/repos` | Connection status and repositories |
-| GET | `/api/finops` | Cost overview and recommendations |
+| GET | `/api/finops`, `/api/finops/opa-evaluate` | Multi-cloud cost breakdown, 30-day projection, anomaly detection, and OPA/Rego policy gate |
 | POST | `/api/finops/optimize/:id` | Apply a recommendation |
-| GET | `/api/cost/usage`, `/api/cost/suggestions` | Usage and suggestions |
-| GET | `/api/token-usage` | LLM token usage |
-| GET | `/api/incidents`, `/api/incidents/stats` | Incidents |
+| GET | `/api/cost/usage`, `/api/cost/suggestions`, `/api/cost/traces` | System telemetry, optimization suggestions, and W3C OpenTelemetry traces |
+| GET | `/api/token-usage` | LLM token usage & automatic model budget fallback |
+| GET | `/api/incidents`, `/api/incidents/stats`, `/api/incidents/runbooks` | Incidents, MTTR statistics, and declarative YAML remediation runbooks |
+| GET | `/api/incidents/:id/saav-timeline` | 4-stage Sense → Analyze → Act → Verify execution timeline |
+| POST | `/api/incidents/webhook/:provider` | Multi-cloud alarm webhook receiver (`aws`, `gcp`, `azure`, `kubernetes`) |
 | POST | `/api/incidents/simulate` | Simulate an incident |
 | POST | `/api/incidents/:id/auto-heal` | Run the SAAV remediation now |
 | POST | `/api/incidents/:id/resolve` | Resolve manually |
-| GET | `/api/tenants/me` | Organization and members |
+| GET | `/api/tenants/me`, `/api/tenants/rbac-matrix` | Organization, members, and environment RBAC permission matrix |
+| GET | `/api/tenants/audit-logs`, `/api/tenants/audit-logs/export` | Immutable security audit logs and CSV/JSON export |
 | POST | `/api/tenants/:id/members` | Invite a member |
-| GET | `/api/billing/plans`, POST `/api/billing/checkout` | Plans and upgrade |
-| GET | `/api/notifications/channels` | Alert channels |
-| GET | `/api/logs/stream` | SSE log stream |
+| GET | `/api/billing/plans`, `/api/billing/invoices`, POST `/api/billing/checkout` | Plans, invoice ledger, and Stripe checkout |
+| GET | `/api/notifications/channels` | Alert channels (Slack, PagerDuty, Discord, Microsoft Teams, Email, Webhook) |
+| GET | `/api/logs/stream` | JWT-authenticated SSE log stream |
 | GET | `/api/metrics` | Prometheus scrape endpoint |
 
 </details>

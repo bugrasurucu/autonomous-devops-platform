@@ -65,12 +65,16 @@ export function signOAuthState(userId: string, secret: string, ttlMs = 10 * 60 *
  */
 export function verifyOAuthState(stateToken: string, secret: string): string | null {
     try {
+        if (!stateToken || typeof stateToken !== 'string') return null;
         const decoded = Buffer.from(stateToken, 'base64url').toString('utf8');
+        if (Buffer.from(decoded, 'utf8').toString('base64url') !== stateToken) {
+            return null;
+        }
         const parts = decoded.split('.');
         if (parts.length !== 4) return null;
         const [userId, expStr, nonce, providedSig] = parts;
         const exp = Number(expStr);
-        if (!userId || Number.isNaN(exp) || Date.now() > exp) {
+        if (!userId || Number.isNaN(exp) || Date.now() > exp || !/^[0-9a-f]{64}$/i.test(providedSig)) {
             return null;
         }
         const payload = `${userId}.${expStr}.${nonce}`;

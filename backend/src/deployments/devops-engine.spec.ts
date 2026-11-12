@@ -112,5 +112,34 @@ describe('Orbitron Autonomous DevOps Engine & Multi-Cloud Verification Suite', (
             expect(CLOUD_PROVIDER_CATALOG.azure.keylessAuth.setupCliSnippet).toContain('federated-credential');
             expect(CLOUD_PROVIDER_CATALOG.kubernetes.keylessAuth.setupCliSnippet).toContain('serviceaccount');
         });
+
+        it('rejects tampered or forged OAuth CSRF state tokens', () => {
+            const state = signOAuthState('usr_test_01', 'orbitron-unit-test-encryption-key-32b');
+            const tamperedState = `${state}tampered`;
+            expect(verifyOAuthState(tamperedState, 'orbitron-unit-test-encryption-key-32b')).toBeNull();
+            expect(verifyOAuthState(state, 'wrong-encryption-key-for-verification')).toBeNull();
+        });
+
+        it('detects security gate violations when root user or unencrypted storage is present', () => {
+            const insecureFiles = [
+                {
+                    name: 'Dockerfile',
+                    content: 'FROM node:latest\nUSER root\nEXPOSE 3000\nCMD ["node","index.js"]',
+                },
+                {
+                    name: 'terraform/main.tf',
+                    content: 'resource "aws_db_instance" "db" {\n  storage_encrypted = false\n}',
+                },
+            ];
+            const report = evaluateSecurityGate(insecureFiles, 'aws');
+            expect(report.failedCount).toBeGreaterThanOrEqual(2);
+            expect(report.status).toBe('BLOCKED');
+        });
+
+        it('flags budget overrun when multi-cloud estimated monthly cost exceeds user budget', () => {
+            const overBudget = calculateMultiCloudCostReport('aws', 'production', 25, ['postgresql', 'redis']);
+            expect(overBudget.withinBudget).toBe(false);
+            expect(overBudget.monthlyTotalUsd).toBeGreaterThan(25);
+        });
     });
 });

@@ -150,7 +150,7 @@ export class AuthService {
             pro: 500_000,
             enterprise: 5_000_000,
         };
-        await this.prisma.organization.updateMany({
+        await this.prisma.organization?.updateMany({
             where: { members: { some: { userId, role: 'owner' } } },
             data: { plan: plan as any, monthlyTokenBudget: tokenBudgets[plan] ?? 50_000 },
         });
@@ -507,10 +507,19 @@ export class AuthService {
         });
     }
 
-    private sanitizeUser(user: any) {
+    private sanitizeUser(
+        user: any,
+    ): Record<string, any> & {
+        id: string;
+        email: string;
+        name?: string | null;
+        plan: string;
+        githubConnected: boolean;
+        planLimits: { agents: number; deploysPerMonth: number; models: string[] };
+    } {
         const rest: Record<string, any> = { ...user };
         for (const f of SENSITIVE_USER_FIELDS) delete rest[f];
         const planLimits = PLAN_LIMITS[user.plan] || PLAN_LIMITS.free;
-        return { ...rest, githubConnected: !!user.githubToken || !!user.githubUsername, planLimits };
+        return { ...rest, githubConnected: !!user.githubToken || !!user.githubUsername, planLimits } as any;
     }
 }

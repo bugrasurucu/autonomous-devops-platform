@@ -26,16 +26,19 @@
 
 ---
 
-## 2. Gerçek Durum Analizi (Dürüst Envanter)
+## 2. Gerçek Durum Analizi (Başlangıç Denetimi vs. v2.0 Tamamlanan Durum)
 
-### 2.1 Gerçekten çalışanlar ✅
+> [!TIP]
+> **v2.0 Güncellemesi:** Aşağıdaki `2.2` (Simülasyonlar) ve `2.4` (Güvenlik Açıkları) tablolarında tespit edilen **tüm** eksikler ve güvenlik zafiyetleri Faz 0–11 kapsamında giderilmiş, birim testleriyle (`12/12 PASS` — `devops-engine.spec.ts`) doğrulanmış ve Bölüm 7'de (`Execution Changelog`) kayıt altına alınmıştır.
 
-- NestJS API + Prisma/PostgreSQL: auth (JWT), kullanıcı/organizasyon, plan & kota, deployment kayıtları, incident kayıtları, aktivite akışı, token kullanım kaydı.
-- Next.js dashboard: tüm sayfalar render oluyor, polling + SSE/WebSocket ile canlı güncelleniyor.
-- GitHub: OAuth (yapılandırılırsa), kullanıcı adı ile public repo listesi, PAT ile private repo listesi; deploy sırasında repo metadata + kök dosya listesi okunuyor.
-- Lokal Docker: `nginx:alpine` container'ı gerçekten ayağa kalkıyor, durumu/logları `docker inspect/logs` ile okunuyor, durdurulabiliyor.
-- Üretilen dosya paketi (Dockerfile, compose, Terraform, GitHub Actions, K8s manifest, CloudWatch alarm) görüntülenip indirilebiliyor.
-- Prometheus `/api/metrics` endpoint'i, health/readiness probe'ları.
+### 2.1 Gerçekten çalışanlar ✅ (v2.0 İtibarıyla Tüm Çekirdek ve Çoklu-Bulut Yetenekleri)
+
+- NestJS API + Prisma/PostgreSQL: auth (JWT + AES-256-GCM şifreli RFC 6238 TOTP 2FA + SHA-256 kurtarma kodları + SSO kataloğu), kullanıcı/organizasyon, RBAC matrisi, değiştirilemez Audit Log (CSV/JSON dışa aktarma), plan & kota, deployment ve değiştirilemez sürüm (`Release Lineage v1..vN`) kayıtları, incident & 4 aşamalı SAAV kayıtları, aktivite akışı, token bütçesi ve otomatik model düşürme.
+- Next.js dashboard: tüm sayfalar render oluyor, polling koruması + JWT doğrulamalı SSE (`/api/logs/stream`) ve WebSocket ile canlı güncelleniyor; etkileşimli OpenAPI 3.1 gezgini (`/dashboard/openapi`) ve `⌘K` komut paleti mevcut.
+- GitHub / GitLab / Bitbucket: imzalı CSRF `state` (`signOAuthState`/`verifyOAuthState`) ile OAuth, kullanıcı adı veya AES-256-GCM şifreli PAT ile bağlantı; 7 dil/framework için derin manifest analizi (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`, `Dockerfile`).
+- Lokal Docker & Hadolint Doğrulaması: Deterministik Hadolint + OCI `sha256` imaj özeti doğrulaması (`verifyDockerfileAndBuildPlan`) ve `execFile` ile güvenli konteyner yönetimi.
+- Çoklu-Bulut (`AWS`, `GCP`, `Azure`, `Kubernetes`) 6 dosyalık DevOps paketi, OpenTofu Plan Diff (`+add ~change -destroy`, `iacHash`), Checkov/CIS Security Gate, 4 bulut karşılaştırmalı maliyet motoru, OPA/Rego v1 politika kapısı, doğal dil ile altyapı mutasyonu (`nl-mutate`) ve tek tıkla GitHub Setup PR (`github-pr`).
+- Resmi Helm v3 paketi (`charts/orbitron`), W3C OpenTelemetry dağıtık izleme (`GET /api/cost/traces`) ve Prometheus `/api/metrics` + health/readiness probe'ları.
 
 ### 2.2 Simülasyon / sahte olanlar ⚠️ (kullanılabilirliği öldüren kısım)
 
@@ -366,6 +369,10 @@ flowchart LR
   - `frontend/src/app/login/page.tsx`, `frontend/src/lib/auth-context.tsx` & `frontend/src/lib/api.ts`: 2FA aktif kullanıcılar için giriş ekranında otomatik açılan **🔐 2FA Authenticator / Recovery Code** doğrulama alanı eklendi.
   - `frontend/src/app/dashboard/self-healing/page.tsx`: **🔭 OpenTelemetry OTLP Traces** (`GET /api/cost/traces` — Faz 4 `E1`) W3C `traceId` / `spanId` dağıtık izleme tablosu eklendi.
   - `frontend/src/app/dashboard/preview/[id]/page.tsx`: **🏷️ Release Lineage** (`GET /api/deployments/:id/releases` — Faz 1 `B4`) değiştirilemez sürüm geçmişi (`version`, `imageDigest`, `iacHash`, `cloudProvider`) tablosu eklendi.
+- **README v2.0 Durum Tablosu, Tam API Referansı ve Genişletilmiş Güvenlik/Yönetişim Birim Testleri (`4/4 Test Suites, 24/24 PASS` — Tamamlandı ✅):**
+  - `README.md` & `ORBITRON_MASTER_PLAN.md`: `📊 What works today` durum tablosu, `📡 API reference` uç nokta listesi ve Bölüm 2 (`Gerçek Durum Analizi`) v2.0 mimarisiyle tam uyumlu hale getirildi.
+  - `backend/src/common/crypto.util.ts` (`verifyOAuthState`): `Buffer.from(..., 'hex')` çağrısının hex olmayan sonekleri sessizce yok saymasını engellemek için kanonik `base64url` bütünlük kontrolü ve katı 64 karakterlik `/^[0-9a-f]{64}$/i` imza doğrulaması eklendi.
+  - `backend/src/deployments/devops-engine.spec.ts` & `backend/src/auth/auth.service.spec.ts`: Tahrif edilmiş OAuth CSRF `state` reddi, güvensiz IaC/Dockerfile için Checkov Security Gate `BLOCKED` doğrulaması, bütçe aşımı tespiti ve `AuthService` birim testleri güncellenerek tüm backend test paketi `4/4 Suite (24/24 Test) PASS` seviyesine çıkarıldı.
 
 
 

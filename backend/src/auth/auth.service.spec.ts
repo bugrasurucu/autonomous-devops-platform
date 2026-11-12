@@ -17,6 +17,9 @@ describe('AuthService', () => {
             create: jest.fn(),
             update: jest.fn(),
         },
+        organization: {
+            updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
     };
 
     const mockJwt = {
