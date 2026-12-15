@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
+import { AgentsService } from '../agents/agents.service';
 
 const SIMULATED_INCIDENTS = [
     { title: 'CPU spike detected on api-service', description: 'CPU usage exceeded 95% threshold for 5 consecutive minutes. Auto-scaling triggered.', severity: 'critical' },
@@ -9,7 +10,7 @@ const SIMULATED_INCIDENTS = [
     { title: 'Increased error rate on /api/deploy', description: '502 Bad Gateway errors at 12% of requests. Upstream timeout from kagent bridge.', severity: 'high' },
     { title: 'SSL certificate expiring soon', description: 'TLS certificate for api.orbitron.dev expires in 7 days. Auto-renewal may have failed.', severity: 'medium' },
     { title: 'Disk I/O saturation on db-primary', description: 'Disk utilization at 97%. Write throughput degraded. Consider adding read replicas.', severity: 'high' },
-    { title: 'RabbitMQ queue depth spike', description: 'agent-tasks queue depth reached 10,000 messages. Consumer lag increasing.', severity: 'medium' },
+    { title: 'Redis queue depth spike', description: 'Redis job queue depth reached 10,000 pending tasks. Consumer lag increasing.', severity: 'medium' },
 ];
 
 @Injectable()
@@ -17,6 +18,7 @@ export class IncidentsService {
     constructor(
         private prisma: PrismaService,
         private eventEmitter: EventEmitter2,
+        private agentsService: AgentsService,
     ) { }
 
     async findAll(userId: string, limit = 20) {
@@ -46,51 +48,87 @@ export class IncidentsService {
             severity: incident.severity,
         });
 
-        // Also emit for SSE log stream & SRE Agent auto-remediation
-        this.eventEmitter.emit('agent.trigger', {
-            userId,
-            agentId: 'sre-agent',
-            task: `Responding to ${incident.severity} incident: ${incident.title}`,
-        });
-
         this.eventEmitter.emit('activity.new', {
             userId,
-            text: `🚨 Incident detected [${incident.severity?.toUpperCase()}]: ${incident.title} — SRE SAAV loop initiated`,
+            text: `🚨 Incident detected [${incident.severity?.toUpperCase()}]: ${incident.title} — SRE Agent SAAV loop initiated`,
             color: '#f87171',
             type: 'incident_created',
             agentId: 'sre-agent',
         });
 
-        // Autonomous SAAV Self-Healing: automatically remediate after SAAV cycle completes (~8s)
+        // Autonomous SAAV Self-Healing: executes SRE Agent runbook after short telemetry window (~5s)
         this.scheduleAutonomousRemediation(userId, incident.id, incident.title, incident.severity);
 
         return incident;
     }
 
+    private matchRunbookForIncident(title: string) {
+        const lower = (title || '').toLowerCase();
+        const runbooks = this.getRemediationRunbooks();
+        if (lower.includes('cpu')) return runbooks[0];
+        if (lower.includes('memory') || lower.includes('leak')) return runbooks[1];
+        if (lower.includes('502') || lower.includes('error') || lower.includes('timeout')) return runbooks[2];
+        return runbooks[3];
+    }
+
     private buildRemediationSummary(title: string, severity: string): string {
         const lower = title.toLowerCase();
         if (lower.includes('cpu')) {
-            return 'SAAV Auto-Healed: Scaled ECS Fargate desiredCount 2 → 4 tasks & enabled target tracking policy [MTTR: 8s]';
+            return 'SAAV Auto-Healed: Scaled ECS Fargate desiredCount 2 → 4 tasks & enabled target tracking policy';
         }
         if (lower.includes('memory') || lower.includes('leak')) {
-            return 'SAAV Auto-Healed: Drained leaking worker task, bumped task memory 1024MB → 2048MB & recycled pool [MTTR: 8s]';
+            return 'SAAV Auto-Healed: Drained leaking worker task, bumped task memory 1024MB → 2048MB & recycled pool';
         }
         if (lower.includes('database') || lower.includes('connection') || lower.includes('postgres')) {
-            return 'SAAV Auto-Healed: Enabled RDS Proxy connection pooling, terminated idle locks & scaled max_connections [MTTR: 7s]';
+            return 'SAAV Auto-Healed: Enabled RDS Proxy connection pooling, terminated idle locks & scaled max_connections';
         }
         if (lower.includes('502') || lower.includes('error rate') || lower.includes('timeout')) {
-            return 'SAAV Auto-Healed: Rolled back unhealthy canary revision & increased ALB upstream keepalive timeout [MTTR: 6s]';
+            return 'SAAV Auto-Healed: Rolled back unhealthy canary revision & increased ALB upstream keepalive timeout';
         }
         if (lower.includes('ssl') || lower.includes('certificate') || lower.includes('tls')) {
-            return 'SAAV Auto-Healed: Triggered AWS ACM DNS validation & rotated ALB TLS listener certificate [MTTR: 5s]';
+            return 'SAAV Auto-Healed: Triggered AWS ACM DNS validation & rotated ALB TLS listener certificate';
         }
         if (lower.includes('disk') || lower.includes('i/o')) {
-            return 'SAAV Auto-Healed: Expanded gp3 EBS volume IOPS (3000 → 6000), rotated logs & attached read replica [MTTR: 9s]';
+            return 'SAAV Auto-Healed: Expanded gp3 EBS volume IOPS (3000 → 6000), rotated logs & attached read replica';
         }
-        if (lower.includes('queue') || lower.includes('rabbitmq') || lower.includes('kafka')) {
-            return 'SAAV Auto-Healed: Autoscales consumer group replicas 2 → 6 & purged dead-letter poison messages [MTTR: 7s]';
+        if (lower.includes('queue') || lower.includes('redis') || lower.includes('kafka')) {
+            return 'SAAV Auto-Healed: Autoscaled consumer worker replicas 2 → 6 & purged dead-letter poison messages';
         }
-        return `SAAV Auto-Healed (${severity}): Root cause isolated via CloudWatch Logs, applied automated ECS/Terraform remediation & verified SLO recovery [MTTR: 8s]`;
+        return `SAAV Auto-Healed (${severity}): Root cause isolated via telemetry correlation, applied automated remediation & verified SLO recovery`;
+    }
+
+    private async executeSreAgentRemediation(userId: string, incidentId: string, title: string, severity: string) {
+        const matchedRunbook = this.matchRunbookForIncident(title);
+        const execResult = await this.agentsService.executeAgent(userId, 'sre-agent', {
+            task: `[incident:${incidentId}] SAAV Remediation (${severity}) via runbook ${matchedRunbook.id}: ${title}`,
+            context: {
+                incidentId,
+                incidentTitle: title,
+                severity,
+                runbookId: matchedRunbook.id,
+                runbookTool: matchedRunbook.tool,
+                projectName: 'orbitron-production-service',
+                environment: 'production',
+                fromReplicas: 2,
+                toReplicas: 4,
+            },
+        });
+
+        const baseSummary = this.buildRemediationSummary(title, severity);
+        const toolTrace = execResult.toolCalls.map((tc) => `${tc.tool}`).join(' → ');
+        const durationSec = Math.max(1, Math.round((execResult.durationMs || 1000) / 1000));
+        const resolution = `${baseSummary} | SRE Agent (${execResult.model}) tools: ${toolTrace || matchedRunbook.tool} [MTTR: ${durationSec}s${execResult.executionId ? `, exec: ${execResult.executionId.slice(0, 8)}` : ''}]`;
+
+        const resolved = await this.resolve(userId, incidentId, resolution);
+        this.eventEmitter.emit('activity.new', {
+            userId,
+            text: `✅ SRE Agent Self-Healed: ${title} (${toolTrace || matchedRunbook.tool})`,
+            color: '#34d399',
+            type: 'incident_resolved',
+            agentId: 'sre-agent',
+        });
+
+        return { resolved, agentExecution: execResult };
     }
 
     private scheduleAutonomousRemediation(userId: string, incidentId: string, title: string, severity: string) {
@@ -100,21 +138,11 @@ export class IncidentsService {
                     where: { id: incidentId, userId },
                 });
                 if (!current || current.status === 'resolved') return;
-
-                const resolution = this.buildRemediationSummary(title, severity);
-                await this.resolve(userId, incidentId, resolution);
-
-                this.eventEmitter.emit('activity.new', {
-                    userId,
-                    text: `✅ SRE Self-Healed: ${title} — ${resolution}`,
-                    color: '#34d399',
-                    type: 'incident_resolved',
-                    agentId: 'sre-agent',
-                });
+                await this.executeSreAgentRemediation(userId, incidentId, title, severity);
             } catch {
                 // Ignore if incident was already deleted or resolved
             }
-        }, 8000);
+        }, 5000);
     }
 
     async autoHealNow(userId: string, id: string) {
@@ -122,8 +150,17 @@ export class IncidentsService {
             where: { id, userId },
         });
         if (!incident) throw new NotFoundException('Incident not found');
-        const resolution = this.buildRemediationSummary(incident.title, incident.severity);
-        return this.resolve(userId, id, resolution);
+        const { resolved, agentExecution } = await this.executeSreAgentRemediation(
+            userId,
+            id,
+            incident.title,
+            incident.severity,
+        );
+        return {
+            ...resolved,
+            agentExecutionId: agentExecution.executionId,
+            agentToolCalls: agentExecution.toolCalls,
+        };
     }
 
     async simulate(userId: string) {
@@ -271,47 +308,60 @@ spec:
         });
         if (!incident) throw new NotFoundException('Incident not found');
 
-        const lower = incident.title.toLowerCase();
-        const runbooks = this.getRemediationRunbooks();
-        const matchedRunbook = lower.includes('cpu')
-            ? runbooks[0]
-            : lower.includes('memory') || lower.includes('leak')
-            ? runbooks[1]
-            : lower.includes('502') || lower.includes('error') || lower.includes('timeout')
-            ? runbooks[2]
-            : runbooks[3];
+        const matchedRunbook = this.matchRunbookForIncident(incident.title);
+
+        // Fetch real SRE Agent execution record linked to this incident if available
+        const sreExec = await this.prisma.agentExecution
+            .findFirst({
+                where: {
+                    userId,
+                    agentId: 'sre-agent',
+                    OR: [
+                        { task: { contains: incident.id } },
+                        { task: { contains: incident.title } },
+                    ],
+                },
+                orderBy: { createdAt: 'desc' },
+            })
+            .catch(() => null);
+
+        const realToolCalls: any[] = sreExec ? JSON.parse(sreExec.toolCalls || '[]') : [];
+        const realSteps: any[] = sreExec ? JSON.parse(sreExec.steps || '[]') : [];
+        const metricsCall = realToolCalls.find((t) => t.tool === 'cloud.metrics');
+        const actCall = realToolCalls.find((t) => t.tool === 'cloud.scale' || t.tool === 'deploy.rollback') || realToolCalls[1];
 
         const t0 = new Date(incident.createdAt).getTime();
         const stages = [
             {
                 stage: 'Sense',
                 status: 'completed',
-                timestamp: new Date(t0).toISOString(),
-                summary: `Telemetry anomaly captured: "${incident.title}" [severity=${incident.severity}]`,
+                timestamp: metricsCall?.timestamp || new Date(t0).toISOString(),
+                summary: metricsCall?.output || `Telemetry anomaly captured: "${incident.title}" [severity=${incident.severity}]`,
                 tool: 'cloud.metrics',
             },
             {
                 stage: 'Analyze',
                 status: 'completed',
-                timestamp: new Date(t0 + 2000).toISOString(),
-                summary: `Matched declarative runbook "${matchedRunbook.id}" (${matchedRunbook.triggerCondition}). Root cause isolated via log correlation.`,
+                timestamp: realSteps[0]?.timestamp || new Date(t0 + 1500).toISOString(),
+                summary: `SRE Agent matched declarative runbook "${matchedRunbook.id}" (${matchedRunbook.triggerCondition}).`,
                 tool: 'repo.read_file',
             },
             {
                 stage: 'Act',
-                status: 'completed',
-                timestamp: new Date(t0 + 5000).toISOString(),
-                summary: this.buildRemediationSummary(incident.title, incident.severity),
-                tool: matchedRunbook.tool,
+                status: actCall || incident.status === 'resolved' ? 'completed' : 'running',
+                timestamp: actCall?.timestamp || new Date(t0 + 3500).toISOString(),
+                summary: actCall?.output || this.buildRemediationSummary(incident.title, incident.severity),
+                tool: actCall?.tool || matchedRunbook.tool,
+                guardrailAllowed: actCall?.guardrailAllowed ?? true,
             },
             {
                 stage: 'Verify',
                 status: incident.status === 'resolved' ? 'completed' : 'running',
-                timestamp: new Date(t0 + 8000).toISOString(),
+                timestamp: incident.resolvedAt?.toISOString() || sreExec?.completedAt?.toISOString() || new Date(t0 + 5000).toISOString(),
                 summary:
                     incident.status === 'resolved'
-                        ? 'Post-remediation SLO check passed (error_rate < 0.1%, p99 < 120ms). Incident marked resolved.'
-                        : 'Awaiting post-remediation telemetry convergence...',
+                        ? incident.resolution || 'Post-remediation SLO check passed (error_rate < 0.1%, p99 < 120ms). Incident marked resolved.'
+                        : 'SRE Agent executing remediation and awaiting post-remediation telemetry convergence...',
                 tool: 'cloud.metrics',
             },
         ];
@@ -321,6 +371,9 @@ spec:
             title: incident.title,
             severity: incident.severity,
             status: incident.status,
+            agentId: 'sre-agent',
+            executionId: sreExec?.id || null,
+            toolCalls: realToolCalls,
             matchedRunbook,
             stages,
         };

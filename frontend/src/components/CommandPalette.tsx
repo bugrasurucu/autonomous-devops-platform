@@ -30,10 +30,11 @@ const COMMANDS: CommandItem[] = [
     // Quick Actions
     { id: 'act-deploy', label: 'New Deployment', icon: '🚀', category: 'Actions', keywords: ['deploy', 'new', 'create', 'launch'] },
     { id: 'act-incident', label: 'Simulate Incident', icon: '🔥', category: 'Actions', href: '/dashboard/self-healing', keywords: ['incident', 'simulate', 'test', 'alert'] },
-    { id: 'act-trigger-infra', label: 'Trigger Infra Agent', icon: '🏗️', category: 'Actions', href: '/dashboard/agents', keywords: ['infra', 'terraform', 'aws', 'cloud'] },
-    { id: 'act-trigger-finops', label: 'Trigger FinOps Agent', icon: '💰', category: 'Actions', href: '/dashboard/agents', keywords: ['finops', 'cost', 'optimize'] },
-    { id: 'act-trigger-pipeline', label: 'Trigger Pipeline Agent', icon: '🔄', category: 'Actions', href: '/dashboard/agents', keywords: ['pipeline', 'ci', 'cd', 'build'] },
-    { id: 'act-trigger-sre', label: 'Trigger SRE Agent', icon: '🛡️', category: 'Actions', href: '/dashboard/agents', keywords: ['sre', 'monitor', 'health', 'heal'] },
+    { id: 'act-trigger-bootstrap', label: 'Inspect Bootstrap Agent', icon: '🔍', category: 'Actions', href: '/dashboard/agents?agent=bootstrap-agent', keywords: ['bootstrap', 'repo', 'scan', 'analyze'] },
+    { id: 'act-trigger-infra', label: 'Inspect Infra Agent', icon: '🏗️', category: 'Actions', href: '/dashboard/agents?agent=infra-agent', keywords: ['infra', 'terraform', 'opentofu', 'aws', 'cloud'] },
+    { id: 'act-trigger-finops', label: 'Inspect FinOps Agent', icon: '💰', category: 'Actions', href: '/dashboard/agents?agent=finops-agent', keywords: ['finops', 'cost', 'optimize', 'opa'] },
+    { id: 'act-trigger-pipeline', label: 'Inspect Pipeline Agent', icon: '🔄', category: 'Actions', href: '/dashboard/agents?agent=pipeline-agent', keywords: ['pipeline', 'ci', 'cd', 'build', 'pr'] },
+    { id: 'act-trigger-sre', label: 'Inspect SRE Agent', icon: '🛡️', category: 'Actions', href: '/dashboard/agents?agent=sre-agent', keywords: ['sre', 'monitor', 'health', 'heal', 'saav'] },
 
     // External & API Specs
     { id: 'ext-openapi', label: 'OpenAPI 3.1 Spec (/dashboard/openapi)', icon: '📜', category: 'Navigation', href: '/dashboard/openapi', keywords: ['openapi', 'open api', 'swagger', 'api', 'docs', 'spec'] },

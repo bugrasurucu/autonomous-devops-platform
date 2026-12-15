@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { AgentsService } from '../agents/agents.service';
 import * as os from 'os';
 
 // ─── Pricing Tiers ──────────────────────────────────────────────
@@ -143,6 +144,7 @@ export class CostMonitorService {
     constructor(
         private prisma: PrismaService,
         private eventEmitter: EventEmitter2,
+        private agentsService: AgentsService,
     ) { }
 
     getTiers() {
@@ -381,26 +383,44 @@ export class CostMonitorService {
         const spec = actionMap[action];
         if (!spec) throw new Error(`Unknown scaling action: ${action}`);
 
+        // Invoke SRE Agent `cloud.scale` tool for guardrail enforcement & audit logging
+        const agentTool = await this.agentsService
+            .invokeAgentTool(userId, 'sre-agent', 'cloud.scale', {
+                action,
+                projectName: 'orbitron-fleet',
+                environment: 'production',
+                fromReplicas: spec.before,
+                toReplicas: spec.after,
+            })
+            .catch(() => null);
+
         const event = await this.prisma.scalingEvent.create({
             data: {
                 userId,
                 action,
-                reason: 'User triggered from dashboard suggestion',
+                reason: agentTool?.output || 'User triggered from dashboard suggestion',
                 beforeValue: spec.before,
                 afterValue: spec.after,
-                appliedBy: 'user',
+                appliedBy: 'sre-agent',
                 cost: spec.cost,
             },
         });
 
         this.eventEmitter.emit('activity.new', {
             userId,
-            text: `Scaling applied: ${spec.label}`,
+            agentId: 'sre-agent',
+            text: `🛡️ SRE Agent Scaling applied: ${spec.label}`,
             color: '#34d399',
             type: 'scaling',
         });
 
-        return { success: true, event, label: spec.label };
+        return {
+            success: true,
+            event,
+            label: spec.label,
+            agentExecutionId: agentTool?.executionId || null,
+            agentToolOutput: agentTool?.output || null,
+        };
     }
 
     async getScalingHistory(userId: string) {
@@ -413,11 +433,12 @@ export class CostMonitorService {
 
     /**
      * Faz 4 (E1): OpenTelemetry OTLP-compatible Distributed Trace & Span Exporter
+     * Tenant-isolated by userId across deployments, agent executions, and incidents.
      */
     async getOpenTelemetryTraces(userId: string) {
         const [deploys, execs, incidents] = await Promise.all([
             this.prisma.deployment.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 5 }),
-            this.prisma.agentExecution.findMany({ orderBy: { createdAt: 'desc' }, take: 5 }),
+            this.prisma.agentExecution.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 8 }),
             this.prisma.incident.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 5 }),
         ]);
 

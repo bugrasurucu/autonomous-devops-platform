@@ -19,7 +19,7 @@ Browse the developer wiki using the links below to explore the core components a
 *   **[🚀 Pull Requests & Gated Pipelines](Pull_Requests.md)**
     How FinOps budget limits and security checks act as deployment gating mechanisms before pull requests get deployed.
 *   **[🤖 Agent Capability Registry](Agents.md)**
-    The A2A (Agent-to-Agent) registration protocol, `.well-known/agent.json` specifications, and MCP sidecar systems.
+    The 5 core agents (`bootstrap-agent`, `infra-agent`, `finops-agent`, `pipeline-agent`, `sre-agent`), custom BYOA tenant agents, deterministic tool guardrails (`agent-tools.registry.ts`), and MCP sidecar systems.
 *   **[👥 Team Discussions & Quotas](Discussions.md)**
     Corporate resource allocation, custom pricing tiers, and unlimited admin privileges.
 *   **[🎬 Workflows & Visual QA Actions](Actions.md)**

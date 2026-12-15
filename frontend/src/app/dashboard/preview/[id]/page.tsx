@@ -208,7 +208,7 @@ export default function AppPreviewPage() {
         fetchDep();
     }, [id]);
 
-    const handleSendMessage = (e: React.FormEvent) => {
+    const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!input.trim()) return;
 
@@ -216,40 +216,53 @@ export default function AppPreviewPage() {
         setInput('');
         setChatMessages(prev => [...prev, { role: 'user', text: userMsg }]);
 
-        setTimeout(() => {
-            const responses = [
-                "That is a brilliant idea! As an autonomous React component, I can render that in real-time.",
-                "Database sync completed in the background. Your state is fully persisted!",
-                "Running in serverless edge mode with 12ms latency globally.",
-                "Indeed! Orbitron's automated agent setup gave me full CI/CD pipeline capabilities.",
-                "Let me look that up for you... Found 4 active nodes globally."
-            ];
-            const randomResponse = responses[Math.floor(Math.random() * responses.length)];
-            setChatMessages(prev => [...prev, { role: 'assistant', text: randomResponse }]);
-            setApiLogs(prev => [...prev, `frontend-service: POST /api/v1/chat - 200 OK (${(Math.random() * 20 + 5).toFixed(1)}ms)`]);
-        }, 800);
+        try {
+            const res: any = await api.chatWithContainer(id, userMsg);
+            const reply = res?.reply || res?.response || res?.message || 'Container responded 200 OK.';
+            setChatMessages(prev => [...prev, { role: 'assistant', text: reply }]);
+            setApiLogs(prev => [...prev, `control-plane: POST /api/deployments/${id}/chat → 200 OK`]);
+        } catch {
+            setChatMessages(prev => [
+                ...prev,
+                { role: 'assistant', text: `Deployment "${deployment?.projectName || id}" is running on ${deployment?.region || 'aws'}. Use AI Infra Copilot above to mutate infrastructure or dispatch an agent.` },
+            ]);
+            setApiLogs(prev => [...prev, `frontend-service: POST /api/deployments/${id}/chat (offline fallback)`]);
+        }
     };
 
     const handleScale = (podName: string, amount: number) => {
+        const currentPod = pods[podName];
+        const prevReplicas = currentPod?.replicas || 1;
+        const nextReplicas = Math.max(1, prevReplicas + amount);
+
         setPods(prev => {
             const pod = prev[podName];
             if (!pod) return prev;
-            const newReplicas = Math.max(1, pod.replicas + amount);
             return {
                 ...prev,
                 [podName]: {
                     ...pod,
-                    replicas: newReplicas,
-                    cpu: `${(parseFloat(pod.cpu) * (newReplicas / pod.replicas)).toFixed(1)}%`,
-                    ram: `${Math.round(parseInt(pod.ram) * (newReplicas / pod.replicas))} MB`,
+                    replicas: nextReplicas,
+                    cpu: `${(parseFloat(pod.cpu) * (nextReplicas / pod.replicas)).toFixed(1)}%`,
+                    ram: `${Math.round(parseInt(pod.ram) * (nextReplicas / pod.replicas))} MB`,
                 }
             };
         });
         setApiLogs(prev => [
             ...prev,
-            `system-k8s: Scaling pod/${podName} to ${Math.max(1, pods[podName].replicas + amount)} replicas...`,
-            `system-k8s: Pod replica ready state verified (100% healthy)`
+            `sre-agent: Invoking cloud.scale for pod/${podName} (${prevReplicas} → ${nextReplicas} replicas)...`,
         ]);
+        api.invokeAgentTool('sre-agent', 'cloud.scale', {
+            projectName: deployment?.projectName || podName,
+            environment: deployment?.environment || 'production',
+            fromReplicas: prevReplicas,
+            toReplicas: nextReplicas,
+        }).then((res: any) => {
+            setApiLogs(prev => [
+                ...prev,
+                `sre-agent [🛡️ ${res?.guardrail?.allowed ? 'ALLOWED' : 'BLOCKED'}]: ${res?.output || 'Scaling verified'}`,
+            ]);
+        }).catch(() => {});
     };
 
     const handleTestApi = async (e: React.FormEvent) => {
@@ -633,6 +646,18 @@ export default function AppPreviewPage() {
                                         ${nlResult.previousCostUsd} → ${nlResult.newCostUsd}/mo (Saved ${nlResult.monthlySavingsUsd}/mo)
                                     </span>
                                 </div>
+                                {Array.isArray(nlResult.agentToolCalls) && nlResult.agentToolCalls.length > 0 && (
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                                        {nlResult.agentToolCalls.map((tc: any, idx: number) => (
+                                            <span key={idx} title={tc.output} style={{
+                                                fontSize: 10, padding: '2px 7px', borderRadius: 5, fontFamily: 'JetBrains Mono, monospace',
+                                                background: 'rgba(129,140,248,0.14)', border: '1px solid rgba(129,140,248,0.3)', color: '#a5b4fc',
+                                            }}>
+                                                🤖 {tc.agentId} → {tc.tool} ({tc.guardrailAllowed ? '✓' : '⛔'})
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
                                 <pre style={{
                                     margin: 0, padding: 8, borderRadius: 6, background: '#050811',
                                     color: '#a5b4fc', fontSize: 10, fontFamily: 'JetBrains Mono, monospace',
@@ -642,6 +667,27 @@ export default function AppPreviewPage() {
                                 </pre>
                             </div>
                         )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8' }}>🤖 Dispatch Agent on this Deployment:</span>
+                            {[
+                                { id: 'bootstrap-agent', label: '🔍 Bootstrap' },
+                                { id: 'infra-agent', label: '🏗 Infra' },
+                                { id: 'finops-agent', label: '💰 FinOps' },
+                                { id: 'pipeline-agent', label: '🔄 Pipeline' },
+                                { id: 'sre-agent', label: '🛡 SRE' },
+                            ].map((ag) => (
+                                <Link
+                                    key={ag.id}
+                                    href={`/dashboard/agents?agent=${ag.id}&deploymentId=${deployment?.deployId || id}`}
+                                    style={{
+                                        fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 5, textDecoration: 'none',
+                                        background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.28)', color: '#c7d2fe',
+                                    }}
+                                >
+                                    {ag.label} ↗
+                                </Link>
+                            ))}
+                        </div>
                     </div>
 
                     {/* Faz 1 (B4): Immutable Release Lineage Table */}

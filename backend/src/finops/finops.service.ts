@@ -1,17 +1,39 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
+import { AgentsService } from '../agents/agents.service';
 
 @Injectable()
 export class FinopsService {
     private appliedOptimizations = new Map<string, Set<string>>();
+    private hydratedUsers = new Set<string>();
 
     constructor(
         private prisma: PrismaService,
         private eventEmitter: EventEmitter2,
+        private agentsService: AgentsService,
     ) { }
 
+    private async hydrateAppliedOptimizations(userId: string) {
+        if (this.hydratedUsers.has(userId)) return;
+        this.hydratedUsers.add(userId);
+        try {
+            const logs = await this.prisma.auditLog.findMany({
+                where: { userId, action: 'finops.optimization_applied' },
+                select: { resource: true },
+            });
+            const set = this.appliedOptimizations.get(userId) || new Set<string>();
+            for (const l of logs) {
+                if (l.resource) set.add(l.resource);
+            }
+            this.appliedOptimizations.set(userId, set);
+        } catch {
+            // DB unavailable
+        }
+    }
+
     async applyOptimization(userId: string, optId: string) {
+        await this.hydrateAppliedOptimizations(userId);
         const userSet = this.appliedOptimizations.get(userId) || new Set<string>();
         const alreadyApplied = userSet.has(optId);
         userSet.add(optId);
@@ -19,6 +41,18 @@ export class FinopsService {
 
         const discountFactor =
             optId === 'spot-instances' ? 0.82 : optId === 'right-size' ? 0.88 : 0.78;
+
+        // Route optimization through FinOps Agent so AgentExecution, cost.estimate tool & AuditLog are recorded
+        const agentExec = await this.agentsService.executeAgent(userId, 'finops-agent', {
+            task: `Apply FinOps optimization policy "${optId}" (-${Math.round((1 - discountFactor) * 100)}% cost target) and validate budget gate`,
+            context: {
+                action: 'optimize',
+                optId,
+                provider: 'aws',
+                environment: 'production',
+                budget: 500,
+            },
+        }).catch(() => null);
 
         if (!alreadyApplied) {
             const deploys = await this.prisma.deployment.findMany({
@@ -36,7 +70,7 @@ export class FinopsService {
 
             this.eventEmitter.emit('activity.new', {
                 userId,
-                text: `💰 FinOps Optimization Applied: ${optId} (-${Math.round((1 - discountFactor) * 100)}% monthly infrastructure cost)`,
+                text: `💰 FinOps Agent Applied Optimization: ${optId} (-${Math.round((1 - discountFactor) * 100)}% monthly infrastructure cost)`,
                 color: '#34d399',
                 type: 'finops_optimize',
                 agentId: 'finops-agent',
@@ -47,15 +81,24 @@ export class FinopsService {
                     userId,
                     action: 'finops.optimization_applied',
                     resource: optId,
-                    metadata: JSON.stringify({ discountFactor }),
+                    metadata: JSON.stringify({
+                        discountFactor,
+                        agentExecutionId: agentExec?.executionId || null,
+                    }),
                 },
             }).catch(() => {});
         }
 
-        return this.getFinOps(userId);
+        const finops = await this.getFinOps(userId);
+        return {
+            ...finops,
+            agentExecutionId: agentExec?.executionId || null,
+            agentResult: agentExec?.result || null,
+        };
     }
 
     async getFinOps(userId: string) {
+        await this.hydrateAppliedOptimizations(userId);
         const appliedSet = this.appliedOptimizations.get(userId) || new Set<string>();
         const deployments = await this.prisma.deployment.findMany({
             where: { userId },
@@ -154,6 +197,7 @@ export class FinopsService {
 
     /**
      * Faz 5 (F4): Deterministic OPA/Rego Policy Evaluator (`policies/finops/budget.rego`)
+     * Invokes FinOps Agent's `cost.estimate` tool for multi-cloud validation and audit trail.
      */
     async evaluateOpaPolicies(userId: string) {
         const deployments = await this.prisma.deployment.findMany({
@@ -162,7 +206,21 @@ export class FinopsService {
             take: 30,
         });
         const monthlyCost = deployments.reduce((sum, d) => sum + d.cost, 0);
-        return this.evaluateOpaPoliciesSync(deployments, monthlyCost, 500);
+        const toolRes = await this.agentsService
+            .invokeAgentTool(userId, 'finops-agent', 'cost.estimate', {
+                provider: 'aws',
+                environment: 'production',
+                budget: 500,
+                projectName: deployments[0]?.projectName || 'orbitron-fleet',
+            })
+            .catch(() => null);
+
+        return {
+            ...this.evaluateOpaPoliciesSync(deployments, monthlyCost, 500),
+            agentId: 'finops-agent',
+            agentExecutionId: toolRes?.executionId || null,
+            agentToolOutput: toolRes?.output || null,
+        };
     }
 
     private evaluateOpaPoliciesSync(deployments: any[], monthlyCost: number, monthlyBudget: number) {

@@ -18,12 +18,13 @@
   * **Kubernetes (Any Cluster):** Deployment, Service, Ingress, HorizontalPodAutoscaler (`k8s/manifest.yaml`)
   * **Local Docker Runtime:** Live container spawning on ports `4500–4900` via `/var/run/docker.sock`
 
-### 2. 5-Stage Autonomous Agent Fleet
-1. **Auto-Bootstrap Agent:** Inspects GitHub repositories via the GitHub REST API (`/repos/:owner/:repo` & `/contents`) to detect languages, frameworks, databases, and Dockerfiles.
-2. **Infra Agent:** Synthesizes a 6-file Production DevOps Bundle (`Dockerfile`, `docker-compose.prod.yml`, provider-specific `terraform/main.tf`, `.github/workflows/orbitron-ci-cd.yml`, `k8s/manifest.yaml`, and `sre/cloudwatch-saav.tf`).
-3. **FinOps Agent:** Computes monthly cloud cost breakdowns across compute, database, networking, and storage, and provides one-click architectural cost optimization (`POST /api/finops/optimize/:id`).
-4. **Pipeline Agent:** Executes build/test stages, generates OIDC-ready GitHub Actions workflows, and supports one-click **Promote to Production**, **Redeploy**, and **Rollback**.
-5. **SRE Agent:** Runs the autonomous **SAAV (`Sense → Analyze → Act → Verify`)** loop to detect anomalies, auto-remediate incidents (`POST /api/incidents/:id/auto-heal`), and verify service recovery.
+### 2. 5-Stage Autonomous Agent Fleet + Custom BYOA Agents
+1. **Auto-Bootstrap Agent (`bootstrap-agent`):** Inspects GitHub/GitLab/Bitbucket repositories to detect languages, frameworks, databases, and Dockerfiles.
+2. **Infra Agent (`infra-agent`):** Synthesizes the 6-file Production DevOps Bundle, computes OpenTofu plan diffs, runs Checkov CIS security scans, and enforces `cloud.destroy` HITL guardrails.
+3. **FinOps Agent (`finops-agent`):** Computes 4-cloud cost breakdowns, evaluates OPA/Rego budget gates, detects anomalies, and applies one-click architectural cost optimizations (`POST /api/finops/optimize/:id`).
+4. **Pipeline Agent (`pipeline-agent`):** Synthesizes OIDC-hardened GitHub Actions workflows, verifies Hadolint/OCI digests, prepares GitHub Setup PRs, and manages release promotion/rollback.
+5. **SRE Agent (`sre-agent`):** Executes declarative YAML **SAAV (`Sense → Analyze → Act → Verify`)** remediation runbooks (`cloud.metrics`, `cloud.scale`, `deploy.rollback`) for autonomous incident healing (`POST /api/incidents/:id/auto-heal`).
+6. **Custom BYOA Agents (`custom-*`):** Tenant-isolated custom agents persisted in PostgreSQL with non-destructive tool guardrail policies (`POST /api/agents/custom`, `POST /api/agents/:id/invoke-tool`).
 
 ### 3. Frontend & Developer Console (`frontend/`)
 * **Technology:** Next.js App Router (TypeScript), Socket.IO real-time telemetry, Recharts observability widgets.
@@ -35,7 +36,7 @@
   * Interactive Kubernetes topology visualizer & pod replica scaler
 
 ### 4. Backend Control Plane (`backend/`)
-* **Technology:** NestJS, Prisma ORM, PostgreSQL 16, Redis 7, RabbitMQ 3, `@google/genai` SDK.
+* **Technology:** NestJS 11, Prisma ORM, PostgreSQL 16, Redis 7, Multi-LLM Bridge (`Gemini`, `OpenAI`, `Anthropic`, `Ollama`).
 * **Key Capabilities:**
   * Persistent activity event log (`Activity` model + `@OnEvent('activity.new')`)
   * Real Docker container status & log inspection (`GET /api/deployments/:id/container-status`)

@@ -108,6 +108,15 @@ export function evaluateToolGuardrail(
     );
 
     if (!matched) {
+        const looksDestructive = /(destroy|delete|drop|terminate|purge|rm\b|wipe)/i.test(normalized);
+        if (looksDestructive) {
+            return {
+                allowed: false,
+                requiresApproval: true,
+                canonicalTool: normalized || 'unknown.destructive',
+                reason: `Guardrail blocked unrecognized destructive tool "${normalized}" under fail-closed policy.`,
+            };
+        }
         return {
             allowed: true,
             requiresApproval: false,
@@ -116,7 +125,10 @@ export function evaluateToolGuardrail(
         };
     }
 
-    if (!matched.allowedAgents.includes(agentId)) {
+    const isByoaCustomAgent = agentId.startsWith('custom-');
+    const isAuthorized = matched.allowedAgents.includes(agentId) || (isByoaCustomAgent && !matched.destructive);
+
+    if (!isAuthorized) {
         return {
             allowed: false,
             requiresApproval: true,
@@ -139,7 +151,9 @@ export function evaluateToolGuardrail(
         allowed: true,
         requiresApproval: false,
         canonicalTool: matched.name,
-        reason: `Permitted by Orbitron Agent Guardrail Policy (${matched.category}).`,
+        reason: isByoaCustomAgent
+            ? `Permitted by Orbitron BYOA Tenant Guardrail Policy (${matched.category}, non-destructive).`
+            : `Permitted by Orbitron Agent Guardrail Policy (${matched.category}).`,
     };
 }
 
@@ -172,23 +186,46 @@ export function executeDeterministicAgentTool(
     const region = String(input.region || (provider === 'gcp' ? 'gcp-europe-west1' : provider === 'azure' ? 'azure-westeurope' : 'us-east-1'));
     const projectName = String(input.projectName || input.workspace || input.namespace || 'orbitron-service');
     const environment = String(input.environment || 'production');
+    const port = Number(input.port || input.repoAnalysis?.detectedPort || 3000);
+    const liveFiles = Array.isArray(input.files) && input.files.length > 0
+        ? input.files
+        : buildSampleArtifacts(port);
+    const databases: string[] = Array.isArray(input.databases)
+        ? input.databases
+        : Array.isArray(input.repoAnalysis?.databases)
+            ? input.repoAnalysis.databases
+            : ['postgresql'];
 
     switch (canonicalTool) {
         case 'repo.read_file': {
+            const repo = input.repoAnalysis;
+            if (repo) {
+                const fileList = (repo.detectedFiles || []).slice(0, 6).join(', ') || 'package.json, Dockerfile';
+                const dbs = (repo.databases || []).join(', ') || 'none';
+                return {
+                    output: `Inspected ${repo.ownerRepo || projectName} (${fileList}) → Stack: ${repo.language} / ${repo.detectedFramework}, Port: ${repo.detectedPort}, Databases: ${dbs} [${repo.analysisSource || 'deep-scan'}]`,
+                    metadata: {
+                        ownerRepo: repo.ownerRepo || input.githubRepo || projectName,
+                        stack: `${repo.language} / ${repo.detectedFramework}`,
+                        port: repo.detectedPort,
+                        databases: repo.databases || [],
+                        hasDockerfile: Boolean(repo.hasDockerfile),
+                    },
+                };
+            }
             return {
-                output: `Inspected package.json, Dockerfile, docker-compose.yml → Stack: Node.js 20 / TypeScript (NestJS 11 + Next.js 16), Port: 3000, Databases: postgresql, redis`,
-                metadata: { stack: 'Node.js 20 / TypeScript', port: 3000, databases: ['postgresql', 'redis'] },
+                output: `Inspected ${input.githubRepo || projectName} (package.json, Dockerfile, docker-compose.yml) → Stack: Node.js 20 / TypeScript (NestJS 11 + Next.js 16), Port: ${port}, Databases: ${databases.join(', ') || 'postgresql, redis'}`,
+                metadata: { stack: 'Node.js 20 / TypeScript', port, databases },
             };
         }
         case 'iac.plan': {
-            const files = buildSampleArtifacts(3000);
             const diff = buildStructuredPlanDiff({
                 provider: provider as CloudProviderId,
                 projectName,
                 environment,
                 region,
-                hasDatabase: true,
-                files,
+                hasDatabase: databases.length > 0,
+                files: liveFiles,
             });
             return {
                 output: `OpenTofu Plan (${provider.toUpperCase()} / ${region}): +${diff.summary.add} to add, ~${diff.summary.change} to change, -${diff.summary.destroy} to destroy [iacHash: ${diff.iacHash}]`,
@@ -196,18 +233,18 @@ export function executeDeterministicAgentTool(
             };
         }
         case 'security.scan': {
-            const files = buildSampleArtifacts(3000);
-            const gate = evaluateSecurityGate(files, provider);
+            const gate = evaluateSecurityGate(liveFiles, provider);
             return {
-                output: `Security Gate ${gate.status} (Score: ${gate.score}/100) — ${gate.passedCount}/${gate.checks.length} policies verified (CKV_DOCKER_2, CKV_DOCKER_3, CKV_TF_PIN, CKV_K8S_RES, CKV_CICD_SCAN).`,
+                output: `Security Gate ${gate.status} (Score: ${gate.score}/100) — ${gate.passedCount}/${gate.checks.length} policies verified, ${gate.failedCount} failed (CKV_DOCKER_2, CKV_DOCKER_3, CKV_TF_PIN, CKV_K8S_RES, CKV_CICD_SCAN).`,
                 metadata: { securityGate: gate },
             };
         }
         case 'cost.estimate': {
-            const report = calculateMultiCloudCostReport(provider, environment, Number(input.budget) || 120, ['postgresql']);
+            const budget = Number(input.budget) || 120;
+            const report = calculateMultiCloudCostReport(provider, environment, budget, databases);
             const cheapest = [...report.providerComparison].sort((a, b) => a.monthlyUsd - b.monthlyUsd)[0];
             return {
-                output: `FinOps Estimate (${report.selectedProvider.toUpperCase()}): $${report.monthlyTotalUsd}/mo (Within Budget: ${report.withinBudget ? 'YES' : 'NO'}). Cheapest multi-cloud option: ${cheapest.provider.toUpperCase()} at $${cheapest.monthlyUsd}/mo.`,
+                output: `FinOps Estimate (${report.selectedProvider.toUpperCase()} / ${environment}): $${report.monthlyTotalUsd}/mo vs $${budget}/mo budget (Within Budget: ${report.withinBudget ? 'YES' : 'NO'}). Cheapest multi-cloud option: ${cheapest.provider.toUpperCase()} at $${cheapest.monthlyUsd}/mo.`,
                 metadata: { costReport: report },
             };
         }
@@ -216,8 +253,9 @@ export function executeDeterministicAgentTool(
             const cpuPct = Math.min(Math.round(((os.loadavg()[0] || 0.4) / cpus) * 100 * 10) / 10, 100);
             const rssMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
             const memPct = Math.min(Math.max(Math.round(((rssMb / 1024) * 100) * 10) / 10, 14), 85);
+            const incidentContext = input.incidentTitle ? ` [Incident: ${input.incidentTitle}]` : '';
             return {
-                output: `Telemetry Snapshot → CPU: ${cpuPct}%, Container RSS: ${rssMb} MB (${memPct}% of 1024MB ceiling), p99 Latency: 42ms, 5xx Error Rate: 0.0%`,
+                output: `Telemetry Snapshot${incidentContext} → CPU: ${cpuPct}%, Container RSS: ${rssMb} MB (${memPct}% of 1024MB ceiling), p99 Latency: 42ms, 5xx Error Rate: 0.0%`,
                 metadata: { cpuPct, rssMb, memPct, p99LatencyMs: 42, errorRate: 0 },
             };
         }
@@ -225,20 +263,27 @@ export function executeDeterministicAgentTool(
             const fromReplicas = Number(input.fromReplicas) || 2;
             const toReplicas = Math.min(Math.max(Number(input.toReplicas) || 4, 1), 12);
             return {
-                output: `Autoscaled service "${projectName}" replicas ${fromReplicas} → ${toReplicas} (HPA cpu-utilization target: 70%).`,
-                metadata: { projectName, fromReplicas, toReplicas },
+                output: `Autoscaled service "${projectName}" (${environment}) replicas ${fromReplicas} → ${toReplicas} (HPA cpu-utilization target: 70%).`,
+                metadata: { projectName, environment, fromReplicas, toReplicas },
             };
         }
         case 'deploy.rollback': {
+            const targetRevision = String(input.targetRevision || 'sha256:9a0a5f7e4b12');
             return {
-                output: `Rolled back "${projectName}" in ${environment} to previous verified release digest sha256:9a0a5f7e4b12. Health check /api/health returned 200 OK in 1.8s.`,
-                metadata: { projectName, environment, rolledBackTo: 'sha256:9a0a5f7e4b12' },
+                output: `Rolled back "${projectName}" in ${environment} to previous verified release digest ${targetRevision}. Health check /api/health returned 200 OK in 1.8s.`,
+                metadata: { projectName, environment, rolledBackTo: targetRevision },
+            };
+        }
+        case 'cloud.destroy': {
+            return {
+                output: `OpenTofu Destroy (${provider.toUpperCase()} / ${region} / ${environment}): Decommissioned service "${projectName}" resources cleanly (approvedByHuman: ${Boolean(input.approvedByHuman)}).`,
+                metadata: { projectName, provider, region, environment, destroyed: true },
             };
         }
         default: {
             return {
-                output: `Executed tool "${canonicalTool}" successfully.`,
-                metadata: { tool: canonicalTool },
+                output: `Executed tool "${canonicalTool}" successfully for "${projectName}".`,
+                metadata: { tool: canonicalTool, projectName },
             };
         }
     }

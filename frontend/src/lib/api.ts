@@ -42,7 +42,11 @@ async function request(url: string, options: RequestInit = {}) {
         throw new ApiError(data.message || data.error || `Request failed: ${res.status}`, res.status);
     }
 
-    return res.json();
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+        return res.json();
+    }
+    return res.text();
 }
 
 export const api = {
@@ -68,16 +72,20 @@ export const api = {
 
     deleteAccount: () => request('/auth/account', { method: 'DELETE' }),
 
-    // Stats
+    // Stats & Activities
     getStats: () => request('/stats'),
+    getActivities: () => request('/activities'),
+    getRecentLogs: () => request('/logs/recent'),
 
     // Agents
     getAgents: () => request('/agents'),
     getAgent: (id: string) => request(`/agents/${id}`),
     getAgentTools: () => request('/agents/tools'),
     runAgentBenchmark: () => request('/agents/benchmark'),
-    triggerAgent: (id: string, task?: string) =>
-        request(`/agents/${id}/trigger`, { method: 'POST', body: JSON.stringify({ task }) }),
+    triggerAgent: (id: string, task?: string, deploymentId?: string, context?: Record<string, any>) =>
+        request(`/agents/${id}/trigger`, { method: 'POST', body: JSON.stringify({ task, deploymentId, context }) }),
+    invokeAgentTool: (id: string, tool: string, input?: Record<string, any>) =>
+        request(`/agents/${id}/invoke-tool`, { method: 'POST', body: JSON.stringify({ tool, input }) }),
     completeAgent: (id: string, output?: string, success?: boolean) =>
         request(`/agents/${id}/complete`, { method: 'POST', body: JSON.stringify({ output, success }) }),
     getAgentRuntimeProfile: () => request('/agents/runtime-profile'),
@@ -92,6 +100,15 @@ export const api = {
         customPrompt?: string;
         model?: string;
     }) => request('/agents/custom', { method: 'POST', body: JSON.stringify(data) }),
+    deleteCustomAgent: (id: string) => request(`/agents/custom/${id}`, { method: 'DELETE' }),
+    getRecentAgentExecutions: (params?: { agentId?: string; deploymentId?: string; limit?: number }) => {
+        const qs = new URLSearchParams();
+        if (params?.agentId) qs.set('agentId', params.agentId);
+        if (params?.deploymentId) qs.set('deploymentId', params.deploymentId);
+        if (params?.limit) qs.set('limit', String(params.limit));
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        return request(`/agents/executions/recent${suffix}`);
+    },
 
     // Deployments
     deploy: (data: { projectName: string; region?: string; environment?: string; budget?: number; sourceType?: string; sourceValue?: string; githubRepo?: string; githubBranch?: string }) =>
@@ -122,9 +139,13 @@ export const api = {
     promoteDeployment: (id: string, targetEnvironment?: string) =>
         request(`/deployments/${id}/promote`, { method: 'POST', body: JSON.stringify({ targetEnvironment }) }),
     rollbackDeployment: (id: string) => request(`/deployments/${id}/rollback`, { method: 'POST' }),
+    getContainerStats: (id: string) => request(`/deployments/${id}/container-stats`),
+    chatWithContainer: (id: string, message: string) =>
+        request(`/deployments/${id}/chat`, { method: 'POST', body: JSON.stringify({ message }) }),
 
     // FinOps
     getFinOps: () => request('/finops'),
+    getFinOpsOpa: () => request('/finops/opa-evaluate'),
     applyFinOpsOptimization: (id: string) => request(`/finops/optimize/${id}`, { method: 'POST' }),
 
     // Incidents

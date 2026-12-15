@@ -2,6 +2,7 @@ import {
     Controller,
     Get,
     Post,
+    Delete,
     Param,
     Body,
     Query,
@@ -36,6 +37,21 @@ export class AgentsController {
         return this.agentsService.getRuntimeProfile();
     }
 
+    @Get('executions/recent')
+    getRecentExecutions(
+        @Request() req: any,
+        @Query('agentId') agentId?: string,
+        @Query('deploymentId') deploymentId?: string,
+        @Query('limit') limit?: string,
+    ) {
+        return this.agentsService.getRecentExecutions(
+            req.user.userId,
+            agentId,
+            deploymentId,
+            limit ? parseInt(limit, 10) : 15,
+        );
+    }
+
     @Post('custom')
     registerCustomAgent(
         @Request() req: any,
@@ -55,6 +71,11 @@ export class AgentsController {
         return this.agentsService.registerCustomAgent(req.user.userId, body);
     }
 
+    @Delete('custom/:id')
+    deleteCustomAgent(@Request() req: any, @Param('id') id: string) {
+        return this.agentsService.deleteCustomAgent(req.user.userId, id);
+    }
+
     @Get(':id')
     getAgent(@Request() req: any, @Param('id') id: string) {
         return this.agentsService.getAgent(req.user.userId, id);
@@ -64,9 +85,18 @@ export class AgentsController {
     triggerAgent(
         @Request() req: any,
         @Param('id') id: string,
-        @Body() body: { task?: string },
+        @Body() body: { task?: string; deploymentId?: string; context?: Record<string, any> },
     ) {
-        return this.agentsService.triggerAgent(req.user.userId, id, body.task);
+        return this.agentsService.triggerAgent(req.user.userId, id, body.task, body.deploymentId, body.context);
+    }
+
+    @Post(':id/invoke-tool')
+    invokeAgentTool(
+        @Request() req: any,
+        @Param('id') id: string,
+        @Body() body: { tool: string; input?: Record<string, any> },
+    ) {
+        return this.agentsService.invokeAgentTool(req.user.userId, id, body.tool, body.input || {});
     }
 
     @Get(':id/executions')

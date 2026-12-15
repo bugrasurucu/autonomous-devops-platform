@@ -59,28 +59,28 @@ const DEFAULT_FINOPS_DATA = {
     ],
     optimizations: [
         {
-            id: 'opt-fargate-spot',
-            title: 'Switch staging ECS Fargate tasks to Fargate Spot capacity provider',
-            savings: '$14.20/mo',
-            impact: 'high',
-            status: 'pending',
-            iacDiffPatch: `- capacity_provider_strategy { capacity_provider = "FARGATE" weight = 1 }\n+ capacity_provider_strategy { capacity_provider = "FARGATE_SPOT" weight = 4 }`,
-        },
-        {
-            id: 'opt-rds-graviton',
-            title: 'Migrate RDS PostgreSQL from db.t3.micro to AWS Graviton3 (db.t4g.micro)',
-            savings: '$6.80/mo',
+            id: 'spot-instances',
+            title: 'Use Fargate Spot & ARM64 Graviton2 for stateless worker tasks',
+            savings: '$45/month (-18%)',
             impact: 'medium',
-            status: 'pending',
-            iacDiffPatch: `- instance_class = "db.t3.micro"\n+ instance_class = "db.t4g.micro" # ARM64 Graviton3 (-20% cost)`,
+            status: 'available',
+            iacDiffPatch: `resource "aws_ecs_task_definition" "app" {\n+ runtime_platform {\n+   operating_system_family = "LINUX"\n+   cpu_architecture        = "ARM64"\n+ }\n}`,
         },
         {
-            id: 'opt-nat-vpc-endpoint',
-            title: 'Replace NAT Gateway data processing with S3 & ECR Gateway VPC Endpoints',
-            savings: '$18.50/mo',
+            id: 'right-size',
+            title: 'Right-size RDS PostgreSQL instance (db.t3.medium → db.t4g.small)',
+            savings: '$22/month (-12%)',
+            impact: 'low',
+            status: 'available',
+            iacDiffPatch: `resource "aws_db_instance" "postgres" {\n- instance_class = "db.t3.medium"\n+ instance_class = "db.t4g.small"\n}`,
+        },
+        {
+            id: 'reserved',
+            title: 'Switch production baseline compute to 1-year Compute Savings Plan',
+            savings: '$120/month (-22%)',
             impact: 'high',
-            status: 'pending',
-            iacDiffPatch: `+ resource "aws_vpc_endpoint" "s3" { service_name = "com.amazonaws.us-east-1.s3" }`,
+            status: 'available',
+            iacDiffPatch: `module "finops_commitment" {\n+ commitment_term = "1_YEAR_NO_UPFRONT"\n+ hourly_commit_usd = 0.085\n}`,
         },
     ],
 };
@@ -93,6 +93,27 @@ export default function FinOpsPage() {
     const [finopsData, setFinopsData] = useState<any>(DEFAULT_FINOPS_DATA);
     const [tab, setTab] = useState<'overview' | 'tiers' | 'free-tier' | 'estimates'>('overview');
     const [applyingOpt, setApplyingOpt] = useState<string | null>(null);
+    const [runningFinopsAgent, setRunningFinopsAgent] = useState(false);
+    const [agentAuditBanner, setAgentAuditBanner] = useState<string | null>(null);
+
+    const handleRunFinOpsAgentAudit = async () => {
+        setRunningFinopsAgent(true);
+        setAgentAuditBanner(null);
+        try {
+            const [opaRes] = await Promise.all([
+                api.getFinOpsOpa().catch(() => null),
+                api.triggerAgent('finops-agent', 'Run multi-cloud spend anomaly scan, OPA/Rego budget evaluation, and ARM64 rightsizing audit').catch(() => null),
+            ]);
+            if (opaRes) {
+                setFinopsData((prev: any) => ({ ...prev, opaEvaluation: opaRes }));
+                setAgentAuditBanner(opaRes.agentToolOutput || 'FinOps Agent completed OPA/Rego & multi-cloud cost evaluation.');
+            } else {
+                setAgentAuditBanner('FinOps Agent audit dispatched — view live reasoning chain in Agents Console.');
+            }
+        } finally {
+            setRunningFinopsAgent(false);
+        }
+    };
 
     const handleApplyOptimization = async (optId: string) => {
         setApplyingOpt(optId);
@@ -142,12 +163,59 @@ export default function FinOpsPage() {
 
     return (
         <div>
-            <div style={{ marginBottom: 24 }}>
-                <h1 style={{ fontSize: 22, fontWeight: 700 }}><span className="gradient-text">FinOps Dashboard</span></h1>
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
-                    Cost analysis, usage limits and platform plans
-                </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 12 }}>
+                <div>
+                    <h1 style={{ fontSize: 22, fontWeight: 700 }}><span className="gradient-text">FinOps Dashboard</span></h1>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
+                        Multi-cloud cost intelligence, OPA/Rego budget gates & FinOps Agent optimization
+                    </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <a
+                        href="/dashboard/agents?agent=finops-agent"
+                        style={{
+                            padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, textDecoration: 'none',
+                            background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)', color: '#fbbf24',
+                        }}
+                    >
+                        💰 Inspect FinOps Agent ↗
+                    </a>
+                    <button
+                        onClick={handleRunFinOpsAgentAudit}
+                        disabled={runningFinopsAgent}
+                        className="btn-primary"
+                        style={{ fontSize: 12, padding: '8px 14px' }}
+                    >
+                        {runningFinopsAgent ? '⏳ Running FinOps Agent...' : '🤖 Run FinOps Agent & OPA Audit'}
+                    </button>
+                </div>
             </div>
+
+            {agentAuditBanner && (
+                <div className="glass-card" style={{
+                    padding: '10px 14px', marginBottom: 16, fontSize: 12, color: '#34d399',
+                    border: '1px solid rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.08)',
+                    fontFamily: 'JetBrains Mono, monospace',
+                }}>
+                    🤖 FinOps Agent: {agentAuditBanner}
+                </div>
+            )}
+
+            {Array.isArray(finopsData?.anomalies) && finopsData.anomalies.length > 0 && (
+                <div className="glass-card" style={{
+                    padding: '12px 16px', marginBottom: 16, border: '1px solid rgba(248,113,113,0.35)',
+                    background: 'rgba(248,113,113,0.08)',
+                }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#f87171', marginBottom: 6 }}>
+                        ⚠️ FinOps Spend Anomalies Detected ({finopsData.anomalies.length})
+                    </div>
+                    {finopsData.anomalies.map((a: any) => (
+                        <div key={a.deployId} style={{ fontSize: 11, color: '#fca5a5', marginTop: 3 }}>
+                            • <strong>{a.projectName}</strong> ({a.environment}) — ${a.costUsd}/mo (+{a.deviationPct}% above rolling average): {a.reason}
+                        </div>
+                    ))}
+                </div>
+            )}
 
             {/* Tabs */}
             <div style={{ display: 'flex', gap: 4, marginBottom: 24, borderBottom: '1px solid var(--border-color)', paddingBottom: 0 }}>

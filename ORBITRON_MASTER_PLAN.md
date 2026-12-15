@@ -373,6 +373,23 @@ flowchart LR
   - `README.md` & `ORBITRON_MASTER_PLAN.md`: `📊 What works today` durum tablosu, `📡 API reference` uç nokta listesi ve Bölüm 2 (`Gerçek Durum Analizi`) v2.0 mimarisiyle tam uyumlu hale getirildi.
   - `backend/src/common/crypto.util.ts` (`verifyOAuthState`): `Buffer.from(..., 'hex')` çağrısının hex olmayan sonekleri sessizce yok saymasını engellemek için kanonik `base64url` bütünlük kontrolü ve katı 64 karakterlik `/^[0-9a-f]{64}$/i` imza doğrulaması eklendi.
   - `backend/src/deployments/devops-engine.spec.ts` & `backend/src/auth/auth.service.spec.ts`: Tahrif edilmiş OAuth CSRF `state` reddi, güvensiz IaC/Dockerfile için Checkov Security Gate `BLOCKED` doğrulaması, bütçe aşımı tespiti ve `AuthService` birim testleri güncellenerek tüm backend test paketi `4/4 Suite (24/24 Test) PASS` seviyesine çıkarıldı.
+- **Tüm Platform İş Akışlarının 5 Uzman Ajan Filosuna (`bootstrap`, `infra`, `finops`, `pipeline`, `sre` + BYOA) Uçtan Uca Bağlanması (`4/4 Suite, 27/27 PASS` — Tamamlandı ✅):**
+  - `backend/src/agents/agents.service.ts`, `agents.controller.ts` & `agent-tools.registry.ts`:
+    - `bootstrap-agent` 5. çekirdek ajan olarak `AGENT_DEFINITIONS` listesine eklendi; BYOA özel ajanları (`custom-*`) `prisma.agentConfig` üzerinden kalıcı hale getirildi (`hydrateCustomAgents`) ve `DELETE /api/agents/custom/:id` eklendi.
+    - Tüm servislerin (`Deployments`, `Incidents`, `FinOps`, `CostMonitor`) ortak kullanacağı `executeAgent(...)` ve doğrudan guardrail korumalı araç yürütme (`POST /api/agents/:id/invoke-tool`) + `GET /api/agents/executions/recent` uç noktaları eklendi.
+    - BYOA ajanlarına yıkıcı olmayan katalog araçlarında izin verilirken `cloud.destroy` ve tanınmayan yıkıcı araç isimleri için fail-closed koruma getirildi; `executeDeterministicAgentTool` canlı `files` / `repoAnalysis` verilerini ve `cloud.destroy` aracını destekleyecek şekilde genişletildi.
+  - `backend/src/kagent-bridge/kagent-bridge.service.ts`: Multi-LLM desteği (**Gemini, OpenAI, Anthropic, Ollama**) ve kullanıcı BYOK anahtarları (`prisma.apiKey`) eklendi; bağlama duyarlı deterministik araç yürütme, `sre-agent` olay iyileştirme araçları (`cloud.scale` / `deploy.rollback`) ve `invokeReal` üzerinde tenant namespace izolasyonu + `onStep` akışı düzeltildi.
+  - `backend/src/deployments/deployments.service.ts`, `incidents/incidents.service.ts`, `finops/finops.service.ts`, `cost-monitor/cost-monitor.service.ts` & `gateway/events.gateway.ts`:
+    - 5 aşamalı deployment orkestrasyonu, `rollback`, `destroyEnvironment` (`cloud.destroy` guardrail), `createGithubSetupPullRequest` (`pipeline-agent`) ve `nl-mutate` (`infra-agent` + `finops-agent`) doğrudan `AgentsService` üzerinden yürütülmeye başlandı; mükerrer `DEPLOY_COMPLETED` WebSocket yayını giderildi.
+    - `IncidentsService` (`autoHealNow` ve otonom SAAV döngüsü) gerçek `sre-agent` yürütmesi ve YAML runbook araçlarıyla bağlandı; `getSaavTimeline` gerçek `AgentExecution` verilerini sunacak şekilde güncellendi.
+    - `FinopsService` (`applyOptimization` ve `evaluateOpaPolicies`) `finops-agent` üzerinden yürütülmeye ve uygulanan optimizasyonlar `AuditLog`'dan kalıcı olarak yüklenmeye başlandı.
+    - `CostMonitorService.applyScaling` `sre-agent` (`cloud.scale`) aracına bağlandı ve `getOpenTelemetryTraces` içindeki eksik `where: { userId }` tenant izolasyon açığı kapatıldı.
+  - `frontend/src/lib/api.ts` & Dashboard UI (`agents`, `pipeline`, `finops`, `self-healing`, `preview/[id]`, `settings`, `CommandPalette`):
+    - `api.ts` içine `invokeAgentTool`, `deleteCustomAgent`, `getRecentAgentExecutions`, `getFinOpsOpa`, `chatWithContainer` eklendi ve CSV `exportAuditLogs` yanıt ayrıştırması düzeltildi.
+    - `agents/page.tsx` üzerinde Tool Catalog (`tool.name`) ve Benchmark alan eşleştirme hataları düzeltildi; **⚡ Direct Guardrail-Enforced Tool Runner**, deployment hedef seçici, `?agent=` derin bağlantı, BYOA silme/tam form ve Reasoning Chain üzerinde `input` + Guardrail rozetleri eklendi.
+    - `pipeline`, `finops`, `self-healing`, `preview/[id]`, `settings` ve `CommandPalette` sayfaları 5 çekirdek ajan + BYOA filosuyla tam bağlandı (`settings` artık dinamik `getAgents()` + `getModels()` + `temperature` + `customPrompt` destekliyor; `self-healing` YAML runbook/SAAV alan eşleştirmesi düzeltildi).
+  - `ORBITRON_PRODUCT_OVERVIEW.md`, `docs/architecture.md`, `docs/adr/001-architecture-decisions.md`, `docs/wiki/Wiki.md`, `docs/wiki/Code.md` & `devops-engine.spec.ts`: Eski RabbitMQ ve 4-ajan referansları temizlendi; yeni ajan/guardrail/tenant-izolasyon testleriyle tüm backend testleri `4/4 Suite (27/27 Test) PASS` ve frontend production build (`17/17` sayfa) hatasız doğrulandı.
+
 
 
 

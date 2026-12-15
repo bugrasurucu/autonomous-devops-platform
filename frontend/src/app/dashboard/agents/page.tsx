@@ -24,7 +24,10 @@ export default function AgentsPage() {
     const [executions, setExecutions] = useState<any[]>([]);
     const [activeExec, setActiveExec] = useState<any>(null);
     const [liveSteps, setLiveSteps] = useState<any[]>([]);
+    const [liveToolCalls, setLiveToolCalls] = useState<any[]>([]);
     const [customTask, setCustomTask] = useState('');
+    const [deployments, setDeployments] = useState<any[]>([]);
+    const [targetDeploymentId, setTargetDeploymentId] = useState('');
     const [triggering, setTriggering] = useState(false);
     const [toolCatalog, setToolCatalog] = useState<any[]>([]);
     const [benchmarkData, setBenchmarkData] = useState<any>(null);
@@ -35,31 +38,87 @@ export default function AgentsPage() {
     const [byoaName, setByoaName] = useState('Security Compliance Auditor');
     const [byoaRole, setByoaRole] = useState('SOC2 & HIPAA Compliance');
     const [byoaDesc, setByoaDesc] = useState('Audits multi-cloud OpenTofu plans and K8s manifests against SOC2 Type II & HIPAA controls in an isolated namespace.');
+    const [byoaCapabilities, setByoaCapabilities] = useState('soc2-audit, hipaa-gate, opa-policy, sbom-verify');
+    const [byoaMcpServers, setByoaMcpServers] = useState('byoa-compliance-mcp, opa-rego-mcp');
+    const [byoaPrompt, setByoaPrompt] = useState('');
+    const [byoaModel, setByoaModel] = useState('gemini-2.5-flash');
     const [registeringByoa, setRegisteringByoa] = useState(false);
+    const [selectedToolName, setSelectedToolName] = useState('repo.read_file');
+    const [toolEnvironment, setToolEnvironment] = useState('production');
+    const [toolApprovedByHuman, setToolApprovedByHuman] = useState(false);
+    const [invokingTool, setInvokingTool] = useState(false);
+    const [toolRunResult, setToolRunResult] = useState<any>(null);
 
     const handleRegisterByoa = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!byoaName.trim() || !byoaRole.trim()) return;
         setRegisteringByoa(true);
         try {
+            const caps = byoaCapabilities.split(',').map((s) => s.trim()).filter(Boolean);
+            const mcps = byoaMcpServers.split(',').map((s) => s.trim()).filter(Boolean);
             const res: any = await api.registerCustomAgent({
                 name: byoaName.trim(),
                 role: byoaRole.trim(),
                 description: byoaDesc.trim(),
                 emoji: '🧩',
                 color: '#c084fc',
-                capabilities: ['soc2-audit', 'hipaa-gate', 'opa-policy', 'sbom-verify'],
-                mcpServers: ['byoa-compliance-mcp', 'opa-rego-mcp'],
+                capabilities: caps.length ? caps : ['custom-runbook', 'repo-audit'],
+                mcpServers: mcps.length ? mcps : ['byoa-mcp-server'],
+                customPrompt: byoaPrompt.trim() || undefined,
+                model: byoaModel || 'gemini-2.5-flash',
             });
             if (res?.agent) {
                 const updated = await api.getAgents();
                 setAgents(updated);
+                setSelected(res.agent);
                 setShowByoaModal(false);
             }
         } catch {
             // ignore
         } finally {
             setRegisteringByoa(false);
+        }
+    };
+
+    const handleDeleteByoa = async (e: React.MouseEvent, agentId: string) => {
+        e.stopPropagation();
+        try {
+            await api.deleteCustomAgent(agentId);
+            const updated = await api.getAgents();
+            setAgents(updated);
+            if (selected?.id === agentId) {
+                setSelected(updated[0] || null);
+            }
+        } catch {
+            // ignore
+        }
+    };
+
+    const handleInvokeTool = async () => {
+        if (!selected || !selectedToolName) return;
+        setInvokingTool(true);
+        setToolRunResult(null);
+        try {
+            const targetDep = deployments.find((d) => d.deployId === targetDeploymentId || d.id === targetDeploymentId);
+            const res = await api.invokeAgentTool(selected.id, selectedToolName, {
+                provider: targetDep?.provider || 'aws',
+                region: targetDep?.region || 'us-east-1',
+                projectName: targetDep?.projectName || 'orbitron-service',
+                environment: toolEnvironment,
+                budget: targetDep?.budget || 120,
+                approvedByHuman: toolApprovedByHuman,
+            });
+            setToolRunResult(res);
+            const [execs, updatedAgents] = await Promise.all([
+                api.getAgentExecutions(selected.id, 8),
+                api.getAgents(),
+            ]);
+            setExecutions(execs);
+            setAgents(updatedAgents);
+        } catch (err: any) {
+            setToolRunResult({ error: err?.message || 'Tool invocation failed' });
+        } finally {
+            setInvokingTool(false);
         }
     };
 
@@ -85,6 +144,11 @@ export default function AgentsPage() {
         api.getAgentRuntimeProfile()
             .then((profile: any) => setRuntimeProfile(profile))
             .catch(() => {});
+        api.getDeployments(15)
+            .then((deps: any) => {
+                if (Array.isArray(deps)) setDeployments(deps);
+            })
+            .catch(() => {});
     }, []);
 
     // Use a ref for selected so the polling interval doesn't depend on it
@@ -98,13 +162,21 @@ export default function AgentsPage() {
         const load = async () => {
             try {
                 const data = await api.getAgents();
-                if (cancelled) return;
+                if (cancelled || !Array.isArray(data)) return;
                 setAgents(data);
-                // Sync the selected agent state without causing a re-render loop
+                // Sync the selected agent state or honor `?agent=<id>` deep-link
                 const cur = selectedRef.current;
                 if (cur) {
                     const updated = data.find((a: any) => a.id === cur.id);
                     if (updated) setSelected(updated);
+                } else if (data.length > 0) {
+                    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+                    const requestedAgentId = params?.get('agent');
+                    const requestedDeployId = params?.get('deploymentId');
+                    if (requestedDeployId) setTargetDeploymentId(requestedDeployId);
+                    const initial = (requestedAgentId && data.find((a: any) => a.id === requestedAgentId)) || data[0];
+                    setSelected(initial);
+                    api.getAgentExecutions(initial.id, 8).then(setExecutions).catch(() => {});
                 }
             } catch { /* ignore */ }
         };
@@ -121,8 +193,10 @@ export default function AgentsPage() {
         setSelected(agent);
         setActiveExec(null);
         setLiveSteps([]);
+        setLiveToolCalls([]);
+        setToolRunResult(null);
         try {
-            const execs = await api.getAgentExecutions(agent.id, 5);
+            const execs = await api.getAgentExecutions(agent.id, 8);
             setExecutions(execs);
         } catch { setExecutions([]); }
     };
@@ -132,15 +206,16 @@ export default function AgentsPage() {
         if (!cur) return;
         setTriggering(true);
         setLiveSteps([]);
+        setLiveToolCalls([]);
         setActiveExec(null);
         try {
-            const triggerResult = await api.triggerAgent(cur.id, customTask || undefined);
+            await api.triggerAgent(cur.id, customTask || undefined, targetDeploymentId || undefined);
             setCustomTask('');
 
             // Poll for real execution steps from the backend
             let attempts = 0;
             const maxAttempts = 15; // ~30 seconds max
-            const pollInterval = 2000;
+            const pollInterval = 1500;
 
             const poll = async () => {
                 attempts++;
@@ -148,7 +223,7 @@ export default function AgentsPage() {
                     const execs = await api.getAgentExecutions(cur.id, 1);
                     if (execs.length > 0) {
                         const latest = execs[0];
-                        // Try to get detailed steps from the execution
+                        // Try to get detailed steps & tool calls from the execution
                         const detail = await api.getAgentExecutionSteps(cur.id, latest.id);
                         if (detail && Array.isArray(detail.steps) && detail.steps.length > 0) {
                             setLiveSteps(detail.steps.map((s: any, i: number) => ({
@@ -157,10 +232,11 @@ export default function AgentsPage() {
                                 timestamp: s.timestamp || new Date().toISOString(),
                             })));
                         }
+                        if (detail && Array.isArray(detail.toolCalls)) {
+                            setLiveToolCalls(detail.toolCalls);
+                        }
                         if (latest.status === 'completed' || latest.status === 'failed') {
-                            // Execution finished — show final result
                             if (detail && (!detail.steps || detail.steps.length === 0)) {
-                                // No detailed steps from backend, show summary
                                 setLiveSteps([{
                                     id: 'summary',
                                     type: latest.status === 'completed' ? 'observe' : 'reason',
@@ -168,7 +244,7 @@ export default function AgentsPage() {
                                     timestamp: latest.completedAt || new Date().toISOString(),
                                 }]);
                             }
-                            setExecutions(await api.getAgentExecutions(cur.id, 5));
+                            setExecutions(await api.getAgentExecutions(cur.id, 8));
                             setTriggering(false);
                             return;
                         }
@@ -178,20 +254,18 @@ export default function AgentsPage() {
                 if (attempts < maxAttempts) {
                     setTimeout(poll, pollInterval);
                 } else {
-                    // Timeout — show what we have
                     setLiveSteps(prev => prev.length > 0 ? prev : [{
                         id: 'timeout',
                         type: 'observe',
                         content: 'Agent is still processing. Check back shortly.',
                         timestamp: new Date().toISOString(),
                     }]);
-                    try { setExecutions(await api.getAgentExecutions(cur.id, 5)); } catch {}
+                    try { setExecutions(await api.getAgentExecutions(cur.id, 8)); } catch {}
                     setTriggering(false);
                 }
             };
 
-            // Start polling after a brief delay to let the backend create the execution
-            setTimeout(poll, 1500);
+            setTimeout(poll, 1000);
         } catch (e: any) {
             alert(e.message);
             setTriggering(false);
@@ -202,9 +276,11 @@ export default function AgentsPage() {
         const cur = selectedRef.current;
         setActiveExec(exec);
         setLiveSteps([]);
+        setLiveToolCalls([]);
         try {
             const detail = await api.getAgentExecutionSteps(cur?.id, exec.id);
             if (detail?.steps) setLiveSteps(detail.steps);
+            if (Array.isArray(detail?.toolCalls)) setLiveToolCalls(detail.toolCalls);
         } catch { /* ignore */ }
     };
 
@@ -277,6 +353,33 @@ export default function AgentsPage() {
                                 value={byoaDesc}
                                 onChange={e => setByoaDesc(e.target.value)}
                                 rows={2}
+                                placeholder="Agent Description"
+                                style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12 }}
+                            />
+                            <input
+                                value={byoaCapabilities}
+                                onChange={e => setByoaCapabilities(e.target.value)}
+                                placeholder="Capabilities (comma-separated, e.g. soc2-audit, opa-policy)"
+                                style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12 }}
+                            />
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                                <input
+                                    value={byoaMcpServers}
+                                    onChange={e => setByoaMcpServers(e.target.value)}
+                                    placeholder="MCP Servers (comma-separated)"
+                                    style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12 }}
+                                />
+                                <input
+                                    value={byoaModel}
+                                    onChange={e => setByoaModel(e.target.value)}
+                                    placeholder="LLM Model (e.g. gemini-2.5-flash)"
+                                    style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12 }}
+                                />
+                            </div>
+                            <input
+                                value={byoaPrompt}
+                                onChange={e => setByoaPrompt(e.target.value)}
+                                placeholder="Custom System Instructions (optional)"
                                 style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12 }}
                             />
                             <button
@@ -312,27 +415,30 @@ export default function AgentsPage() {
                         <button onClick={() => setShowToolsModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>✕ Close</button>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 10 }}>
-                        {toolCatalog.map((tool: any) => (
-                            <div key={tool.id} style={{
-                                padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.6)',
-                                border: `1px solid ${tool.requiresApprovalInProd ? 'rgba(248,113,113,0.3)' : 'rgba(52,211,153,0.2)'}`,
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                    <code style={{ fontSize: 12, fontWeight: 700, color: '#818cf8' }}>{tool.id}</code>
-                                    <span style={{
-                                        fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
-                                        background: tool.requiresApprovalInProd ? 'rgba(248,113,113,0.15)' : 'rgba(52,211,153,0.15)',
-                                        color: tool.requiresApprovalInProd ? '#f87171' : '#34d399',
-                                    }}>
-                                        {tool.requiresApprovalInProd ? '🔒 HITL Approval' : '✓ Auto-Allowed'}
-                                    </span>
+                        {toolCatalog.map((tool: any) => {
+                            const toolName = tool.name || tool.id || 'unknown';
+                            return (
+                                <div key={toolName} style={{
+                                    padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.6)',
+                                    border: `1px solid ${tool.requiresApprovalInProd ? 'rgba(248,113,113,0.3)' : 'rgba(52,211,153,0.2)'}`,
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                        <code style={{ fontSize: 12, fontWeight: 700, color: '#818cf8' }}>{toolName}</code>
+                                        <span style={{
+                                            fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                                            background: tool.requiresApprovalInProd ? 'rgba(248,113,113,0.15)' : 'rgba(52,211,153,0.15)',
+                                            color: tool.requiresApprovalInProd ? '#f87171' : '#34d399',
+                                        }}>
+                                            {tool.requiresApprovalInProd ? '🔒 HITL Approval' : '✓ Auto-Allowed'}
+                                        </span>
+                                    </div>
+                                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>{tool.description}</div>
+                                    <div style={{ fontSize: 10, color: '#94a3b8' }}>
+                                        Allowed Agents: <strong>{(tool.allowedAgents || []).join(', ')}</strong>
+                                    </div>
                                 </div>
-                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>{tool.description}</div>
-                                <div style={{ fontSize: 10, color: '#94a3b8' }}>
-                                    Allowed Agents: <strong>{(tool.allowedAgents || []).join(', ')}</strong>
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </div>
             )}
@@ -343,7 +449,7 @@ export default function AgentsPage() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                         <div>
                             <h3 style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
-                                🧪 10-Stack Multi-Cloud Evaluation Benchmark — {benchmarkData.passed}/{benchmarkData.totalStacks} Passed ({benchmarkData.passRatePct}%)
+                                🧪 10-Stack Multi-Cloud Evaluation Benchmark — {benchmarkData.passedCount ?? benchmarkData.passed ?? 0}/{benchmarkData.totalArchetypes ?? benchmarkData.totalStacks ?? 10} Passed ({benchmarkData.passRatePercent ?? benchmarkData.passRatePct ?? 100}%)
                             </h3>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                                 End-to-end verification across Repo Analysis → OpenTofu Plan Diff → Checkov Security Gate → Infracost Multi-Cloud Gate
@@ -365,10 +471,13 @@ export default function AgentsPage() {
                             </thead>
                             <tbody>
                                 {(Array.isArray(benchmarkData.results) ? benchmarkData.results : []).map((r: any) => (
-                                    <tr key={r.stack} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>{r.stack}</td>
+                                    <tr key={r.id || r.stack} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                                        <td style={{ padding: '8px 10px', fontWeight: 600 }}>
+                                            <div>{r.name || r.stack}</div>
+                                            {r.framework && <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.stack} · {r.framework}</div>}
+                                        </td>
                                         <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#818cf8' }}>{r.provider?.toUpperCase()}</td>
-                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#34d399' }}>+{r.planResourcesAdded} resources</td>
+                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#34d399' }}>+{r.resourcesPlanned ?? r.planResourcesAdded ?? 0} resources</td>
                                         <td style={{ padding: '8px 10px' }}>{r.securityScore}%</td>
                                         <td style={{ padding: '8px 10px', color: '#fbbf24', fontWeight: 600 }}>${r.estimatedMonthlyUsd}/mo</td>
                                         <td style={{ padding: '8px 10px' }}>
@@ -421,10 +530,23 @@ export default function AgentsPage() {
                                     animation: agent.status === 'working' ? 'pulse 1.5s infinite' : undefined,
                                 }} />
                             </div>
-                            <div style={{ display: 'flex', gap: 8, marginTop: 8, fontSize: 11, color: 'var(--text-secondary)' }}>
+                            <div style={{ display: 'flex', gap: 8, marginTop: 8, fontSize: 11, color: 'var(--text-secondary)', alignItems: 'center' }}>
                                 <span>🔧 {getTools(agent).length} tools</span>
                                 <span>📊 {agent.stats?.totalRuns || 0} runs</span>
-                                <span style={{ color: '#34d399' }}>✓ {agent.stats?.successRate || 100}%</span>
+                                <span style={{ color: '#34d399' }}>✓ {agent.stats?.successRate ?? 100}%</span>
+                                {agent.id?.startsWith('custom-') && (
+                                    <button
+                                        onClick={(e) => handleDeleteByoa(e, agent.id)}
+                                        title="Remove custom BYOA agent"
+                                        style={{
+                                            marginLeft: 'auto', background: 'rgba(248,113,113,0.12)',
+                                            border: '1px solid rgba(248,113,113,0.3)', color: '#f87171',
+                                            borderRadius: 5, padding: '1px 6px', fontSize: 10, cursor: 'pointer',
+                                        }}
+                                    >
+                                        🗑️
+                                    </button>
+                                )}
                             </div>
                         </div>
                     ))}
@@ -486,11 +608,26 @@ export default function AgentsPage() {
                                 </div>
                             </div>
 
-                            {/* Trigger */}
-                            <div style={{ display: 'flex', gap: 8 }}>
+                            {/* Trigger against optional deployment */}
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                                {deployments.length > 0 && (
+                                    <select
+                                        className="input-field"
+                                        style={{ minWidth: 190, fontSize: 12 }}
+                                        value={targetDeploymentId}
+                                        onChange={e => setTargetDeploymentId(e.target.value)}
+                                    >
+                                        <option value="">🌐 Fleet-wide (no target deploy)</option>
+                                        {deployments.map((d: any) => (
+                                            <option key={d.id} value={d.deployId}>
+                                                📦 {d.projectName} ({d.environment} · {d.region})
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
                                 <input
                                     className="input-field"
-                                    style={{ flex: 1 }}
+                                    style={{ flex: 1, minWidth: 200 }}
                                     placeholder={`Custom task for ${selected.name}... (optional)`}
                                     value={customTask}
                                     onChange={e => setCustomTask(e.target.value)}
@@ -504,6 +641,79 @@ export default function AgentsPage() {
                                 >
                                     {triggering || selected.status === 'working' ? '⏳ Running...' : '▶ Trigger'}
                                 </button>
+                            </div>
+
+                            {/* Direct Guardrail-Enforced Tool Runner */}
+                            <div style={{
+                                padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.55)',
+                                border: '1px solid rgba(129,140,248,0.2)',
+                            }}>
+                                <div style={{ fontSize: 11, fontWeight: 700, color: '#818cf8', marginBottom: 8 }}>
+                                    ⚡ Direct Guardrail-Enforced Tool Execution
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <select
+                                        className="input-field"
+                                        style={{ fontSize: 12, padding: '6px 10px' }}
+                                        value={selectedToolName}
+                                        onChange={e => setSelectedToolName(e.target.value)}
+                                    >
+                                        {(toolCatalog.length > 0 ? toolCatalog : [
+                                            { name: 'repo.read_file' }, { name: 'iac.plan' }, { name: 'security.scan' },
+                                            { name: 'cost.estimate' }, { name: 'cloud.metrics' }, { name: 'cloud.scale' },
+                                            { name: 'deploy.rollback' }, { name: 'cloud.destroy' },
+                                        ]).map((t: any) => (
+                                            <option key={t.name} value={t.name}>{t.name}</option>
+                                        ))}
+                                    </select>
+                                    <select
+                                        className="input-field"
+                                        style={{ fontSize: 12, padding: '6px 10px' }}
+                                        value={toolEnvironment}
+                                        onChange={e => setToolEnvironment(e.target.value)}
+                                    >
+                                        <option value="production">production</option>
+                                        <option value="staging">staging</option>
+                                        <option value="development">development</option>
+                                    </select>
+                                    {selectedToolName === 'cloud.destroy' && (
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#fbbf24', cursor: 'pointer' }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={toolApprovedByHuman}
+                                                onChange={e => setToolApprovedByHuman(e.target.checked)}
+                                            />
+                                            HITL Approved
+                                        </label>
+                                    )}
+                                    <button
+                                        onClick={handleInvokeTool}
+                                        disabled={invokingTool}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                                            background: 'rgba(52,211,153,0.16)', border: '1px solid rgba(52,211,153,0.35)', color: '#34d399',
+                                        }}
+                                    >
+                                        {invokingTool ? '⏳ Executing...' : '▶ Run Tool'}
+                                    </button>
+                                </div>
+                                {toolRunResult && (
+                                    <div style={{
+                                        marginTop: 10, padding: '8px 10px', borderRadius: 8, fontSize: 11,
+                                        background: toolRunResult.guardrail?.allowed ? 'rgba(52,211,153,0.08)' : 'rgba(248,113,113,0.1)',
+                                        border: `1px solid ${toolRunResult.guardrail?.allowed ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.35)'}`,
+                                    }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontWeight: 700 }}>
+                                            <span style={{ color: toolRunResult.guardrail?.allowed ? '#34d399' : '#f87171' }}>
+                                                {toolRunResult.guardrail?.allowed ? '✅ GUARDRAIL ALLOWED' : '🛡️ GUARDRAIL BLOCKED'} — {toolRunResult.tool || selectedToolName}
+                                            </span>
+                                            {toolRunResult.durationMs && <span style={{ color: '#94a3b8' }}>{toolRunResult.durationMs}ms</span>}
+                                        </div>
+                                        <div style={{ color: '#cbd5e1', fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+                                            {toolRunResult.output || toolRunResult.error}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -539,43 +749,69 @@ export default function AgentsPage() {
                                 </div>
                             ) : (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 400, overflow: 'auto' }}>
-                                    {liveSteps.map((step, i) => (
-                                        <div key={step.id || i} style={{
-                                            padding: '12px 14px', borderRadius: 10,
-                                            background: STEP_COLORS[step.type] + '08',
-                                            border: `1px solid ${STEP_COLORS[step.type]}25`,
-                                            animation: 'fadeIn 0.3s ease',
-                                        }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                                                <span style={{ fontSize: 14 }}>{STEP_ICONS[step.type]}</span>
-                                                <span style={{ fontSize: 11, fontWeight: 700, color: STEP_COLORS[step.type], letterSpacing: '0.08em' }}>
-                                                    {STEP_LABELS[step.type]}
-                                                </span>
-                                                {step.tool && (
-                                                    <span style={{
-                                                        fontSize: 10, padding: '1px 6px', borderRadius: 4,
-                                                        background: 'rgba(251,191,36,0.1)', color: '#fbbf24',
-                                                        fontFamily: 'monospace',
-                                                    }}>{step.tool}</span>
-                                                )}
-                                                <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-secondary)' }}>
-                                                    {step.durationMs ? `${step.durationMs}ms` : ''}
-                                                </span>
-                                            </div>
-                                            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.6 }}>
-                                                {step.content || step.tool}
-                                            </div>
-                                            {step.output && (
-                                                <div style={{
-                                                    marginTop: 8, padding: '6px 10px', borderRadius: 6,
-                                                    background: 'rgba(15,23,42,0.6)', fontFamily: 'monospace',
-                                                    fontSize: 11, color: '#94a3b8', overflowX: 'auto',
-                                                }}>
-                                                    {step.output}
+                                    {liveSteps.map((step, i) => {
+                                        const matchedCall = step.type === 'act'
+                                            ? liveToolCalls.find((tc: any) => tc.tool === step.tool || tc.rawTool === step.tool)
+                                            : null;
+                                        return (
+                                            <div key={step.id || i} style={{
+                                                padding: '12px 14px', borderRadius: 10,
+                                                background: (STEP_COLORS[step.type] || '#818cf8') + '08',
+                                                border: `1px solid ${(STEP_COLORS[step.type] || '#818cf8')}25`,
+                                                animation: 'fadeIn 0.3s ease',
+                                            }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                                                    <span style={{ fontSize: 14 }}>{STEP_ICONS[step.type] || '⚙️'}</span>
+                                                    <span style={{ fontSize: 11, fontWeight: 700, color: STEP_COLORS[step.type] || '#818cf8', letterSpacing: '0.08em' }}>
+                                                        {STEP_LABELS[step.type] || String(step.type || 'STEP').toUpperCase()}
+                                                    </span>
+                                                    {step.tool && (
+                                                        <span style={{
+                                                            fontSize: 10, padding: '1px 6px', borderRadius: 4,
+                                                            background: 'rgba(251,191,36,0.1)', color: '#fbbf24',
+                                                            fontFamily: 'monospace',
+                                                        }}>{step.tool}</span>
+                                                    )}
+                                                    {matchedCall && (
+                                                        <span
+                                                            title={matchedCall.guardrailReason}
+                                                            style={{
+                                                                fontSize: 10, padding: '1px 6px', borderRadius: 4, fontWeight: 700,
+                                                                background: matchedCall.guardrailAllowed ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.18)',
+                                                                color: matchedCall.guardrailAllowed ? '#34d399' : '#f87171',
+                                                            }}
+                                                        >
+                                                            {matchedCall.guardrailAllowed ? '🛡️ Allowed' : '⛔ Blocked'}
+                                                        </span>
+                                                    )}
+                                                    <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-secondary)' }}>
+                                                        {step.durationMs ? `${step.durationMs}ms` : ''}
+                                                    </span>
                                                 </div>
-                                            )}
-                                        </div>
-                                    ))}
+                                                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.6 }}>
+                                                    {step.content || step.tool}
+                                                </div>
+                                                {step.input && Object.keys(step.input).length > 0 && (
+                                                    <div style={{
+                                                        marginTop: 6, padding: '5px 8px', borderRadius: 6,
+                                                        background: 'rgba(99,102,241,0.08)', fontFamily: 'monospace',
+                                                        fontSize: 10, color: '#a5b4fc', overflowX: 'auto',
+                                                    }}>
+                                                        input: {JSON.stringify(step.input)}
+                                                    </div>
+                                                )}
+                                                {step.output && (
+                                                    <div style={{
+                                                        marginTop: 6, padding: '6px 10px', borderRadius: 6,
+                                                        background: 'rgba(15,23,42,0.6)', fontFamily: 'monospace',
+                                                        fontSize: 11, color: '#94a3b8', overflowX: 'auto',
+                                                    }}>
+                                                        {step.output}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
                                     {(triggering || selected.status === 'working') && liveSteps.length < 6 && (
                                         <div style={{
                                             padding: '12px 14px', borderRadius: 10,

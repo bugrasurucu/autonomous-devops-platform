@@ -8,7 +8,7 @@ Bu belge, **Orbitron Multi-Cloud Autonomous DevOps Platform** mimarisinde alına
 
 - **Durum:** Kabul Edildi (2026-11)
 - **Bağlam:** Salt LLM çıktısıyla üretilen Dockerfile ve Terraform dosyaları halüsinasyon veya sözdizimi hatası riski taşır.
-- **Karar:** Repo analizi (`deepInspectGitHubRepository`), OpenTofu plan diff (`buildStructuredPlanDiff`), güvenlik taraması (`evaluateSecurityGate`) ve çoklu-bulut maliyet hesabı (`calculateMultiCloudCostReport`) **%100 deterministik motorlar** tarafından yürütülür. Ajanlar (`infra-agent`, `pipeline-agent`, `finops-agent`, `sre-agent`) bu deterministik araçları (`agent-tools.registry.ts`) guardrail denetimi altında çağırır.
+- **Karar:** Repo analizi (`deepInspectGitHubRepository`), OpenTofu plan diff (`buildStructuredPlanDiff`), güvenlik taraması (`evaluateSecurityGate`) ve çoklu-bulut maliyet hesabı (`calculateMultiCloudCostReport`) **%100 deterministik motorlar** tarafından yürütülür. Tüm 5 çekirdek ajan (`bootstrap-agent`, `infra-agent`, `finops-agent`, `pipeline-agent`, `sre-agent`) ve izole tenant BYOA (`custom-*`) ajanları bu deterministik araçları (`agent-tools.registry.ts`) guardrail denetimi altında `AgentsService.executeAgent` üzerinden çağırır.
 
 ---
 

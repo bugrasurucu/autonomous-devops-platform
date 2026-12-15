@@ -229,7 +229,7 @@ export default function DashboardPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 18 }}>
                 {[
                     { label: 'Total Deployments', value: stats?.totalDeployments ?? '—', icon: '🚀', color: '#818cf8' },
-                    { label: 'Active Agents', value: stats ? `${stats.activeAgents || stats.totalAgents || 4}` : '4', icon: '🤖', color: '#34d399' },
+                    { label: 'Active Agents', value: stats ? `${stats.activeAgents || stats.totalAgents || 5}` : '5', icon: '🤖', color: '#34d399' },
                     { label: 'Success Rate', value: `${stats?.successRate ?? 95}%`, icon: '✅', color: '#34d399' },
                     { label: 'Est. Monthly Cost', value: usage ? `$${usage.estimatedCost}` : '—', icon: '💰', color: '#fbbf24' },
                 ].map(card => (

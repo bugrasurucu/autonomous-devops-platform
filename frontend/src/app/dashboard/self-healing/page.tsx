@@ -179,6 +179,24 @@ export default function SelfHealingPage() {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <a
+                        href="/dashboard/agents?agent=sre-agent"
+                        style={{
+                            padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, textDecoration: 'none',
+                            background: 'rgba(248,113,113,0.14)', border: '1px solid rgba(248,113,113,0.35)', color: '#f87171',
+                        }}
+                    >
+                        🛡 SRE Agent Console ↗
+                    </a>
+                    <button
+                        onClick={() => api.triggerAgent('sre-agent', 'Proactive SAAV SLO health probe & anomaly scan across production fleet').catch(() => {})}
+                        style={{
+                            padding: '8px 14px', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontWeight: 700,
+                            background: 'rgba(129,140,248,0.14)', border: '1px solid rgba(129,140,248,0.35)', color: '#a5b4fc',
+                        }}
+                    >
+                        🤖 Run SRE Diagnostic
+                    </button>
                     <button
                         onClick={handleLoadTraces}
                         style={{
@@ -310,16 +328,16 @@ export default function SelfHealingPage() {
                             <div key={rb.id} style={{ padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.65)', border: '1px solid rgba(255,255,255,0.06)' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                                     <span style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24' }}>{rb.name}</span>
-                                    <code style={{ fontSize: 10, color: '#34d399' }}>tool: {rb.remediationTool}</code>
+                                    <code style={{ fontSize: 10, color: '#34d399' }}>tool: {rb.tool || rb.remediationTool}</code>
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                                    Trigger: <code>{rb.triggerCondition}</code> · SLO Verify: <code>{rb.verifySlo}</code>
+                                    Trigger: <code>{rb.triggerCondition}</code>
                                 </div>
-                                {rb.yaml && (
+                                {(rb.yamlSpec || rb.yaml) && (
                                     <pre style={{
                                         margin: 0, padding: 8, borderRadius: 6, background: '#050811',
                                         color: '#94a3b8', fontSize: 10, fontFamily: 'JetBrains Mono, monospace', overflowX: 'auto',
-                                    }}>{rb.yaml}</pre>
+                                    }}>{rb.yamlSpec || rb.yaml}</pre>
                                 )}
                             </div>
                         ))}
@@ -335,8 +353,15 @@ export default function SelfHealingPage() {
                             <h3 style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
                                 🔍 4-Stage SAAV Timeline — {saavTimeline.title}
                             </h3>
-                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-                                Matched Runbook: <code style={{ color: '#fbbf24' }}>{saavTimeline.matchedRunbookId}</code> · Status: <strong>{saavTimeline.status}</strong>
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                                <span>Matched Runbook: <code style={{ color: '#fbbf24' }}>{saavTimeline.matchedRunbook?.id || saavTimeline.matchedRunbookId}</code></span>
+                                <span>Status: <strong>{saavTimeline.status}</strong></span>
+                                {saavTimeline.executionId && (
+                                    <span>SRE Exec: <code style={{ color: '#818cf8' }}>{saavTimeline.executionId.slice(0, 10)}</code></span>
+                                )}
+                                <a href="/dashboard/agents?agent=sre-agent" style={{ color: '#38bdf8', textDecoration: 'none', fontWeight: 600 }}>
+                                    Open SRE Agent ↗
+                                </a>
                             </div>
                         </div>
                         <button onClick={() => setSaavTimeline(null)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>✕ Close</button>
@@ -471,7 +496,17 @@ export default function SelfHealingPage() {
                                         </span>
                                     </div>
                                 </div>
-                                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                                <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+                                    <button
+                                        onClick={() => handleInspectTimeline(incident.id)}
+                                        style={{
+                                            padding: '7px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                                            background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)',
+                                            color: '#38bdf8', whiteSpace: 'nowrap',
+                                        }}
+                                    >
+                                        🔍 SAAV Timeline
+                                    </button>
                                     <button
                                         onClick={() => handleAutoHeal(incident.id)}
                                         disabled={resolving === incident.id}

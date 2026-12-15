@@ -51,7 +51,7 @@ flowchart TB
 *   **İşlev:** Multi-Cloud hedef seçimi (AWS / GCP / Azure / Kubernetes), 5 aşamalı canlı pipeline izleme, üretilen 6'lı DevOps IaC paketini görüntüleme/indirme, K8s cluster topoloji simülasyonu ve pod ölçeklendirme, FinOps tek tıkla maliyet optimizasyonu ve SAAV otonom olay iyileştirme konsolu.
 
 ### 2.2 Control Plane API Server (`backend/`)
-*   **Teknoloji:** NestJS, Prisma ORM, PostgreSQL 16, Redis 7, RabbitMQ 3, `@google/genai`.
+*   **Teknoloji:** NestJS 11, Prisma ORM, PostgreSQL 16, Redis 7, Multi-LLM Bridge (`Gemini`, `OpenAI`, `Anthropic`, `Ollama`), Deterministic Tool Guardrail Registry (`agent-tools.registry.ts`).
 *   **İşlev:** JWT kimlik doğrulama, takım ve kota yönetimi, GitHub OAuth / PAT / Username entegrasyonu, gerçek zamanlı GitHub API ağaç taraması (`inspectGitHubRepository`), Multi-Cloud Terraform/CI-CD üretimi ve yerel Docker daemon orkestrasyonu.
 
 ### 2.3 5 Uzman Otonom Ajan Filosu (`orchestrator/` & `.agent/skills/`)

@@ -25,7 +25,7 @@ const LEVEL_BADGE: Record<string, string> = {
 
 // Fallback simulation when SSE unavailable
 const FALLBACK_LOGS: Omit<LogEntry, 'id' | 'timestamp'>[] = [
-    { level: 'info',    source: 'kagent',         message: 'CRD sync — 4 agents healthy' },
+    { level: 'info',    source: 'kagent',         message: 'CRD sync — 5 agents healthy (bootstrap, infra, finops, pipeline, sre)' },
     { level: 'info',    source: 'infra-agent',     message: 'Terraform plan: 0 to add, 0 to change, 0 to destroy' },
     { level: 'success', source: 'pipeline-agent',  message: 'GitHub Actions workflow completed — all checks passed' },
     { level: 'warn',    source: 'finops-agent',    message: 'Budget alert: $2.10 / $5.00 (42%) — within threshold' },

@@ -19,7 +19,7 @@ autonomous-devops-platform/
 │   │   └── finops/          # AWS Pricing API integrations
 │   ├── prisma/              # PostgreSQL ORM schema definitions and migrations
 │   └── Dockerfile           # Multi-stage production compilation runner
-├── frontend/                # Next.js 14 client dashboard
+├── frontend/                # Next.js 16 client dashboard
 │   ├── src/
 │   │   ├── app/             # App router pages (dashboard, deployments, preview, settings)
 │   │   ├── components/      # Observation widgets, TerminalLogger, MetricsWidget Recharts

@@ -28,19 +28,22 @@ const EVENT_OPTIONS = [
     { id: 'deploy.success',    label: 'Deploy Succeeded',    color: '#818cf8' },
 ];
 
-const AGENT_DEFS = [
+const DEFAULT_AGENT_DEFS = [
+    { id: 'bootstrap-agent', name: 'Auto-Bootstrap Agent', emoji: '🔍', color: '#38bdf8', taskType: 'analysis' },
     { id: 'infra-agent', name: 'Infrastructure Agent', emoji: '🏗', color: '#818cf8', taskType: 'iac_generation' },
-    { id: 'pipeline-agent', name: 'Pipeline Agent', emoji: '🔄', color: '#34d399', taskType: 'pipeline' },
     { id: 'finops-agent', name: 'FinOps Agent', emoji: '💰', color: '#fbbf24', taskType: 'cost_calc' },
+    { id: 'pipeline-agent', name: 'Pipeline Agent', emoji: '🔄', color: '#34d399', taskType: 'pipeline' },
     { id: 'sre-agent', name: 'SRE Agent', emoji: '🛡', color: '#f87171', taskType: 'incident_rca' },
 ];
 
-const AVAILABLE_MODELS = [
-    { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5', tier: 'free', desc: 'Fast, cost-efficient' },
-    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', tier: 'pro', desc: 'Balanced performance' },
-    { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini', tier: 'free', desc: 'OpenAI efficient model' },
-    { id: 'gpt-4o', label: 'GPT-4o', tier: 'enterprise', desc: 'Most capable OpenAI' },
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', tier: 'pro', desc: 'Google multimodal' },
+const FALLBACK_MODELS = [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', tier: 'free', desc: 'Google fast multimodal reasoning' },
+    { id: 'gemini-2.0-pro', label: 'Gemini 2.0 Pro', tier: 'pro', desc: 'Google complex IaC & RCA reasoning' },
+    { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5', tier: 'free', desc: 'Anthropic fast & cost-efficient' },
+    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', tier: 'pro', desc: 'Anthropic balanced performance' },
+    { id: 'gpt-4o-mini', label: 'GPT-4o Mini', tier: 'free', desc: 'OpenAI fast efficient model' },
+    { id: 'gpt-4o', label: 'GPT-4o', tier: 'enterprise', desc: 'OpenAI flagship reasoning' },
+    { id: 'ollama:llama3.1', label: 'Ollama Llama 3.1 (Local Air-Gapped)', tier: 'free', desc: 'On-premises private LLM' },
 ];
 
 const TIER_COLORS: Record<string, string> = {
@@ -51,6 +54,7 @@ export default function SettingsPage() {
     const { user, updateUser } = useAuth();
     const [tab, setTab] = useState('profile');
     const [models, setModels] = useState<any[]>([]);
+    const [fleetAgents, setFleetAgents] = useState<any[]>(DEFAULT_AGENT_DEFS);
     const [agentModels, setAgentModels] = useState<any[]>([]);
     const [usage, setUsage] = useState<any>(null);
     const [apiKeys, setApiKeys] = useState<any[]>([]);
@@ -78,6 +82,9 @@ export default function SettingsPage() {
 
     useEffect(() => {
         api.getModels().then(setModels).catch(() => { });
+        api.getAgents().then((ags: any) => {
+            if (Array.isArray(ags) && ags.length > 0) setFleetAgents(ags);
+        }).catch(() => { });
         api.getAgentModels().then(setAgentModels).catch(() => { });
         api.getUsage().then(setUsage).catch(() => { });
         api.getApiKeys().then(setApiKeys).catch(() => { });
@@ -224,10 +231,20 @@ export default function SettingsPage() {
                         </p>
                     </div>
 
-                    {AGENT_DEFS.map(agent => {
+                    {fleetAgents.map(agent => {
                         const config = getAgentConfig(agent.id);
-                        const currentModel = config?.model ?? 'claude-haiku-4-5-20251001';
-                        const modelInfo = AVAILABLE_MODELS.find(m => m.id === currentModel);
+                        const mergedModels = (() => {
+                            const byId = new Map<string, any>();
+                            for (const m of FALLBACK_MODELS) byId.set(m.id, m);
+                            for (const m of (Array.isArray(models) ? models : [])) {
+                                if (m?.id && !byId.has(m.id)) {
+                                    byId.set(m.id, { id: m.id, label: m.name || m.id, tier: m.tier || 'pro', desc: m.provider || 'LLM' });
+                                }
+                            }
+                            return Array.from(byId.values());
+                        })();
+                        const currentModel = config?.model ?? 'gemini-2.5-flash';
+                        const modelInfo = mergedModels.find(m => m.id === currentModel);
                         const isEnabled = config?.enabled !== false;
 
                         return (
@@ -242,7 +259,15 @@ export default function SettingsPage() {
                                             {agent.emoji}
                                         </div>
                                         <div>
-                                            <div style={{ fontSize: 14, fontWeight: 600 }}>{agent.name}</div>
+                                            <div style={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                <span>{agent.name}</span>
+                                                <a
+                                                    href={`/dashboard/agents?agent=${agent.id}`}
+                                                    style={{ fontSize: 10, color: '#818cf8', textDecoration: 'none' }}
+                                                >
+                                                    Inspect ↗
+                                                </a>
+                                            </div>
                                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                                                 Task type: <span style={{ color: agent.color }}>{agent.taskType}</span>
                                             </div>
@@ -272,7 +297,7 @@ export default function SettingsPage() {
                                     </div>
                                 </div>
 
-                                <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                                <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: '1fr 1fr 120px', gap: 12 }}>
                                     <div>
                                         <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>Model</label>
                                         <select
@@ -281,7 +306,7 @@ export default function SettingsPage() {
                                             onChange={e => saveAgentModel(agent.id, { model: e.target.value })}
                                             disabled={savingAgent === agent.id}
                                         >
-                                            {AVAILABLE_MODELS.map(m => (
+                                            {mergedModels.map(m => (
                                                 <option key={m.id} value={m.id}>{m.label} ({m.tier})</option>
                                             ))}
                                         </select>
@@ -289,8 +314,8 @@ export default function SettingsPage() {
                                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'flex', gap: 6, alignItems: 'center' }}>
                                                 <span style={{
                                                     padding: '1px 6px', borderRadius: 4, fontSize: 10,
-                                                    background: TIER_COLORS[modelInfo.tier] + '15',
-                                                    color: TIER_COLORS[modelInfo.tier],
+                                                    background: (TIER_COLORS[modelInfo.tier] || '#818cf8') + '15',
+                                                    color: TIER_COLORS[modelInfo.tier] || '#818cf8',
                                                     fontWeight: 600,
                                                 }}>
                                                     {modelInfo.tier}
@@ -311,6 +336,34 @@ export default function SettingsPage() {
                                             ))}
                                         </select>
                                     </div>
+                                    <div>
+                                        <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>Temp</label>
+                                        <select
+                                            className="input-field"
+                                            defaultValue={String(config?.temperature ?? 0.5)}
+                                            onChange={e => saveAgentModel(agent.id, { temperature: parseFloat(e.target.value) })}
+                                        >
+                                            {['0.1', '0.3', '0.5', '0.7', '0.9'].map(v => (
+                                                <option key={v} value={v}>{v}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+                                <div style={{ marginTop: 10 }}>
+                                    <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+                                        Custom System Prompt / Guardrail Instructions (saved on blur)
+                                    </label>
+                                    <input
+                                        className="input-field"
+                                        style={{ width: '100%', fontSize: 12 }}
+                                        defaultValue={config?.customPrompt?.startsWith('__BYOA_META__:') ? '' : (config?.customPrompt || '')}
+                                        placeholder={`Optional instructions injected into ${agent.name} runs...`}
+                                        onBlur={e => {
+                                            if (e.target.value !== (config?.customPrompt || '')) {
+                                                saveAgentModel(agent.id, { customPrompt: e.target.value });
+                                            }
+                                        }}
+                                    />
                                 </div>
 
                                 {savingAgent === agent.id && (

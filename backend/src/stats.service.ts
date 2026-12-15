@@ -67,7 +67,7 @@ export class StatsService {
             }),
         ]);
 
-        const agents = this.agentsService.getAgents(userId);
+        const agents = await this.agentsService.getAgents(userId);
         const activeAgents = agents.filter((a) => a.status === 'working').length;
         const activeIncidents =
             incidentStats.find((s: any) => s.status === 'active')?._count || 0;

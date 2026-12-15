@@ -1,3 +1,10 @@
+jest.mock('@kubernetes/client-node', () => ({
+    KubeConfig: jest.fn().mockImplementation(() => ({ loadFromDefault: jest.fn(), makeApiClient: jest.fn() })),
+}));
+jest.mock('@google/genai', () => ({
+    GoogleGenAI: jest.fn(),
+}));
+
 import { evaluateSecurityGate, calculateMultiCloudCostReport, verifyDockerfileAndBuildPlan } from './devops-engine';
 import { CLOUD_PROVIDER_CATALOG, buildStructuredPlanDiff } from '../providers/cloud-provider.registry';
 import {
@@ -6,6 +13,8 @@ import {
     runMultiStackBenchmarkSuite,
 } from '../agents/agent-tools.registry';
 import { encryptSecret, decryptSecret, signOAuthState, verifyOAuthState } from '../common/crypto.util';
+import { AgentsService } from '../agents/agents.service';
+import { CostMonitorService } from '../cost-monitor/cost-monitor.service';
 
 describe('Orbitron Autonomous DevOps Engine & Multi-Cloud Verification Suite', () => {
     describe('Phase 0 — AES-256-GCM Encryption & Signed OAuth CSRF State', () => {
@@ -140,6 +149,85 @@ describe('Orbitron Autonomous DevOps Engine & Multi-Cloud Verification Suite', (
             const overBudget = calculateMultiCloudCostReport('aws', 'production', 25, ['postgresql', 'redis']);
             expect(overBudget.withinBudget).toBe(false);
             expect(overBudget.monthlyTotalUsd).toBeGreaterThan(25);
+        });
+    });
+
+    describe('Phase 4 — Unified Agent Fleet Wiring, BYOA Guardrails & Tenant Isolation', () => {
+        it('permits non-destructive catalog tools for BYOA custom agents while blocking destructive tools and unknown destructive names', () => {
+            const byoaScan = evaluateToolGuardrail('custom-soc2-auditor', 'security.scan', { environment: 'production' });
+            expect(byoaScan.allowed).toBe(true);
+
+            const byoaDestroy = evaluateToolGuardrail('custom-soc2-auditor', 'cloud.destroy', { environment: 'production', approvedByHuman: true });
+            expect(byoaDestroy.allowed).toBe(false);
+
+            const unknownDestructive = evaluateToolGuardrail('infra-agent', 'db.drop_tables', { environment: 'production' });
+            expect(unknownDestructive.allowed).toBe(false);
+        });
+
+        it('executes cloud.destroy deterministically and includes bootstrap-agent in the 5-agent fleet', async () => {
+            const destroyResult = executeDeterministicAgentTool('cloud.destroy', {
+                provider: 'gcp',
+                region: 'gcp-europe-west1',
+                projectName: 'demo-api',
+                environment: 'staging',
+                approvedByHuman: true,
+            });
+            expect(destroyResult.output).toContain('OpenTofu Destroy');
+            expect(destroyResult.metadata.destroyed).toBe(true);
+
+            const mockPrisma: any = {
+                agentConfig: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null) },
+                agentExecution: {
+                    groupBy: jest.fn().mockResolvedValue([]),
+                    create: jest.fn().mockResolvedValue({ id: 'exec-1' }),
+                    update: jest.fn().mockResolvedValue({}),
+                },
+                auditLog: { create: jest.fn().mockResolvedValue({}) },
+                apiKey: { findMany: jest.fn().mockResolvedValue([]) },
+            };
+            const mockEvents: any = { emit: jest.fn() };
+            const mockKagent: any = {
+                invokeAgent: jest.fn().mockImplementation(async (_id: string, _req: any, onStep: any) => {
+                    onStep?.({ type: 'act', tool: 'repo.read_file', input: {}, output: 'ok', timestamp: new Date().toISOString(), durationMs: 50 }, 0);
+                    return { sessionId: 's1', agentId: 'bootstrap-agent', status: 'completed', steps: [], result: 'Done', usage: { model: 'gemini-2.5-flash', inputTokens: 100, outputTokens: 50 } };
+                }),
+            };
+            const mockTokenBudget: any = {
+                selectModel: jest.fn().mockReturnValue('gemini-2.5-flash'),
+                resolveModelWithinBudget: jest.fn().mockResolvedValue({ model: 'gemini-2.5-flash', downgraded: false, usagePct: 10 }),
+                recordUsage: jest.fn().mockResolvedValue({}),
+            };
+            const mockTenants: any = {
+                getOrCreateOrgForUser: jest.fn().mockResolvedValue({ id: 'org-12345678' }),
+            };
+
+            const agentsService = new AgentsService(mockPrisma, mockEvents, mockKagent, mockTokenBudget, mockTenants);
+            const agents = await agentsService.getAgents('user-1');
+            expect(agents.map((a) => a.id)).toEqual(
+                expect.arrayContaining(['bootstrap-agent', 'infra-agent', 'finops-agent', 'pipeline-agent', 'sre-agent']),
+            );
+
+            const execRes = await agentsService.executeAgent('user-1', 'bootstrap-agent', {
+                task: 'Inspect repo for deploy-1',
+                deploymentId: 'deploy-1',
+            });
+            expect(execRes.status).toBe('completed');
+            expect(execRes.toolCalls.length).toBe(1);
+            expect(mockPrisma.agentExecution.create).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+        });
+
+        it('enforces strict userId tenant isolation in OpenTelemetry traces exporter', async () => {
+            const mockPrisma: any = {
+                deployment: { findMany: jest.fn().mockResolvedValue([]) },
+                agentExecution: { findMany: jest.fn().mockResolvedValue([]) },
+                incident: { findMany: jest.fn().mockResolvedValue([]) },
+            };
+            const costMonitor = new CostMonitorService(mockPrisma, { emit: jest.fn() } as any, {} as any);
+            await costMonitor.getOpenTelemetryTraces('tenant-user-42');
+            expect(mockPrisma.agentExecution.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({ where: { userId: 'tenant-user-42' } }),
+            );
         });
     });
 });

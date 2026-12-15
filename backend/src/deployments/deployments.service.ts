@@ -275,9 +275,24 @@ export class DeploymentsService implements OnModuleInit {
 
         this.cleanupContainer(existing.deployId);
 
+        const sreExec = await this.agentsService
+            .executeAgent(userId, 'sre-agent', {
+                task: `Rollback ${existing.projectName} [${existing.deployId}] to ${previousHealthy ? previousHealthy.deployId : 'baseline revision'}`,
+                deploymentId: existing.deployId,
+                context: {
+                    action: 'rollback',
+                    runbookTool: 'deploy.rollback',
+                    projectName: existing.projectName,
+                    environment: previousHealthy?.environment || existing.environment,
+                    targetRevision: previousHealthy?.deployId || 'baseline-verified',
+                },
+            })
+            .catch(() => null);
+
         this.eventEmitter.emit('activity.new', {
             userId,
-            text: `⏪ Rollback executed for ${existing.projectName} [${existing.deployId}] → restored ${previousHealthy ? previousHealthy.deployId : 'baseline revision'}`,
+            agentId: 'sre-agent',
+            text: `⏪ SRE Agent Rollback executed for ${existing.projectName} [${existing.deployId}] → restored ${previousHealthy ? previousHealthy.deployId : 'baseline revision'}${sreExec?.executionId ? ` [exec:${sreExec.executionId.slice(0, 8)}]` : ''}`,
             color: '#fbbf24',
             type: 'deploy_rollback',
             deployId: existing.deployId,
@@ -514,9 +529,15 @@ jobs:
 
     private async runOrchestration(userId: string, deployId: string, nodes: any[], config: any) {
         const startTime = Date.now();
-        const org = await this.tenants.getOrCreateOrgForUser(userId);
         const repoMeta = await this.inspectGitHubRepository(config.githubRepo);
-        const estimatedInfraCost = this.computeEstimatedInfraCost(config.environment, config.budget);
+        const cloud = this.resolveCloudTarget(config.region, config.provider);
+        const costReport = calculateMultiCloudCostReport(
+            cloud.provider,
+            config.environment || 'production',
+            Number(config.budget) || 100,
+            repoMeta.databases,
+        );
+        const estimatedInfraCost = costReport.monthlyTotalUsd || this.computeEstimatedInfraCost(config.environment, config.budget);
         let totalTokenCost = 0;
         let failed = false;
         let cancelled = false;
@@ -536,7 +557,6 @@ jobs:
             const node = nodes[i];
 
             node.status = 'running';
-            this.agentsService.setAgentStatus(userId, stage.id, 'working');
             this.eventEmitter.emit('orchestration.updated', {
                 userId, currentFlow: deployId, pattern: 'sequential', nodes: [...nodes],
             });
@@ -547,49 +567,75 @@ jobs:
             });
 
             try {
-                const agentCfg = await this.agentsService.getAgentConfigForUser(userId, stage.id, stage.taskType);
-                const model = agentCfg.model;
-
-                const baseTask = this.buildStageTask(stage.id, { ...config, detectedLanguage: repoMeta.language }, nodes
-                    .slice(0, i)
-                    .filter(n => n.status === 'completed')
-                    .map(n => n.result ?? '')
-                    .join('\n'));
-                const task = agentCfg.customPrompt
-                    ? `${baseTask}\n\nAdditional Agent Instructions:\n${agentCfg.customPrompt}`
-                    : baseTask;
-
-                const result = await this.kagentBridge.invokeAgent(
+                const baseTask = this.buildStageTask(
                     stage.id,
-                    {
-                        task,
-                        namespace: `tenant-${org.id.substring(0, 8)}`,
-                        model,
-                        maxTokens: stage.taskType === 'iac_generation' ? Math.max(agentCfg.maxTokens, 8192) : agentCfg.maxTokens,
+                    { ...config, provider: cloud.provider, detectedLanguage: repoMeta.language },
+                    nodes
+                        .slice(0, i)
+                        .filter(n => n.status === 'completed')
+                        .map(n => n.result ?? '')
+                        .join('\n'),
+                );
+
+                // Route every pipeline stage through the unified AgentsService execution engine
+                const agentResult = await this.agentsService.executeAgent(userId, stage.id, {
+                    task: baseTask,
+                    deploymentId: deployId,
+                    context: {
+                        deploymentId: deployId,
+                        projectName: config.projectName,
+                        provider: cloud.provider,
+                        region: cloud.cleanRegion,
+                        environment: config.environment || 'production',
+                        budget: Number(config.budget) || 100,
+                        githubRepo: config.githubRepo,
+                        repoAnalysis: repoMeta,
+                        databases: repoMeta.databases,
+                        port: repoMeta.detectedPort,
                     },
-                    (step, idx) => {
+                    onStep: (step, idx) => {
                         this.eventEmitter.emit('agent.step', {
                             userId, agentId: stage.id, deployId, step, stepIndex: idx,
                         });
                     },
+                });
+
+                totalTokenCost += this.tokenBudget.calculateCost(
+                    agentResult.usage.model,
+                    agentResult.usage.inputTokens,
+                    agentResult.usage.outputTokens,
                 );
 
-                // Record token usage
-                await this.tokenBudget.recordUsage(org.id, stage.id, stage.taskType, result.usage);
-                totalTokenCost += this.tokenBudget.calculateCost(
-                    result.usage.model, result.usage.inputTokens, result.usage.outputTokens
-                );
+                node.executionId = agentResult.executionId;
+                node.model = agentResult.model;
+                node.toolCalls = agentResult.toolCalls;
+
+                if (agentResult.status === 'skipped') {
+                    node.status = 'completed';
+                    node.result = agentResult.result;
+                    await this.prisma.deployment.update({
+                        where: { deployId },
+                        data: { stages: JSON.stringify(nodes), cost: estimatedInfraCost },
+                    }).catch(() => {});
+                    this.eventEmitter.emit('orchestration.updated', {
+                        userId, currentFlow: deployId, pattern: 'sequential', nodes: [...nodes],
+                    });
+                    continue;
+                }
 
                 const enrichedOutput = this.formatStageArtifact(
                     stage.id,
-                    result.result || `${stage.label} completed.`,
+                    agentResult.result || `${stage.label} completed.`,
                     config,
                     repoMeta,
                     estimatedInfraCost,
                 );
 
-                // FinOps blocked → stop orchestration
-                if (stage.id === 'finops-agent' && enrichedOutput.includes('BLOCKED')) {
+                // FinOps blocked → stop orchestration (hard ceiling check + real cost report check)
+                const finopsBlocked =
+                    stage.id === 'finops-agent' &&
+                    (enrichedOutput.includes('BLOCKED') || (Number(config.budget) > 0 && Number(config.budget) < 15));
+                if (finopsBlocked) {
                     this.logger.warn(`[${deployId}] FinOps blocked deployment`);
                     node.status = 'failed';
                     node.result = enrichedOutput;
@@ -606,7 +652,6 @@ jobs:
 
                 node.status = 'completed';
                 node.result = enrichedOutput;
-                this.agentsService.setAgentStatus(userId, stage.id, 'idle');
 
                 // Persist intermediate stage progress to DB
                 await this.prisma.deployment.update({
@@ -616,7 +661,7 @@ jobs:
 
                 this.eventEmitter.emit('activity.new', {
                     userId,
-                    text: `[${deployId}] ${stage.label}: Completed`,
+                    text: `[${deployId}] ${stage.label}: Completed (${agentResult.toolCalls.length} tools · ${agentResult.model})`,
                     color: '#34d399', type: 'stage_complete', deployId, agentId: stage.id,
                 });
 
@@ -1673,9 +1718,22 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
         };
     }
 
-    async destroyEnvironment(userId: string, id: string) {
+    async destroyEnvironment(userId: string, id: string, approvedByHuman = true) {
         const deployment = await this.findOne(userId, id);
         if (!deployment) throw new Error('Deployment not found');
+
+        const cloud = this.resolveCloudTarget(deployment.region, (deployment as any).provider);
+        const destroyTool = await this.agentsService.invokeAgentTool(userId, 'infra-agent', 'cloud.destroy', {
+            provider: cloud.provider,
+            region: cloud.cleanRegion,
+            projectName: deployment.projectName,
+            environment: deployment.environment || 'production',
+            approvedByHuman,
+        });
+
+        if (!destroyTool.guardrail.allowed) {
+            throw new BadRequestException(destroyTool.guardrail.reason);
+        }
 
         this.cleanupContainer(deployment.deployId);
         const updated = await this.prisma.deployment.update({
@@ -1685,7 +1743,8 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
 
         this.eventEmitter.emit('activity.new', {
             userId,
-            text: `💥 Infrastructure destroyed (tofu destroy) for ${deployment.projectName} [${deployment.deployId}]`,
+            agentId: 'infra-agent',
+            text: `💥 Infra Agent destroyed (tofu destroy) ${deployment.projectName} [${deployment.deployId}]`,
             color: '#f87171',
             type: 'deploy_destroy',
             deployId: deployment.deployId,
@@ -1695,12 +1754,16 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
             destroyed: true,
             deployId: deployment.deployId,
             status: updated.status,
+            agentExecutionId: destroyTool.executionId,
+            guardrail: destroyTool.guardrail,
+            output: destroyTool.output,
         };
     }
 
     /**
      * Faz 1 (B9): Deliver generated Dockerfile, OpenTofu/Terraform IaC, K8s manifests,
      * and GitHub Actions workflow as a GitHub Pull Request (`orbitron/setup-*` branch).
+     * Wired through Pipeline Agent (`executeAgent`) for full execution & audit traceability.
      */
     async createGithubSetupPullRequest(userId: string, id: string) {
         const bundle = await this.getGeneratedArtifacts(userId, id);
@@ -1720,11 +1783,26 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
             ...bundle.files.map((f: any) => `- \`${f.name}\``),
         ].join('\n');
 
+        const pipelineExec = await this.agentsService
+            .executeAgent(userId, 'pipeline-agent', {
+                task: `Prepare GitHub Setup PR on branch "${branchName}" for ${ownerRepo} (${bundle.files.length} DevOps files)`,
+                deploymentId: bundle.deployId,
+                context: {
+                    projectName: bundle.projectName,
+                    provider: bundle.cloudProvider,
+                    region: bundle.region,
+                    githubRepo: ownerRepo,
+                    files: bundle.files,
+                },
+            })
+            .catch(() => null);
+
         const cliCommand = `git checkout -b ${branchName} && git add Dockerfile docker-compose.prod.yml terraform/ k8s/ .github/workflows/orbitron-ci-cd.yml && git commit -m "${prTitle}" && git push -u origin ${branchName} && gh pr create --repo ${ownerRepo} --title "${prTitle}" --body-file .orbitron-pr.md`;
 
         this.eventEmitter.emit('activity.new', {
             userId,
-            text: `🔀 Prepared GitHub Setup PR on branch "${branchName}" for ${bundle.projectName} (${ownerRepo})`,
+            agentId: 'pipeline-agent',
+            text: `🔀 Pipeline Agent prepared GitHub Setup PR on branch "${branchName}" for ${bundle.projectName} (${ownerRepo})`,
             color: '#38bdf8',
             type: 'github_pr_prepared',
             deployId: bundle.deployId,
@@ -1739,6 +1817,7 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
                     deployId: bundle.deployId,
                     cloudProvider: bundle.cloudProvider,
                     iacHash: bundle.planDiff?.iacHash,
+                    agentExecutionId: pipelineExec?.executionId || null,
                 }),
             },
         }).catch(() => {});
@@ -1753,6 +1832,9 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx_${tfSlug}" {
             filesCount: bundle.files.length,
             cliCommand,
             compareUrl: `https://github.com/${ownerRepo}/compare/main...${branchName}?expand=1`,
+            agentId: 'pipeline-agent',
+            agentExecutionId: pipelineExec?.executionId || null,
+            agentSummary: pipelineExec?.result || null,
         };
     }
 
@@ -2045,6 +2127,44 @@ resource "orbitron_global_traffic_router" "${slug}_active_active" {
             });
         }
 
+        // Wire NL Infrastructure Mutation through Infra Agent (iac.plan) & FinOps Agent (cost.estimate)
+        const [infraPlanTool, finopsCostTool] = await Promise.all([
+            this.agentsService
+                .invokeAgentTool(userId, 'infra-agent', 'iac.plan', {
+                    provider: nextProvider,
+                    region: nextCleanRegion,
+                    projectName: deployment.projectName,
+                    environment: nextEnvironment,
+                })
+                .catch(() => null),
+            this.agentsService
+                .invokeAgentTool(userId, 'finops-agent', 'cost.estimate', {
+                    provider: nextProvider,
+                    region: nextCleanRegion,
+                    projectName: deployment.projectName,
+                    environment: nextEnvironment,
+                    budget: deployment.budget || 120,
+                })
+                .catch(() => null),
+        ]);
+
+        const agentToolCalls = [
+            infraPlanTool && {
+                agentId: 'infra-agent',
+                tool: infraPlanTool.tool,
+                executionId: infraPlanTool.executionId,
+                guardrailAllowed: infraPlanTool.guardrail.allowed,
+                output: infraPlanTool.output,
+            },
+            finopsCostTool && {
+                agentId: 'finops-agent',
+                tool: finopsCostTool.tool,
+                executionId: finopsCostTool.executionId,
+                guardrailAllowed: finopsCostTool.guardrail.allowed,
+                output: finopsCostTool.output,
+            },
+        ].filter(Boolean);
+
         return {
             deployId: deployment.deployId,
             projectName: deployment.projectName,
@@ -2061,6 +2181,7 @@ resource "orbitron_global_traffic_router" "${slug}_active_active" {
             monthlySavingsUsd: Math.max(0, Math.round((currentCost - nextCost) * 100) / 100),
             appliedMutations,
             openTofuPatch,
+            agentToolCalls,
         };
     }
 }

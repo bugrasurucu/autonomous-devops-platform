@@ -50,7 +50,7 @@ function derivePipelineStages(deployment: any) {
     const perStageDuration = totalDuration > 0 ? Math.max(2, Math.round(totalDuration / PIPELINE_STAGES.length)) : 12;
 
     return PIPELINE_STAGES.map((stage, i) => {
-        const backendStage = parsedBackendStages[i];
+        const backendStage = parsedBackendStages.find((s: any) => s?.id === stage.id) || parsedBackendStages[i];
         let stageStatus: 'pending' | 'running' | 'success' | 'failed';
 
         if (backendStage?.status) {
@@ -80,6 +80,9 @@ function derivePipelineStages(deployment: any) {
             ...stage,
             label: backendStage?.label || stage.label,
             result: backendStage?.result || null,
+            executionId: backendStage?.executionId || null,
+            model: backendStage?.model || null,
+            toolCalls: Array.isArray(backendStage?.toolCalls) ? backendStage.toolCalls : [],
             status: stageStatus,
             duration: stageStatus === 'success' ? perStageDuration : null,
             startedAt: stageStatus !== 'pending' ? new Date(stageStart).toISOString() : null,
@@ -451,13 +454,54 @@ export default function PipelinePage() {
                                                 <div style={{ fontSize: 12, fontWeight: 600, color: STATUS_COLORS[stage.status] }}>
                                                     {stage.label}
                                                 </div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                                    {stage.status === 'pending' ? 'Waiting...'
-                                                        : stage.status === 'running' ? 'Agent executing...'
-                                                            : stage.status === 'success' ? `Completed (~${stage.duration}s)`
-                                                                : 'Failed / Blocked'}
+                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                                    <span>
+                                                        {stage.status === 'pending' ? 'Waiting...'
+                                                            : stage.status === 'running' ? 'Agent executing...'
+                                                                : stage.status === 'success' ? `Completed (~${stage.duration}s)`
+                                                                    : 'Failed / Blocked'}
+                                                    </span>
+                                                    {stage.model && (
+                                                        <code style={{ fontSize: 10, color: '#a5b4fc', background: 'rgba(129,140,248,0.1)', padding: '1px 5px', borderRadius: 4 }}>
+                                                            {stage.model}
+                                                        </code>
+                                                    )}
+                                                    {stage.toolCalls.length > 0 && (
+                                                        <span style={{ fontSize: 10, color: '#34d399' }}>
+                                                            🔧 {stage.toolCalls.length} tools
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
+                                            <Link
+                                                href={`/dashboard/agents?agent=${stage.id}&deploymentId=${selected.deployId}`}
+                                                onClick={(e) => e.stopPropagation()}
+                                                style={{
+                                                    fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 5,
+                                                    background: 'rgba(129,140,248,0.14)', border: '1px solid rgba(129,140,248,0.3)',
+                                                    color: '#a5b4fc', textDecoration: 'none', whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                🤖 Agent
+                                            </Link>
+                                            <button
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    api.triggerAgent(
+                                                        stage.id,
+                                                        `Re-run ${stage.label} audit for ${selected.projectName} (${selected.environment})`,
+                                                        selected.deployId,
+                                                    ).catch(() => {});
+                                                }}
+                                                title={`Trigger ${stage.id} on ${selected.projectName}`}
+                                                style={{
+                                                    fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 5, cursor: 'pointer',
+                                                    background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.3)',
+                                                    color: '#34d399', whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                ▶ Run
+                                            </button>
                                             {stage.result && (
                                                 <span style={{ fontSize: 10, color: 'var(--text-secondary)', padding: '2px 6px', borderRadius: 4, background: 'rgba(255,255,255,0.05)' }}>
                                                     {isOpen ? '▲ Hide Output' : '▼ View Output'}
@@ -469,6 +513,23 @@ export default function PipelinePage() {
                                                 boxShadow: stage.status === 'running' ? `0 0 6px ${STATUS_COLORS.running}` : 'none',
                                             }} />
                                         </div>
+                                        {isOpen && stage.toolCalls.length > 0 && (
+                                            <div style={{
+                                                padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)',
+                                                background: 'rgba(15,23,42,0.7)', display: 'flex', gap: 6, flexWrap: 'wrap',
+                                            }}>
+                                                {stage.toolCalls.map((tc: any, idx: number) => (
+                                                    <span key={idx} title={tc.output} style={{
+                                                        fontSize: 10, padding: '2px 7px', borderRadius: 5, fontFamily: 'JetBrains Mono, monospace',
+                                                        background: tc.guardrailAllowed !== false ? 'rgba(52,211,153,0.12)' : 'rgba(248,113,113,0.15)',
+                                                        border: `1px solid ${tc.guardrailAllowed !== false ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.35)'}`,
+                                                        color: tc.guardrailAllowed !== false ? '#34d399' : '#f87171',
+                                                    }}>
+                                                        {tc.guardrailAllowed !== false ? '🛡️' : '⛔'} {tc.tool}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
                                         {isOpen && stage.result && (
                                             <pre style={{
                                                 margin: 0,

@@ -102,18 +102,6 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.emitToUser(userId, 'DEPLOY_COMPLETED', deployData);
     }
 
-    @OnEvent('deploy.success')
-    handleDeploySuccess(data: { userId: string;[key: string]: any }) {
-        const { userId, ...deployData } = data;
-        this.emitToUser(userId, 'DEPLOY_COMPLETED', { ...deployData, status: 'success' });
-    }
-
-    @OnEvent('deploy.failed')
-    handleDeployFailed(data: { userId: string;[key: string]: any }) {
-        const { userId, ...deployData } = data;
-        this.emitToUser(userId, 'DEPLOY_COMPLETED', { ...deployData, status: 'failed' });
-    }
-
     @OnEvent('agent.step')
     handleAgentStep(data: { userId: string;[key: string]: any }) {
         const { userId, ...stepData } = data;
