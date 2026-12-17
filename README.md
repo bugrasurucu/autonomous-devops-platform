@@ -77,7 +77,7 @@ You can also register your own agents (**BYOA**, `POST /api/agents/custom`); the
 | Checkov scan of IaC / K8s / CI files | 🟡 | Runs if `checkov` is on `PATH` |
 | Hadolint on Dockerfiles | 🟡 | Runs if `hadolint` is on `PATH` |
 | Security gate score, OPA-style FinOps gate | 🟠 | Deterministic rule model (`evaluateSecurityGate`) used alongside, not instead of, real scanners |
-| Multi-cloud cost comparison & 30-day projection | 🟠 | Static price model, **not** live Infracost/AWS pricing data |
+| Multi-cloud cost comparison & 30-day projection | 🟡 / 🟠 | **AWS lines are live** (Fargate ARM, RDS PostgreSQL + gp3, ALB) from AWS's public Price List when `LIVE_PRICING=aws` (no account or key, cached 24 h; ~2 s fetch, ~32 MB for RDS). GCP, Azure and Kubernetes lines, and AWS with live pricing off or unreachable, stay a static model; every line carries `source: live \| estimate`. NAT gateway, data transfer and public IPv4 are not priced |
 | OpenTofu plan diff (`+add ~change -destroy`) | 🟠 | Structured diff derived from the generated bundle, not from `tofu plan` against a real account |
 | Provisioning (`tofu plan/apply/destroy`) against **LocalStack** | 🟡 | Real OpenTofu runs against a free local AWS emulator when `PROVISION_MODE=localstack`; apply/destroy need explicit approval. See [Provisioning](#-provisioning-free-localstack-mode) · [Incident signals](#-incident-signals-free-prometheus) |
 | Provisioning against a **real cloud account** | 🔴 | Intentionally not implemented: needs scoped OIDC credentials and an isolated runner. Bundles can be delivered as a GitHub Setup PR and applied by your own pipeline |
@@ -358,7 +358,7 @@ CI (`.github/workflows/ci.yml`) type-checks, runs all unit tests, runs the integ
 Highest-value gaps, in order:
 
 1. **Real provisioning** — run `tofu plan` / `apply` in an isolated runner (ephemeral container/job with scoped OIDC credentials) behind the approval gate.
-2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
+2. **Live pricing** — AWS is live (above); next: GCP Cloud Billing Catalog and Azure Retail Prices, which are also public, then NAT/data-transfer lines.
 3. **Runner hardening** — the API holds no Docker socket, scans and LocalStack provisioning run as locked-down jobs, and providers come from a read-only mirror; for real clouds the remaining piece is scoped OIDC credentials injected into the job.
 4. **Cloud-side incidents** — Prometheus signals and container remediation are real; add CloudWatch / Cloud Monitoring ingestion and remediation of cloud resources (via the approval-gated provisioning runner).
 5. **Test depth** — frontend tests and Cypress E2E in CI (backend integration coverage includes tenant isolation, auth, Stripe webhooks and the orchestrator loop).

@@ -231,3 +231,31 @@ describe('Orbitron Autonomous DevOps Engine & Multi-Cloud Verification Suite', (
         });
     });
 });
+
+describe('cost report live pricing', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const pricing = require('./aws-pricing');
+    afterEach(() => { pricing.setLiveAwsRatesForTest(null); delete process.env.LIVE_PRICING; });
+
+    it('labels every line as an estimate when live pricing is off', () => {
+        const r = calculateMultiCloudCostReport('aws', 'production', 200, ['postgresql']);
+        expect(r.items.every((i) => i.source === 'estimate')).toBe(true);
+        expect(r.livePriced).toBe(false);
+    });
+
+    it('prices AWS lines from live rates and leaves other providers as estimates', () => {
+        process.env.LIVE_PRICING = 'aws';
+        pricing.setLiveAwsRatesForTest({
+            region: 'us-east-1', fetchedAt: new Date().toISOString(), fargateArmVcpuHour: 0.03238, fargateArmGbHour: 0.00356,
+            albHour: 0.0225, albLcuHour: 0.008, rdsHour: { 'db.t4g.small': 0.032, 'db.t4g.micro': 0.016 }, rdsGp3GbMonth: 0.115,
+        });
+        const aws = calculateMultiCloudCostReport('aws', 'production', 200, ['postgresql']);
+        expect(aws.items.map((i) => [i.source, i.monthlyUsd])).toEqual([['live', 28.84], ['live', 25.66], ['live', 22.27]]);
+        expect(aws.monthlyTotalUsd).toBe(76.77);
+        expect(aws.livePriced).toBe(true);
+        expect(aws.providerComparison.find((p) => p.provider === 'aws')!.monthlyUsd).toBe(76.77);
+        const gcp = calculateMultiCloudCostReport('gcp', 'production', 200, ['postgresql']);
+        expect(gcp.livePriced).toBe(false);
+        expect(gcp.items.every((i) => i.source === 'estimate')).toBe(true);
+    });
+});

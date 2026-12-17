@@ -255,7 +255,7 @@ export function executeDeterministicAgentTool(
             const report = calculateMultiCloudCostReport(provider, environment, budget, databases);
             const cheapest = [...report.providerComparison].sort((a, b) => a.monthlyUsd - b.monthlyUsd)[0];
             return {
-                output: `FinOps Estimate (${report.selectedProvider.toUpperCase()} / ${environment}): $${report.monthlyTotalUsd}/mo vs $${budget}/mo budget (Within Budget: ${report.withinBudget ? 'YES' : 'NO'}). Cheapest multi-cloud option: ${cheapest.provider.toUpperCase()} at $${cheapest.monthlyUsd}/mo.`,
+                output: `FinOps ${report.livePriced ? 'LIVE price' : 'Estimate'} (${report.selectedProvider.toUpperCase()} / ${environment}): $${report.monthlyTotalUsd}/mo vs $${budget}/mo budget (Within Budget: ${report.withinBudget ? 'YES' : 'NO'}). Cheapest multi-cloud option: ${cheapest.provider.toUpperCase()} at $${cheapest.monthlyUsd}/mo.`,
                 metadata: { costReport: report },
             };
         }

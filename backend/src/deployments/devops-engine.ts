@@ -1,3 +1,5 @@
+import { getLiveAwsRates, priceAwsLines } from './aws-pricing';
+
 export interface DeepRepoAnalysis {
     ownerRepo?: string;
     gitProvider?: 'github' | 'gitlab' | 'bitbucket';
@@ -42,6 +44,8 @@ export interface CostLineItem {
     sku: string;
     monthlyUsd: number;
     notes: string;
+    /** `live` = priced from the provider's public price list just now; `estimate` = static model figure. */
+    source?: 'live' | 'estimate';
 }
 
 export interface MultiCloudCostReport {
@@ -59,6 +63,8 @@ export interface MultiCloudCostReport {
         coldStartMs: number;
     }[];
     recommendation: string;
+    /** True only when every line of the SELECTED provider is live-priced. */
+    livePriced?: boolean;
 }
 
 async function fetchGitHubFileText(ownerRepo: string, filePath: string, signal: AbortSignal): Promise<string | null> {
@@ -533,6 +539,11 @@ export function calculateMultiCloudCostReport(
         },
     };
 
+    // Live AWS prices (opt-in, LIVE_PRICING=aws) replace the static AWS lines; every line says which it is.
+    const liveAws = getLiveAwsRates();
+    if (liveAws) catalog.aws.items = priceAwsLines(liveAws, env, hasDb).map((l) => ({ ...l, source: 'live' as const }));
+    for (const entry of Object.values(catalog)) entry.items.forEach((i) => { i.source = i.source ?? 'estimate'; });
+
     const providerComparison = (['gcp', 'kubernetes', 'azure', 'aws'] as const).map((p) => {
         const entry = catalog[p];
         const total = +entry.items.reduce((sum, i) => sum + i.monthlyUsd, 0).toFixed(2);
@@ -565,6 +576,7 @@ export function calculateMultiCloudCostReport(
         items: selectedEntry.items,
         providerComparison,
         recommendation,
+        livePriced: selectedEntry.items.every((i) => i.source === 'live'),
     };
 }
 
