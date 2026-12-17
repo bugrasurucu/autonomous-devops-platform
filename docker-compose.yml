@@ -52,6 +52,9 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       REDIS_URL: redis://redis:6379
       PORT: 3001
+      SIGNALS_ENABLED: ${SIGNALS_ENABLED:-false}
+      PROMETHEUS_URL: http://prometheus:9090
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-me-in-production}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
