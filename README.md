@@ -349,7 +349,7 @@ The suite **truncates every table**, so it refuses to run unless `DATABASE_URL` 
 
 **Migrations:** history is a single generated baseline (`prisma/migrations/20260617000000_baseline`). CI applies it with `prisma migrate deploy` and fails on schema drift (`prisma migrate diff --exit-code`). The container entrypoint runs `migrate deploy` — never `db push` — and adopts a legacy `db push` database as the baseline automatically.
 
-CI (`.github/workflows/ci.yml`) type-checks, runs all unit tests, runs the integration suite against a Postgres service, and builds backend and frontend; CD publishes images to GHCR and lints the Helm chart; CodeQL runs on every push.
+CI (`.github/workflows/ci.yml`) type-checks, runs all unit tests, runs the integration suite against a Postgres service, builds backend and frontend, and a `runner-e2e` job builds the runner and scanner images and exercises them against real Docker (`runner/e2e.js`: real Checkov / Hadolint / `tofu validate` jobs, live container lifecycle, rejected requests, no leftover containers); CD publishes images to GHCR and lints the Helm chart; CodeQL runs on every push.
 
 ---
 
