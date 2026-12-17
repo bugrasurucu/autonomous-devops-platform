@@ -52,7 +52,8 @@ services:
       - DATABASE_URL=postgresql://devops_user:devops_secret_2026@postgres:5432/devops_platform?schema=public
       - REDIS_URL=redis://redis:6379
       - RABBITMQ_URL=amqp://devops:devops_mq_2026@rabbitmq:5672
-      - JWT_SECRET=${JWT_SECRET:-production-secret-change-me}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set (min 32 chars)}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set (min 32 chars)}
       - FRONTEND_URL=http://orbitron-nginx
     depends_on:
       - postgres

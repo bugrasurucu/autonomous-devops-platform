@@ -4,12 +4,29 @@
 [![CD](https://github.com/bugrasurucu/autonomous-devops-platform/actions/workflows/cd.yml/badge.svg)](https://github.com/bugrasurucu/autonomous-devops-platform/actions/workflows/cd.yml)
 [![CodeQL](https://github.com/bugrasurucu/autonomous-devops-platform/actions/workflows/codeql.yml/badge.svg)](https://github.com/bugrasurucu/autonomous-devops-platform/actions/workflows/codeql.yml)
 
-> **Point it at a repo, pick a cloud, and let the agents do the rest.**
+> **Point it at a repository, pick a cloud, and let a team of agents plan, gate and ship it — with a human approving anything destructive.**
 
-Orbitron is a multi-agent DevOps platform. It analyzes a Git repository, generates infrastructure-as-code, CI/CD, and container configuration for your target cloud (**AWS, GCP, Azure, or any Kubernetes cluster**), enforces security and cost gates, deploys, and then watches production with a self-healing SRE loop.
+Orbitron is a multi-agent DevOps platform. It analyzes a Git repository, produces infrastructure-as-code, container and CI/CD configuration for **AWS, GCP, Azure or Kubernetes**, runs security and cost gates, and then watches the result with a Sense → Analyze → Act → Verify (SAAV) self-healing loop.
 
-> [!NOTE]
-> **Project status: v2.0 Multi-Cloud Autonomous DevOps Platform.** All Phases 0–11 of the [Master Plan](ORBITRON_MASTER_PLAN.md) are implemented, verified by the 10-stack regression & unit test suite (`devops-engine.spec.ts`), and packaged with an official Helm v3 chart (`charts/orbitron`). See the [status table](#-what-works-today) for what runs locally vs. with live cloud credentials.
+> [!IMPORTANT]
+> **Read this first — what is real and what is not.** Orbitron is an actively developed platform, not a finished autonomous product. The README labels every capability with a maturity level (see [Maturity levels](#-maturity-levels)). In short: the API, auth, tenancy, billing, guardrails and UI are real; the agents' *planning* is real LLM or deterministic logic; **cloud provisioning (`tofu apply`) is not executed by the platform yet**; and security/IaC scanners run **for real only when the binaries are installed on the API host** — otherwise the output says `NOT RUN` instead of pretending.
+
+---
+
+## 📑 Table of contents
+
+1. [How it works](#-how-it-works)
+2. [Maturity levels](#-maturity-levels)
+3. [Architecture](#-architecture)
+4. [Quick start](#-quick-start)
+5. [Configuration](#-configuration)
+6. [Real tool execution](#-real-tool-execution-opentofu-checkov-hadolint)
+7. [Security model](#-security-model)
+8. [Multi-cloud matrix](#-multi-cloud-target-matrix)
+9. [API overview](#-api-overview)
+10. [Testing & CI](#-testing--ci)
+11. [Roadmap](#-roadmap)
+12. [Documentation](#-documentation)
 
 ---
 
@@ -20,42 +37,189 @@ flowchart LR
     A["1. Connect repo + cloud"] --> B["2. Analyze repo"]
     B --> C["3. Generate IaC, Dockerfile, CI/CD"]
     C --> D["4. Security + cost gates"]
-    D --> E["5. Approve plan"]
+    D --> E["5. Human approval"]
     E --> F["6. Deploy"]
     F --> G["7. Verify + rollback"]
     G --> H["8. Observe + self-heal"]
 ```
 
-Five specialized agents run the pipeline in sequence:
+Five specialized agents run the pipeline in sequence. Every tool an agent calls passes through a **guardrail**: unknown destructive tools are blocked (fail-closed), and destructive tools in `production` require explicit human approval.
 
 | Agent | Responsibility |
 |-------|----------------|
-| 🔍 **Bootstrap** | Scans the repo: language, framework, ports, Dockerfile, database needs |
-| 🏗️ **Infra** | Produces Terraform/OpenTofu for the selected cloud and runs security checks |
+| 🔍 **Bootstrap** | Scans the repo: language, framework, port, Dockerfile, database needs |
+| 🏗️ **Infra** | Produces OpenTofu/Terraform for the selected cloud; validates and scans it |
 | 💰 **FinOps** | Estimates monthly cost and blocks deployments that exceed the budget |
-| ⚡ **Pipeline** | Generates Dockerfile, docker-compose, GitHub Actions, and Kubernetes manifests |
-| 🛡️ **SRE** | Configures alarms and runs the Sense → Analyze → Act → Verify (SAAV) healing loop |
+| ⚡ **Pipeline** | Generates Dockerfile, compose, GitHub Actions and Kubernetes manifests |
+| 🛡️ **SRE** | Detects incidents and runs the SAAV remediation loop |
+
+You can also register your own agents (**BYOA**, `POST /api/agents/custom`); they get read-only tools by default.
 
 ---
 
-## 📊 What works today
+## 📊 Maturity levels
 
-| Capability | Status | Notes |
-|------------|:------:|-------|
-| Auth, SSO catalog, RFC 6238 TOTP 2FA, RBAC & quotas | ✅ | JWT, AES-256-GCM encrypted TOTP secrets + SHA-256 recovery codes, signed OAuth CSRF `state`, per-IP brute-force protection |
-| GitHub / GitLab / Bitbucket repository inspection | ✅ | Deep inspection of `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`, `Dockerfile`, and `docker-compose.yml` |
-| 5-stage pipeline UI with per-stage output | ✅ | Live updates over WebSocket and JWT-authenticated SSE (`/api/logs/stream`) |
-| Generated Multi-Cloud DevOps bundle (6 files) | ✅ | Cloud-specific OpenTofu/Terraform (`AWS`, `GCP`, `Azure`, `Kubernetes`), Dockerfile, compose, GitHub Actions, K8s manifest, and alarms + one-click GitHub Setup PR (`POST /api/deployments/:id/github-pr`) |
-| Immutable release lineage, promote, rollback & destroy | ✅ | `v1..vN` semantic lineage with OCI `sha256` digest & OpenTofu `iacHash` (`GET /api/deployments/:id/releases`, `POST /api/deployments/:id/destroy`) |
-| Hadolint verification & local Docker container | ✅ | Deterministic Hadolint rule check + OCI digest calculation (`verifyDockerfileAndBuildPlan`) and live container verification via `execFile` |
-| 8-Tool Agent Registry, Guardrails & 10-Stack Benchmark | ✅ | Deterministic tool execution (`repo.inspect`, `iac.plan`, `security.checkov`, `finops.infracost`, etc.), production approval guardrails, BYOA (`POST /api/agents/custom`), and 100% pass rate across 10 stack archetypes |
-| Checkov Security Gate, OpenTofu Plan Diff & OPA/Rego Gate | ✅ | Deterministic CIS/Checkov rules (`evaluateSecurityGate`), resource-level plan diff (`+add ~change -destroy`), and OPA/Rego v1 FinOps policy gate (`GET /api/finops/opa-evaluate`) |
-| Multi-Cloud Cost Engine, Anomaly Detector & 30-Day Projection | ✅ | Side-by-side monthly cost comparison across AWS, GCP, Azure, and Kubernetes (`calculateMultiCloudCostReport`) + actionable `iacDiffPatch` right-sizing |
-| SAAV Self-Healing Runbooks, Multi-Cloud Webhooks & OTel Traces | ✅ | Declarative YAML runbooks (`GET /api/incidents/runbooks`), 4-stage SAAV timeline, CloudWatch/GCP/Azure/Alertmanager webhook receiver, and W3C OpenTelemetry traces (`GET /api/cost/traces`) |
-| AI Infra Copilot (Natural-Language Mutate & Active-Active Failover) | ✅ | Dry-run + confirmation-guarded natural-language mutations and multi-region failover synthesis (`POST /api/deployments/:id/nl-mutate`) |
-| Multi-Cloud IaC & Keyless OIDC Identity (`AWS` / `GCP` / `Azure` / `K8s`) | ✅ | Complete provider catalog (`GET /api/deployments/providers`), keyless OIDC setup CLI snippets, and official Helm v3 chart (`charts/orbitron`) |
+| Level | Meaning |
+|-------|---------|
+| 🟢 **Real** | Executes against real systems / real data and is covered by tests |
+| 🟡 **Real if installed** | Runs the real tool when its binary or credentials are present; otherwise reports `NOT RUN` |
+| 🟠 **Deterministic model** | Rule-based engine that models the real tool's behavior (no external call). Useful for gating and demos, **not** a substitute for the real scanner |
+| 🔴 **Simulated / planned** | Mocked or not implemented yet |
 
-✅ working out of the box (local + cloud-ready IaC/OIDC)
+| Capability | Level | Notes |
+|------------|:-----:|-------|
+| Auth, JWT, RBAC, quotas, audit log, rate limiting | 🟢 | bcrypt, RFC 6238 TOTP 2FA with replay protection, signed OAuth `state`, per-IP brute-force limits, Redis rate limiter with in-memory fallback |
+| Multi-tenancy (organizations, members, roles) | 🟢 | Per-user/org scoping on deployments, agents, keys |
+| Stripe billing & plan gating | 🟡 | With Stripe configured, paid plans are granted only via checkout/webhook; without it, upgrades are a dev-only convenience |
+| Repository analysis (GitHub / GitLab / Bitbucket) | 🟢 | Reads manifests, Dockerfile, compose via provider APIs |
+| LLM agent reasoning (Gemini, optional kagent on K8s) | 🟡 | Needs `GEMINI_API_KEY` or a kagent controller. Without either, a **simulated** run is returned and labeled |
+| `tofu`/`terraform validate` on generated IaC | 🟡 | Runs if `tofu` or `terraform` is on `PATH` |
+| Checkov scan of IaC / K8s / CI files | 🟡 | Runs if `checkov` is on `PATH` |
+| Hadolint on Dockerfiles | 🟡 | Runs if `hadolint` is on `PATH` |
+| Security gate score, OPA-style FinOps gate | 🟠 | Deterministic rule model (`evaluateSecurityGate`) used alongside, not instead of, real scanners |
+| Multi-cloud cost comparison & 30-day projection | 🟠 | Static price model, **not** live Infracost/AWS pricing data |
+| OpenTofu plan diff (`+add ~change -destroy`) | 🟠 | Structured diff derived from the generated bundle, not from `tofu plan` against a real account |
+| Cloud provisioning (`tofu apply`) | 🔴 | Not executed by the platform. Bundles can be delivered as a GitHub Setup PR and applied by your own pipeline |
+| Local Docker container deploy (dev mode) | 🟢 | `execFile` against the Docker socket, bound to `127.0.0.1` |
+| SAAV self-healing, runbooks, alarm webhooks | 🟠 | Runbook engine is real; `POST /incidents/simulate` and metric snapshots are simulated |
+| Natural-language infra mutation | 🟠 | Dry-run by default, requires confirmation |
+| Observability (Prometheus, Grafana, OTel-style traces) | 🟡 | Prometheus scrape endpoint is real; trace explorer data is generated by the platform |
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart TD
+    UI["Next.js Dashboard :3000"] -->|REST + WebSocket + SSE| API["NestJS API :3001"]
+    API --> DB[("PostgreSQL / Prisma")]
+    API --> R[("Redis")]
+    API --> AG["Agent runtime"]
+    AG --> GR{"Tool guardrails"}
+    GR --> T1["Deterministic engines"]
+    GR --> T2["Real binaries: tofu · checkov · hadolint"]
+    AG --> LLM["Gemini / kagent (optional)"]
+    API --> GH["GitHub / GitLab / Bitbucket"]
+    API --> DK["Local Docker (dev mode)"]
+    API --> PM["/api/metrics"] --> GF["Prometheus + Grafana"]
+```
+
+- **Backend:** NestJS 11, Prisma, PostgreSQL 16, Redis, Socket.IO
+- **Frontend:** Next.js 16 (App Router), React, Recharts
+- **Agents:** `backend/src/agents` (registry, guardrails, tool execution), `backend/src/kagent-bridge` (LLM / kagent runtime)
+- **IaC & deploy:** `backend/src/deployments` (orchestration, bundle generation), `backend/src/providers` (cloud adapter catalog)
+- **Packaging:** Dockerfiles, `docker-compose*.yml`, Helm chart in `charts/orbitron`, reference Terraform in `infrastructure/terraform`
+
+More detail: [docs/architecture.md](docs/architecture.md) and [docs/adr](docs/adr).
+
+---
+
+## 🛠️ Quick start
+
+**Prerequisites:** Node.js 20+, Docker (for Postgres/Redis and optional live containers).
+
+### Docker Compose
+
+```bash
+cp .env.example .env     # then set JWT_SECRET and ENCRYPTION_KEY (see Configuration)
+docker compose up --build -d
+```
+
+| Service | URL |
+|---------|-----|
+| Dashboard | http://localhost:3000 |
+| API | http://localhost:3001/api |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3002 |
+
+### Local development
+
+```bash
+docker compose up postgres redis -d
+
+cd backend && npm install && npx prisma generate && npx prisma migrate deploy
+npm run start:dev                     # http://localhost:3001
+
+cd ../frontend && npm install && npm run dev   # http://localhost:3000
+```
+
+### Try the flow
+
+1. Register in the dashboard (password ≥ 8 characters).
+2. **Repositories** → connect GitHub (username or PAT) → pick a repo → **Deploy**.
+3. **Pipeline**: watch the five stages; expand a stage to see which tools **really ran** and which reported `NOT RUN`.
+4. **Deployments**: inspect the generated bundle, plan diff, security gate and cost report.
+
+> [!WARNING]
+> Live-container mode needs the Docker socket. Mounting `/var/run/docker.sock` is root-equivalent access to the host — use it on a development machine only, never on a shared or production host.
+
+---
+
+## ⚙️ Configuration
+
+Copy [`.env.example`](.env.example) to `.env`. The important variables:
+
+| Variable | Required | Purpose |
+|----------|:--------:|---------|
+| `DATABASE_URL` | ✅ | PostgreSQL connection string |
+| `JWT_SECRET` | ✅ in production | ≥ 32 random chars. The API **refuses to start** in production without a strong value |
+| `ENCRYPTION_KEY` | ✅ in production | ≥ 32 random chars. Encrypts stored GitHub/cloud credentials and TOTP secrets |
+| `FRONTEND_URL` | ✅ | Comma-separated list of allowed origins (CORS and WebSocket). Other origins are rejected |
+| `ADMIN_EMAILS` | optional | Comma-separated, **exact** e-mail matches that get admin/unlimited quota |
+| `GEMINI_API_KEY` | optional | Enables LLM agent reasoning |
+| `KAGENT_API_URL` | optional | Use kagent on Kubernetes instead of the local runtime |
+| `STRIPE_*` | optional | Billing. When set, paid plans can only be activated through Stripe |
+| `REDIS_URL` | optional | Distributed rate limiting (falls back to in-memory) |
+
+Generate strong secrets with:
+
+```bash
+openssl rand -hex 32
+```
+
+`docker-compose.prod.yml` fails fast if `JWT_SECRET` or `ENCRYPTION_KEY` is missing.
+
+---
+
+## 🔧 Real tool execution (OpenTofu, Checkov, Hadolint)
+
+When an agent calls `iac.plan` or `security.scan` with generated files, Orbitron runs the real scanners if they are installed on the API host:
+
+| Tool | Binary | What runs |
+|------|--------|-----------|
+| IaC validation | `tofu` or `terraform` | `init -backend=false` + `validate -json` on the generated `.tf` files |
+| Policy scan | `checkov` | `checkov -d <tmp> -o json` over IaC, K8s and CI files |
+| Dockerfile lint | `hadolint` | `hadolint --format json` per Dockerfile |
+
+Safety properties ([`external-tools.ts`](backend/src/agents/external-tools.ts)):
+
+- Files are written to a fresh temp directory; paths that are absolute or traverse (`..`) are dropped; size and count are capped.
+- Tools run via `execFile` (no shell), with a timeout and a **minimal environment** — they never see `JWT_SECRET`, API keys or database URLs.
+- The tool output is appended to the agent step as `REAL: … | NOT RUN: …`, and step metadata carries `realExecution: true|false`. A deterministic estimate is never shown as a real scan.
+
+Install the tools on the API host (or bake them into the backend image) to turn the 🟡 rows green:
+
+```bash
+brew install opentofu hadolint && pip install checkov     # macOS / local
+```
+
+---
+
+## 🔐 Security model
+
+| Area | Control |
+|------|---------|
+| Secrets | `JWT_SECRET` / `ENCRYPTION_KEY` mandatory and ≥ 32 chars in production |
+| AuthN | bcrypt hashes, TOTP 2FA with replay protection, signed OAuth `state`, validated DTOs (`class-validator`) on register/login |
+| AuthZ | JWT guard on all non-public routes; data scoped by user/org; admin quota only via `ADMIN_EMAILS` |
+| Plan changes | Downgrades are free; paid upgrades require Stripe checkout when Stripe is configured, and are blocked in production unless `ALLOW_SELF_SERVICE_PLAN_CHANGE=true` (dev convenience only) |
+| Transport | Helmet headers, strict CORS and WebSocket origin allow-list, JWT-authenticated SSE (`/api/logs/stream`) |
+| Agents | Tool allow-lists per agent, fail-closed on unknown destructive tools, human approval for production destroy |
+| Command execution | Docker and scanner commands use `execFile` with argument arrays, never a shell string |
+| Generated HTML | Deployment fields are HTML-escaped before being embedded in the live-container page (stored-XSS guard) |
+| Supply chain | CodeQL workflow, Dependabot; `npm audit --omit=dev` is clean for backend and frontend |
+
+Report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -70,173 +234,60 @@ Five specialized agents run the pipeline in sequence:
 | Monitoring | CloudWatch | Cloud Monitoring | Azure Monitor | Prometheus |
 | Keyless identity | IAM OIDC role | Workload Identity Federation | Federated Credential | ServiceAccount |
 
-All clouds sit behind a single `CloudProvider` adapter interface, described in [docs/architecture.md](docs/architecture.md).
+See [docs/cloud-setup/keyless-oidc-guide.md](docs/cloud-setup/keyless-oidc-guide.md) for keyless setup.
 
 ---
 
-## 🏗️ Architecture
+## 📡 API overview
 
-```mermaid
-flowchart TD
-    UI["Next.js Dashboard :3000"] -->|REST + WebSocket| API["NestJS API :3001"]
-    API --> DB[("PostgreSQL")]
-    API --> R[("Redis")]
-    API --> AG["Agent runtime (Gemini today, multi-LLM planned)"]
-    API --> GH["GitHub API"]
-    API --> DK["Local Docker (dev mode)"]
-    API -.planned.-> P{"CloudProvider adapters"}
-    P -.-> AWS & GCP & AZ["Azure"] & K8S["Kubernetes"]
-    API --> PM["Prometheus /api/metrics"] --> GF["Grafana"]
-```
+All routes are under `/api` and need `Authorization: Bearer <JWT>` unless noted. The full, current list is served as OpenAPI 3.1 at `GET /api/openapi.json` and in the dashboard under **OpenAPI**.
 
-**Stack:** NestJS 11 · Next.js 16 · TypeScript · PostgreSQL 16 · Prisma · Redis · Socket.IO · Docker · Prometheus · Grafana · Google Gemini (`@google/genai`) · optional kagent on Kubernetes
-
-The planned stack upgrades (React 19, Prisma 6, Tailwind 4 + shadcn/ui, BullMQ/Temporal, OpenTofu, OpenTelemetry, Vercel AI SDK) are listed in [Master Plan, Phase 9](ORBITRON_MASTER_PLAN.md#faz-9--teknoloji-yenileme--p1).
+| Area | Representative endpoints |
+|------|--------------------------|
+| Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `/auth/2fa/*`, `PUT /auth/plan` (paid plans gated) |
+| Agents | `GET /agents`, `POST /agents/custom`, `POST /agents/:id/trigger`, `GET /agents/tools`, `GET /agents/benchmark` |
+| Deployments | `POST /deploy`, `GET /deployments`, `GET /deployments/:id/artifacts`, `…/plan-diff`, `…/releases`, `…/github-pr`, `…/nl-mutate`, `…/promote`, `…/rollback`, `…/destroy`, `…/live-container` |
+| FinOps | `GET /finops`, `GET /finops/opa-evaluate`, `GET /cost/usage`, `GET /token-usage` |
+| SRE | `GET /incidents`, `POST /incidents/webhook/:provider`, `POST /incidents/:id/auto-heal`, `GET /incidents/runbooks` |
+| Tenancy | `GET /tenants/me`, `GET /tenants/audit-logs`, `POST /tenants/:id/members` |
+| Billing | `GET /billing/plans`, `POST /billing/checkout`, Stripe webhook |
+| Ops | `GET /health`, `GET /health/ready`, `GET /metrics`, `GET /logs/stream` (JWT via `?token=`) |
 
 ---
 
-## 🛠️ Quick start
-
-### Prerequisites
-
-- Node.js 20+
-- Docker Desktop (or Docker Engine) running
-- *(Optional)* A `GEMINI_API_KEY` for LLM-generated agent reasoning
-
-### Option 1: Docker Compose
+## 🧪 Testing & CI
 
 ```bash
-cp .env.example .env        # set JWT_SECRET, ENCRYPTION_KEY, GEMINI_API_KEY
-docker compose up --build -d
-```
-
-| Service | URL |
-|---------|-----|
-| Dashboard | http://localhost:3000 |
-| API | http://localhost:3001/api |
-| Prometheus | http://localhost:9090 |
-| Grafana | http://localhost:3002 |
-
-### Option 2: Local development
-
-```bash
-# 1. Data services
-docker compose up postgres redis -d
-
-# 2. Backend
 cd backend
-npm install
-npx prisma db push
-npm run start:dev          # http://localhost:3001
-
-# 3. Frontend (new terminal)
-cd frontend
-npm install
-npm run dev                # http://localhost:3000
+npm test            # unit tests (auth, deployments engine, agent tools, DTOs, escaping)
+npm run build
+npx tsc --noEmit
 ```
 
-### Try the flow
-
-1. Register at `http://localhost:3000`.
-2. **Repositories** → **Connect GitHub** → enter a GitHub username (or a PAT for private repos).
-3. Select a repo, then click **Deploy**.
-4. **Pipeline**: watch the 5 stages and expand each stage's output.
-5. **Deployments** → **Live & IaC**: launch the local container, then open the **DevOps IaC & Files** tab to download the generated bundle.
-6. **Self-Healing** → **Simulate Incident**: watch the SAAV loop.
-
-> [!WARNING]
-> Local container mode needs access to the Docker socket. Only enable it on a development machine. Mounting `/var/run/docker.sock` gives root-equivalent access to the host.
-
----
-
-## 📡 API reference
-
-<details>
-<summary>Click to expand the endpoint list</summary>
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/auth/register` | Create account |
-| POST | `/api/auth/login` | Log in (returns JWT) |
-| GET | `/api/auth/me` | Current session |
-| PUT | `/api/auth/profile` | Update profile |
-| PUT | `/api/auth/plan` | Change plan |
-| POST | `/api/auth/change-password` | Change password |
-| GET | `/api/auth/export` | Export account data |
-| DELETE | `/api/auth/account` | Delete account |
-| GET | `/api/auth/sso-providers` | Enterprise SSO provider catalog (Okta, Entra ID, Google Workspace, GitHub) |
-| GET | `/api/auth/2fa/status` | Current RFC 6238 TOTP 2FA status |
-| POST | `/api/auth/2fa/setup`, `/api/auth/2fa/verify`, `/api/auth/2fa/disable` | Set up, verify, or disable TOTP 2FA & single-use recovery codes |
-| GET | `/api/health`, `/api/health/ready` | Liveness / readiness |
-| GET | `/api/openapi.json` | OpenAPI 3.1 specification |
-| GET | `/api/stats` | Dashboard statistics |
-| GET | `/api/activities` | Persisted activity feed |
-| GET | `/api/agents` | List agents (built-in + BYOA custom tenant agents) |
-| POST | `/api/agents/custom` | Register a custom BYOA agent in an isolated tenant namespace |
-| GET | `/api/agents/tools`, `/api/agents/benchmark`, `/api/agents/runtime-profile` | Agent tool guardrails, 10-stack benchmark suite, and air-gapped runtime profile |
-| POST | `/api/agents/:id/trigger` | Run an agent with a custom task |
-| GET | `/api/agents/:id/executions` | Execution history and steps |
-| POST | `/api/deploy` | Start the 5-stage multi-cloud pipeline (`aws`, `gcp`, `azure`, `kubernetes`) |
-| GET | `/api/deployments/providers` | Cloud provider catalog, regions, and keyless OIDC setup templates |
-| GET | `/api/deployments` | Deployment history |
-| GET | `/api/deployments/:id` | Deployment detail |
-| GET | `/api/deployments/:id/artifacts` | Generated 6-file DevOps bundle + security gate + multi-cloud cost report + OpenTofu plan diff |
-| GET | `/api/deployments/:id/plan-diff` | OpenTofu / Terraform resource diff (`+add ~change -destroy`), `iacHash`, and security/cost gates |
-| GET | `/api/deployments/:id/releases` | Immutable release lineage (`v1..vN`, `imageDigest`, `iacHash`) |
-| POST | `/api/deployments/:id/github-pr` | Prepare a GitHub Setup Pull Request with the 6-file DevOps bundle |
-| POST | `/api/deployments/:id/nl-mutate` | AI Infra Copilot natural-language mutation & active-active failover synthesis (dry-run by default) |
-| POST | `/api/deployments/:id/stop` | Cancel a running pipeline |
-| POST | `/api/deployments/:id/redeploy` | Re-run with the same config |
-| POST | `/api/deployments/:id/promote` | Promote dev → staging → production |
-| POST | `/api/deployments/:id/rollback` | Restore the last successful config |
-| POST | `/api/deployments/:id/destroy` | Decommission environment (`tofu destroy`) and stop active containers |
-| POST | `/api/deployments/:id/live-container` | Start the local Docker container |
-| GET | `/api/deployments/:id/container-status` | Container state and logs |
-| POST | `/api/deployments/:id/stop-container` | Stop the local container |
-| DELETE | `/api/deployments/:id` | Delete a deployment |
-| GET | `/api/github/oauth-url` | OAuth URL and whether OAuth is configured |
-| POST | `/api/github/connect` | Connect with a username or PAT |
-| GET | `/api/github/status`, `/api/github/repos` | Connection status and repositories |
-| GET | `/api/finops`, `/api/finops/opa-evaluate` | Multi-cloud cost breakdown, 30-day projection, anomaly detection, and OPA/Rego policy gate |
-| POST | `/api/finops/optimize/:id` | Apply a recommendation |
-| GET | `/api/cost/usage`, `/api/cost/suggestions`, `/api/cost/traces` | System telemetry, optimization suggestions, and W3C OpenTelemetry traces |
-| GET | `/api/token-usage` | LLM token usage & automatic model budget fallback |
-| GET | `/api/incidents`, `/api/incidents/stats`, `/api/incidents/runbooks` | Incidents, MTTR statistics, and declarative YAML remediation runbooks |
-| GET | `/api/incidents/:id/saav-timeline` | 4-stage Sense → Analyze → Act → Verify execution timeline |
-| POST | `/api/incidents/webhook/:provider` | Multi-cloud alarm webhook receiver (`aws`, `gcp`, `azure`, `kubernetes`) |
-| POST | `/api/incidents/simulate` | Simulate an incident |
-| POST | `/api/incidents/:id/auto-heal` | Run the SAAV remediation now |
-| POST | `/api/incidents/:id/resolve` | Resolve manually |
-| GET | `/api/tenants/me`, `/api/tenants/rbac-matrix` | Organization, members, and environment RBAC permission matrix |
-| GET | `/api/tenants/audit-logs`, `/api/tenants/audit-logs/export` | Immutable security audit logs and CSV/JSON export |
-| POST | `/api/tenants/:id/members` | Invite a member |
-| GET | `/api/billing/plans`, `/api/billing/invoices`, POST `/api/billing/checkout` | Plans, invoice ledger, and Stripe checkout |
-| GET | `/api/notifications/channels` | Alert channels (Slack, PagerDuty, Discord, Microsoft Teams, Email, Webhook) |
-| GET | `/api/logs/stream` | JWT-authenticated SSE log stream |
-| GET | `/api/metrics` | Prometheus scrape endpoint |
-
-</details>
+CI (`.github/workflows/ci.yml`) type-checks, runs unit tests and builds backend and frontend; CD publishes images to GHCR and lints the Helm chart; CodeQL runs on every push.
 
 ---
 
 ## 🗺️ Roadmap
 
-See **[ORBITRON_MASTER_PLAN.md](ORBITRON_MASTER_PLAN.md)** for the gap analysis and the A-to-Z task list (in Turkish). In short:
+Highest-value gaps, in order:
 
-1. **Phase 0:** Security hardening and cleanup (role-based quotas, mandatory secrets, `dockerode`)
-2. **Phase 1:** Real repo analysis, OpenTofu plan, Checkov + Infracost gates, plan approval, PR delivery
-3. **Phase 2:** Multi-cloud deploy: GCP Cloud Run → AWS → Azure → Kubernetes, with keyless auth
-4. **Phase 3:** Real tool-calling agents (MCP, multi-LLM, guardrails)
-5. **Phase 4–5:** OpenTelemetry, real SAAV self-healing, real billing data
-6. **Phase 6–10:** UX overhaul, RBAC/SSO, tests, tech refresh, docs
+1. **Real provisioning** — run `tofu plan` / `apply` in an isolated runner (ephemeral container/job with scoped OIDC credentials) behind the approval gate.
+2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
+3. **Runner isolation** — move user-influenced work (scans, builds, live containers) off the API host so the API no longer needs the Docker socket.
+4. **Incident data** — drive SAAV from real CloudWatch / Cloud Monitoring / Prometheus signals instead of simulated metrics.
+5. **Test depth** — integration tests for the deployment orchestrator, billing webhooks and tenant isolation.
+6. **Migrations hygiene** — baseline and squash Prisma migrations safely; never use `db push` outside throw-away databases.
+
+The long-form plan (Turkish) is in [ORBITRON_MASTER_PLAN.md](ORBITRON_MASTER_PLAN.md); current status is tracked in [ORBITRON_PRODUCTION_PLAN.md](ORBITRON_PRODUCTION_PLAN.md).
 
 ---
 
 ## 📚 Documentation
 
-- [Architecture (current + target multi-cloud)](docs/architecture.md)
-- [Master Plan & gap analysis](ORBITRON_MASTER_PLAN.md)
-- [Product overview](ORBITRON_PRODUCT_OVERVIEW.md)
+- [Architecture](docs/architecture.md) · [Getting started](docs/getting-started.md) · [ADRs](docs/adr)
+- [Keyless OIDC guide](docs/cloud-setup/keyless-oidc-guide.md)
+- [Product overview](ORBITRON_PRODUCT_OVERVIEW.md) · [Master plan](ORBITRON_MASTER_PLAN.md) · [Production status](ORBITRON_PRODUCTION_PLAN.md)
 - [Wiki portal](docs/wiki/Wiki.md)
 - [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 

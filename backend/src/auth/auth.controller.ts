@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { LoginDto, RegisterDto } from './auth.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -19,7 +20,7 @@ export class AuthController {
 
     @Post('register')
     async register(
-        @Body() body: { email: string; password: string; name?: string },
+        @Body() body: RegisterDto,
     ) {
         return this.authService.register(
             body.email,
@@ -29,7 +30,7 @@ export class AuthController {
     }
 
     @Post('login')
-    async login(@Body() body: { email: string; password: string; totpCode?: string }) {
+    async login(@Body() body: LoginDto) {
         return this.authService.login(body.email, body.password, body.totpCode);
     }
 

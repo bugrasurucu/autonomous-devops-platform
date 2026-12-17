@@ -12,7 +12,8 @@ import { OnEvent } from '@nestjs/event-emitter';
 
 @WebSocketGateway({
     cors: {
-        origin: '*',
+        origin: (process.env.FRONTEND_URL ?? 'http://localhost:3000').split(',').map((o) => o.trim()),
+        credentials: true,
     },
     namespace: '/',
 })

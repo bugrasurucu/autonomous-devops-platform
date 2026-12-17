@@ -4,6 +4,7 @@ import {
     calculateMultiCloudCostReport,
 } from '../deployments/devops-engine';
 import { buildStructuredPlanDiff, CloudProviderId } from '../providers/cloud-provider.registry';
+import { formatExternalResults, runCheckov, runHadolint, runIacValidate } from './external-tools';
 
 export interface AgentToolDefinition {
     name: string;
@@ -365,5 +366,32 @@ export function runMultiStackBenchmarkSuite() {
         passRatePercent: Math.round((passedCount / results.length) * 100),
         averageSecurityScore: Math.round(results.reduce((s, r) => s + r.securityScore, 0) / results.length),
         results,
+    };
+}
+
+/**
+ * Async executor: runs the deterministic policy model, then — for IaC and security tools —
+ * additionally runs the REAL binaries (tofu/terraform, checkov, hadolint) when they are installed.
+ * The output always says which parts were really executed and which were not, so a policy-model
+ * estimate is never presented as a real scan.
+ */
+export async function executeAgentTool(
+    canonicalTool: string,
+    input: Record<string, any> = {},
+): Promise<{ output: string; metadata: Record<string, any> }> {
+    const base = executeDeterministicAgentTool(canonicalTool, input);
+    const files = Array.isArray(input.files)
+        ? input.files.filter((f: any) => f && typeof f.name === 'string' && typeof f.content === 'string')
+        : [];
+    if (files.length === 0 || (canonicalTool !== 'iac.plan' && canonicalTool !== 'security.scan')) {
+        return { ...base, metadata: { ...base.metadata, realExecution: false } };
+    }
+    const external =
+        canonicalTool === 'iac.plan'
+            ? [await runIacValidate(files)]
+            : await Promise.all([runCheckov(files), runHadolint(files)]);
+    return {
+        output: `${base.output} [${formatExternalResults(external)}]`,
+        metadata: { ...base.metadata, realExecution: external.some((e) => e.executed), external },
     };
 }

@@ -21,14 +21,14 @@ async function bootstrap() {
   });
 
   // Enable CORS with strict origin
-  const allowedOrigins = (process.env.FRONTEND_URL ?? 'http://localhost:3000').split(',');
+  const allowedOrigins = (process.env.FRONTEND_URL ?? 'http://localhost:3000').split(',').map((o) => o.trim());
   app.enableCors({
     origin: (origin, callback) => {
       // Allow requests with no origin (mobile apps, curl, etc.)
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(null, true); // In dev, allow all; in production, change to callback(new Error('Not allowed by CORS'))
+        callback(new Error('Not allowed by CORS'));
       }
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AgentsService } from '../agents/agents.service';
 import { KagentBridgeService } from '../kagent-bridge/kagent-bridge.service';
 import { execFile } from 'child_process';
+import { escapeHtml } from '../common/html';
 import * as fs from 'fs';
 import * as path from 'path';
 import { TokenBudgetService } from '../token-budget/token-budget.service';
@@ -796,9 +797,10 @@ Create alarms for: CPU >80%, error rate >5%, latency p99 >2s.${ctx}`,
         // Allocate a port in range 4500 - 4900
         const port = 4500 + (Math.abs(cleanId.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0)) % 400);
 
-        const projectName = deployment.projectName;
-        const region = deployment.region;
-        const environment = deployment.environment;
+        // Escaped: interpolated into generated HTML served from the live container (stored-XSS guard)
+        const projectName = escapeHtml(deployment.projectName);
+        const region = escapeHtml(deployment.region);
+        const environment = escapeHtml(deployment.environment);
         const repoMeta = await this.inspectGitHubRepository(deployment.githubRepo || undefined);
         const internalPort = repoMeta.detectedPort || 3000;
 
@@ -995,16 +997,16 @@ Create alarms for: CPU >80%, error rate >5%, latency p99 >2s.${ctx}`,
             Real Docker Container Active
         </div>
         <h1>${projectName}</h1>
-        <p class="subtitle">This micro-application (${deployment.githubRepo || 'Autonomous Build'}) is compiled, built, and hosted inside a real live Docker container served by your host daemon.</p>
+        <p class="subtitle">This micro-application (${escapeHtml(deployment.githubRepo || 'Autonomous Build')}) is compiled, built, and hosted inside a real live Docker container served by your host daemon.</p>
 
         <div class="metadata-grid">
             <div class="metadata-card">
                 <div class="metadata-label">Deployment ID</div>
-                <div class="metadata-value">${deployment.deployId}</div>
+                <div class="metadata-value">${escapeHtml(deployment.deployId)}</div>
             </div>
             <div class="metadata-card">
                 <div class="metadata-label">Region / Provider</div>
-                <div class="metadata-value">${region} / ${(deployment as any).provider?.toUpperCase() || 'AWS'} (${repoMeta.detectedFramework} :${internalPort})</div>
+                <div class="metadata-value">${region} / ${escapeHtml(String((deployment as any).provider || 'aws').toUpperCase())} (${escapeHtml(String(repoMeta.detectedFramework))} :${internalPort})</div>
             </div>
             <div class="metadata-card">
                 <div class="metadata-label">Environment</div>

@@ -8,7 +8,7 @@ import { decryptSecret } from '../common/crypto.util';
 import {
     AGENT_TOOLS_CATALOG,
     evaluateToolGuardrail,
-    executeDeterministicAgentTool,
+    executeAgentTool,
     runMultiStackBenchmarkSuite,
 } from './agent-tools.registry';
 
@@ -685,7 +685,7 @@ export class AgentsService {
         let metadata: Record<string, any> = {};
 
         if (guardrail.allowed) {
-            const execRes = executeDeterministicAgentTool(guardrail.canonicalTool, input);
+            const execRes = await executeAgentTool(guardrail.canonicalTool, input);
             output = execRes.output;
             metadata = execRes.metadata;
         }

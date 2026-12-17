@@ -6,7 +6,7 @@ import { GoogleGenAI } from '@google/genai';
 import {
     AGENT_TOOLS_CATALOG,
     evaluateToolGuardrail,
-    executeDeterministicAgentTool,
+    executeAgentTool,
 } from '../agents/agent-tools.registry';
 
 export interface KagentInvokeRequest {
@@ -285,6 +285,7 @@ Respond ONLY with a valid JSON array where each element has:
                 }
 
                 await new Promise((r) => setTimeout(r, 120));
+                const stepStartedAt = Date.now();
 
                 const stepType = (s.type as 'reason' | 'act' | 'observe') || 'reason';
                 let resolvedTool = s.tool;
@@ -300,7 +301,7 @@ Respond ONLY with a valid JSON array where each element has:
                     if (!guardrail.allowed) {
                         resolvedOutput = guardrail.reason;
                     } else {
-                        const realExec = executeDeterministicAgentTool(guardrail.canonicalTool, mergedInput);
+                        const realExec = await executeAgentTool(guardrail.canonicalTool, mergedInput);
                         resolvedOutput = realExec.output;
                     }
                     realOutputs.push(`${resolvedTool}: ${resolvedOutput}`);
@@ -313,7 +314,7 @@ Respond ONLY with a valid JSON array where each element has:
                     input: stepType === 'act' ? Object.fromEntries(Object.entries(mergedInput).filter(([k]) => k !== 'files')) : s.input,
                     output: resolvedOutput,
                     timestamp: new Date().toISOString(),
-                    durationMs: Math.round(180 + Math.random() * 240),
+                    durationMs: Date.now() - stepStartedAt,
                 };
                 steps.push(step);
                 onStep?.(step, steps.length - 1);
@@ -439,6 +440,7 @@ Respond ONLY with a valid JSON array where each element has:
 
         for (let i = 0; i < plannedSteps.length; i++) {
             await new Promise((r) => setTimeout(r, 90));
+            const stepStartedAt = Date.now();
             const rawStep = plannedSteps[i];
             let resolvedTool = rawStep.tool;
             let resolvedOutput = rawStep.output;
@@ -454,7 +456,7 @@ Respond ONLY with a valid JSON array where each element has:
                     blocked = true;
                     resolvedOutput = guardrail.reason;
                 } else {
-                    const realExec = executeDeterministicAgentTool(guardrail.canonicalTool, mergedInput);
+                    const realExec = await executeAgentTool(guardrail.canonicalTool, mergedInput);
                     resolvedOutput = realExec.output;
                 }
                 toolSummaries.push(resolvedOutput);
@@ -467,7 +469,7 @@ Respond ONLY with a valid JSON array where each element has:
                 input: rawStep.type === 'act' ? Object.fromEntries(Object.entries(mergedInput).filter(([k]) => k !== 'files')) : rawStep.input,
                 output: resolvedOutput,
                 timestamp: new Date().toISOString(),
-                durationMs: Math.round(140 + Math.random() * 180),
+                durationMs: Date.now() - stepStartedAt,
             };
             steps.push(step);
             onStep?.(step, i);
