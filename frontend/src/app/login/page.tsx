@@ -185,11 +185,11 @@ export default function LoginPage() {
                         <input
                             type="password"
                             className="input-field"
-                            placeholder="Min 6 characters"
+                            placeholder="Min 8 characters"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             required
-                            minLength={3}
+                            minLength={isRegister ? 8 : 1}
                         />
                     </div>
 

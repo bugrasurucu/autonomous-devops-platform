@@ -154,12 +154,28 @@ export class TokenBudgetService {
         const org = await this.prisma.organization.findUnique({ where: { id: orgId } });
         const { tokens, costUsd } = await this.getMonthlyUsage(orgId);
 
+        // Hourly token totals for the last 12 hours (oldest first), zero-filled so charts have a continuous axis.
+        const HOURS = 12;
+        const hourMs = 3_600_000;
+        const endHour = Math.floor(Date.now() / hourMs) * hourMs;
+        const windowStart = new Date(endHour - (HOURS - 1) * hourMs);
+        const recent = await this.prisma.tokenUsage.findMany({
+            where: { orgId, createdAt: { gte: windowStart } },
+            select: { createdAt: true, inputTokens: true, outputTokens: true },
+        });
+        const buckets = Array.from({ length: HOURS }, (_, i) => ({ bucket: new Date(windowStart.getTime() + i * hourMs).toISOString(), tokens: 0 }));
+        for (const row of recent) {
+            const idx = Math.floor((Math.floor(row.createdAt.getTime() / hourMs) * hourMs - windowStart.getTime()) / hourMs);
+            if (idx >= 0 && idx < HOURS) buckets[idx].tokens += row.inputTokens + row.outputTokens;
+        }
+
         return {
             monthlyBudgetTokens: org?.monthlyTokenBudget ?? 50000,
             usedTokens: tokens,
             costUsd,
             byModel,
             byAgent,
+            timeline: buckets,
         };
     }
 }
