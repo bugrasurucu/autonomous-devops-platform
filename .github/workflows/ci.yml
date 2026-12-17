@@ -103,3 +103,34 @@ jobs:
         env:
           BACKEND_URL: http://localhost:3001
           NEXT_TELEMETRY_DISABLED: 1
+
+  # ─── Runner + scanner images against real Docker ─────────────────
+  runner-e2e:
+    name: Runner E2E (real Docker, no cloud)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build scanner and runner images
+        run: |
+          docker build -t orbitron-scanner:latest scanner
+          docker build -t orbitron-runner:ci runner
+
+      - name: Start the runner (the only container with the Docker socket)
+        run: |
+          T=$(openssl rand -hex 24)
+          echo "::add-mask::$T"
+          echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
+          docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
+            -e RUNNER_TOKEN="$T" -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
+
+      - name: End-to-end - scans, validation, live container, rejections, no leftovers
+        run: node runner/e2e.js
+
+      - name: Runner logs on failure
+        if: failure()
+        run: docker logs orbitron-runner || true
