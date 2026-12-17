@@ -17,6 +17,13 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    ignore:
+      # Node.js moves from one LTS line to the next on purpose (odd majors are never LTS)
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      # a new Python minor often lacks wheels for Checkov's dependencies; move it by hand
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /
