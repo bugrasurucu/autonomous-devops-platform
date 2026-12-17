@@ -16,7 +16,7 @@ güvenlik taraması yapar ve kaynakları provizyonlar.
 
 ---
 
-## ⚠️ Mevcut Sınırlamalar
+## Mevcut Sınırlamalar
 
 | Özellik | Mevcut Durum | Yol Haritası |
 |---------|-------------|--------------|

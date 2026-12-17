@@ -47,7 +47,7 @@ bash .agent/skills/finops-agent/scripts/infracost-analyze.sh infrastructure/terr
 - Maliyet uygunsa devam et.
 
 ### 6. Terraform Apply (İnsan Onayı)
-⚠️ Bu adım ilk dağıtımda **insan onayı gerektirir**:
+Bu adım ilk dağıtımda **insan onayı gerektirir**:
 ```bash
 cd infrastructure/terraform && terraform apply tfplan
 ```

@@ -1,4 +1,4 @@
-# 🪐 Orbitron Mimari Tasarım Raporu — Multi-Cloud Otonom DevOps Altyapısı
+# Orbitron Mimari Tasarım Raporu — Multi-Cloud Otonom DevOps Altyapısı
 
 > **Kapsamlı A'dan Z'ye Teknik Yol Haritası ve Eksiklik Analizi için:** [`ORBITRON_MASTER_PLAN.md`](../ORBITRON_MASTER_PLAN.md)
 

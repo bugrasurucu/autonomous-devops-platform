@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 
 const DEFAULT_OPENAPI_SPEC = {
     openapi: '3.1.0',
@@ -75,7 +76,7 @@ export default function OpenApiExplorerPage() {
                         </h1>
                         <span style={{
                             fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 12,
-                            background: 'rgba(52,211,153,0.15)', color: '#34d399', border: '1px solid rgba(52,211,153,0.3)',
+                            background: 'rgba(104, 184, 138,0.15)', color: '#68b88a', border: '1px solid rgba(104, 184, 138,0.3)',
                         }}>
                             v{spec.info?.version || '2.0.0'} · OAS 3.1
                         </span>
@@ -90,29 +91,29 @@ export default function OpenApiExplorerPage() {
                         onClick={() => setShowRawJson(v => !v)}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: showRawJson ? 'rgba(251,191,36,0.2)' : 'rgba(129,140,248,0.15)',
-                            border: '1px solid rgba(129,140,248,0.35)', color: showRawJson ? '#fbbf24' : '#818cf8',
+                            background: showRawJson ? 'rgba(217, 164, 65,0.2)' : 'rgba(212, 162, 74,0.15)',
+                            border: '1px solid rgba(212, 162, 74,0.35)', color: showRawJson ? '#d9a441' : '#d4a24a',
                         }}
                     >
-                        {showRawJson ? '📋 Show Interactive Endpoints' : '{ } View Raw OpenAPI JSON'}
+                        {showRawJson ? 'Show Interactive Endpoints' : '{ } View Raw OpenAPI JSON'}
                     </button>
                     <button
                         onClick={handleCopyJson}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.35)', color: '#34d399',
+                            background: 'rgba(104, 184, 138,0.15)', border: '1px solid rgba(104, 184, 138,0.35)', color: '#68b88a',
                         }}
                     >
-                        {copied ? '✓ Copied JSON!' : '📋 Copy Spec JSON'}
+                        {copied ? '✓ Copied JSON!' : 'Copy Spec JSON'}
                     </button>
                     <button
                         onClick={handleDownloadJson}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.35)', color: '#38bdf8',
+                            background: 'rgba(143, 163, 184,0.15)', border: '1px solid rgba(143, 163, 184,0.35)', color: '#8fa3b8',
                         }}
                     >
-                        ⬇ Download openapi.json
+                        <Icon name="down" /> Download openapi.json
                     </button>
                     <a
                         href="/api/openapi.json"
@@ -132,8 +133,8 @@ export default function OpenApiExplorerPage() {
             {showRawJson ? (
                 <div className="glass-card" style={{ padding: 20 }}>
                     <pre style={{
-                        margin: 0, padding: 16, borderRadius: 10, background: '#050811',
-                        color: '#e2e8f0', fontFamily: 'JetBrains Mono, monospace', fontSize: 12,
+                        margin: 0, padding: 16, borderRadius: 10, background: '#0d0f11',
+                        color: '#ece9e2', fontFamily: 'JetBrains Mono, monospace', fontSize: 12,
                         lineHeight: 1.6, overflowX: 'auto', maxHeight: '72vh',
                     }}>
                         {JSON.stringify(spec, null, 2)}
@@ -142,7 +143,7 @@ export default function OpenApiExplorerPage() {
             ) : (
                 <div className="glass-card" style={{ padding: 20 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                        <h3 style={{ fontSize: 15, fontWeight: 700 }}>🌐 Control Plane REST Endpoints ({entries.length})</h3>
+                        <h3 style={{ fontSize: 15, fontWeight: 700 }}><Icon name="globe" /> Control Plane REST Endpoints ({entries.length})</h3>
                         <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'JetBrains Mono, monospace' }}>
                             Base URL: http://localhost:3001
                         </span>
@@ -158,7 +159,7 @@ export default function OpenApiExplorerPage() {
                                     style={{
                                         padding: '12px 16px', borderRadius: 10,
                                         background: 'rgba(15, 23, 42, 0.55)',
-                                        border: `1px solid ${isPost ? 'rgba(56,189,248,0.25)' : 'rgba(52,211,153,0.25)'}`,
+                                        border: `1px solid ${isPost ? 'rgba(143, 163, 184,0.25)' : 'rgba(104, 184, 138,0.25)'}`,
                                         display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap',
                                     }}
                                 >
@@ -166,12 +167,12 @@ export default function OpenApiExplorerPage() {
                                         <span style={{
                                             fontSize: 11, fontWeight: 800, padding: '4px 10px', borderRadius: 6,
                                             minWidth: 56, textAlign: 'center', fontFamily: 'JetBrains Mono, monospace',
-                                            background: isPost ? 'rgba(56,189,248,0.18)' : 'rgba(52,211,153,0.18)',
-                                            color: isPost ? '#38bdf8' : '#34d399',
+                                            background: isPost ? 'rgba(143, 163, 184,0.18)' : 'rgba(104, 184, 138,0.18)',
+                                            color: isPost ? '#8fa3b8' : '#68b88a',
                                         }}>
                                             {method}
                                         </span>
-                                        <code style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', fontFamily: 'JetBrains Mono, monospace' }}>
+                                        <code style={{ fontSize: 13, fontWeight: 700, color: '#ece9e2', fontFamily: 'JetBrains Mono, monospace' }}>
                                             {path}
                                         </code>
                                     </div>

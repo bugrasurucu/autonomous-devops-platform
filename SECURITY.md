@@ -6,7 +6,7 @@ We actively maintain the latest version on the `main` branch. Security fixes are
 
 | Version | Supported |
 | ------- | --------- |
-| main    | ✅        |
+| main    |        |
 
 ## Reporting a Vulnerability
 

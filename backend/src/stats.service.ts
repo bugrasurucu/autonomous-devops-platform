@@ -74,7 +74,7 @@ export class StatsService {
 
         const successRate = deploymentCount > 0
             ? Math.round((successDeployments / deploymentCount) * 100)
-            : 100;
+            : null; // no deployments yet: there is no rate to report
 
         return {
             totalDeployments: deploymentCount,

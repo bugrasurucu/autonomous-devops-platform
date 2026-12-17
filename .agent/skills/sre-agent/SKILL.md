@@ -14,7 +14,7 @@ description: >
 
 ---
 
-## ⚠️ Mevcut Sınırlamalar
+## Mevcut Sınırlamalar
 
 | Özellik | Mevcut Durum | Yol Haritası |
 |---------|-------------|--------------|

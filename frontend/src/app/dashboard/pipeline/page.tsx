@@ -1,34 +1,35 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
 const STATUS_COLORS: Record<string, string> = {
-    pending: '#64748b',
-    running: '#818cf8',
-    success: '#34d399',
-    failed: '#f87171',
-    cancelled: '#fbbf24',
-    blocked: '#fbbf24',
+    pending: '#6e7680',
+    running: '#d4a24a',
+    success: '#68b88a',
+    failed: '#e06c5e',
+    cancelled: '#d9a441',
+    blocked: '#d9a441',
 };
 
-const STATUS_ICONS: Record<string, string> = {
-    pending: '⏳',
-    running: '🔄',
-    success: '✅',
-    failed: '❌',
-    cancelled: '⚠️',
-    blocked: '🚫',
+const STATUS_ICONS: Record<string, React.ReactNode> = {
+    pending: <Icon name="clock" />,
+    running: <Icon name="refresh" />,
+    success: <Icon name="ok" />,
+    failed: <Icon name="fail" />,
+    cancelled: '',
+    blocked: <Icon name="ban" />,
 };
 
 // 5-stage autonomous agent pipeline for each deployment
 const PIPELINE_STAGES = [
-    { id: 'bootstrap-agent', label: 'Repo Analysis', icon: '🔍' },
-    { id: 'infra-agent', label: 'Infrastructure', icon: '🏗️' },
-    { id: 'finops-agent', label: 'FinOps Validation', icon: '💰' },
-    { id: 'pipeline-agent', label: 'CI/CD Pipeline', icon: '⚡' },
-    { id: 'sre-agent', label: 'SRE Monitoring Setup', icon: '🛡️' },
+    { id: 'bootstrap-agent', label: 'Repo Analysis', icon: <Icon name="search" /> },
+    { id: 'infra-agent', label: 'Infrastructure', icon: '' },
+    { id: 'finops-agent', label: 'FinOps Validation', icon: <Icon name="cost" /> },
+    { id: 'pipeline-agent', label: 'CI/CD Pipeline', icon: <Icon name="zap" /> },
+    { id: 'sre-agent', label: 'SRE Monitoring Setup', icon: '' },
 ];
 
 function derivePipelineStages(deployment: any) {
@@ -100,11 +101,11 @@ function PipelineStageBar({ stages }: { stages: ReturnType<typeof derivePipeline
                         height: 6,
                         borderRadius: i === 0 ? '6px 0 0 6px' : i === stages.length - 1 ? '0 6px 6px 0' : 0,
                         background: stage.status === 'success'
-                            ? 'linear-gradient(90deg, #34d399, #34d39990)'
+                            ? '#68b88a90'
                             : stage.status === 'running'
-                                ? 'linear-gradient(90deg, #818cf8, #818cf840)'
+                                ? '#d4a24a40'
                                 : stage.status === 'failed'
-                                    ? '#f87171'
+                                    ? '#e06c5e'
                                     : 'rgba(30,41,59,0.6)',
                         transition: 'all 0.3s ease',
                         position: 'relative',
@@ -248,10 +249,10 @@ export default function PipelinePage() {
             {/* Stats row */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 16 }}>
                 {[
-                    { label: 'Total Deployments', value: stats.total, color: '#818cf8', icon: '🚀' },
-                    { label: 'Running', value: stats.running, color: '#818cf8', icon: '🔄' },
-                    { label: 'Successful', value: stats.success, color: '#34d399', icon: '✅' },
-                    { label: 'Failed', value: stats.failed, color: '#f87171', icon: '❌' },
+                    { label: 'Total Deployments', value: stats.total, color: '#d4a24a', icon: <Icon name="rocket" /> },
+                    { label: 'Running', value: stats.running, color: '#d4a24a', icon: <Icon name="refresh" /> },
+                    { label: 'Successful', value: stats.success, color: '#68b88a', icon: <Icon name="ok" /> },
+                    { label: 'Failed', value: stats.failed, color: '#e06c5e', icon: <Icon name="fail" /> },
                 ].map(s => (
                     <div key={s.label} className="glass-card" style={{ padding: '14px 18px' }}>
                         <div style={{ fontSize: 22, fontWeight: 700, color: s.color }}>{s.value}</div>
@@ -263,7 +264,7 @@ export default function PipelinePage() {
             {/* Faz 6 (G2): Project → Environment Release Matrix (Dev → Staging → Production) */}
             <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 18 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    🌍 Environment Release Lifecycle (Development → Staging → Production)
+                    <Icon name="globe" /> Environment Release Lifecycle (Development → Staging → Production)
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
                     {(['development', 'staging', 'production'] as const).map((envName) => {
@@ -271,10 +272,10 @@ export default function PipelinePage() {
                         return (
                             <div key={envName} style={{
                                 padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.55)',
-                                border: '1px solid rgba(129,140,248,0.2)',
+                                border: '1px solid rgba(212, 162, 74,0.2)',
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                    <span style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: envName === 'production' ? '#34d399' : envName === 'staging' ? '#fbbf24' : '#38bdf8' }}>
+                                    <span style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: envName === 'production' ? '#68b88a' : envName === 'staging' ? '#d9a441' : '#8fa3b8' }}>
                                         {envName}
                                     </span>
                                     <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontFamily: 'JetBrains Mono, monospace' }}>
@@ -301,8 +302,8 @@ export default function PipelinePage() {
                                 onClick={() => setFilter(f)}
                                 style={{
                                     padding: '5px 14px', borderRadius: 7, fontSize: 12, cursor: 'pointer', border: 'none', fontWeight: 600,
-                                    background: filter === f ? 'rgba(129,140,248,0.2)' : 'rgba(30,41,59,0.5)',
-                                    color: filter === f ? '#818cf8' : 'var(--text-secondary)',
+                                    background: filter === f ? 'rgba(212, 162, 74,0.2)' : 'rgba(30,41,59,0.5)',
+                                    color: filter === f ? '#d4a24a' : 'var(--text-secondary)',
                                     textTransform: 'capitalize',
                                 }}
                             >
@@ -314,7 +315,7 @@ export default function PipelinePage() {
                     <div className="glass-card" style={{ overflow: 'hidden' }}>
                         {filtered.length === 0 ? (
                             <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-secondary)' }}>
-                                <div style={{ fontSize: 36, marginBottom: 12 }}>🚀</div>
+                                <div style={{ fontSize: 36, marginBottom: 12 }}><Icon name="rocket" /></div>
                                 <div style={{ fontSize: 14 }}>No deployments yet</div>
                                 <div style={{ fontSize: 12, marginTop: 6 }}>Click "New Deployment" to get started</div>
                             </div>
@@ -330,8 +331,8 @@ export default function PipelinePage() {
                                             padding: '14px 20px',
                                             borderBottom: idx < filtered.length - 1 ? '1px solid var(--border-color)' : 'none',
                                             cursor: 'pointer',
-                                            background: isSelected ? 'rgba(129,140,248,0.05)' : 'transparent',
-                                            borderLeft: isSelected ? '3px solid #818cf8' : '3px solid transparent',
+                                            background: isSelected ? 'rgba(212, 162, 74,0.05)' : 'transparent',
+                                            borderLeft: isSelected ? '3px solid #d4a24a' : '3px solid transparent',
                                             transition: 'all 0.15s',
                                         }}
                                     >
@@ -359,7 +360,7 @@ export default function PipelinePage() {
                                                     {d.status}
                                                 </span>
                                                 <div style={{ textAlign: 'right', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                                    {d.cost > 0 && <div style={{ color: '#34d399' }}>${d.cost.toFixed(2)}</div>}
+                                                    {d.cost > 0 && <div style={{ color: '#68b88a' }}>${d.cost.toFixed(2)}</div>}
                                                     <div>{new Date(d.createdAt).toLocaleDateString()}</div>
                                                 </div>
                                             </div>
@@ -462,13 +463,13 @@ export default function PipelinePage() {
                                                                     : 'Failed / Blocked'}
                                                     </span>
                                                     {stage.model && (
-                                                        <code style={{ fontSize: 10, color: '#a5b4fc', background: 'rgba(129,140,248,0.1)', padding: '1px 5px', borderRadius: 4 }}>
+                                                        <code style={{ fontSize: 10, color: '#8fa3b8', background: 'rgba(212, 162, 74,0.1)', padding: '1px 5px', borderRadius: 4 }}>
                                                             {stage.model}
                                                         </code>
                                                     )}
                                                     {stage.toolCalls.length > 0 && (
-                                                        <span style={{ fontSize: 10, color: '#34d399' }}>
-                                                            🔧 {stage.toolCalls.length} tools
+                                                        <span style={{ fontSize: 10, color: '#68b88a' }}>
+                                                            <Icon name="wrench" /> {stage.toolCalls.length} tools
                                                         </span>
                                                     )}
                                                 </div>
@@ -478,11 +479,11 @@ export default function PipelinePage() {
                                                 onClick={(e) => e.stopPropagation()}
                                                 style={{
                                                     fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 5,
-                                                    background: 'rgba(129,140,248,0.14)', border: '1px solid rgba(129,140,248,0.3)',
-                                                    color: '#a5b4fc', textDecoration: 'none', whiteSpace: 'nowrap',
+                                                    background: 'rgba(212, 162, 74,0.14)', border: '1px solid rgba(212, 162, 74,0.3)',
+                                                    color: '#8fa3b8', textDecoration: 'none', whiteSpace: 'nowrap',
                                                 }}
                                             >
-                                                🤖 Agent
+                                                <Icon name="agent" /> Agent
                                             </Link>
                                             <button
                                                 onClick={(e) => {
@@ -496,8 +497,8 @@ export default function PipelinePage() {
                                                 title={`Trigger ${stage.id} on ${selected.projectName}`}
                                                 style={{
                                                     fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 5, cursor: 'pointer',
-                                                    background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.3)',
-                                                    color: '#34d399', whiteSpace: 'nowrap',
+                                                    background: 'rgba(104, 184, 138,0.12)', border: '1px solid rgba(104, 184, 138,0.3)',
+                                                    color: '#68b88a', whiteSpace: 'nowrap',
                                                 }}
                                             >
                                                 ▶ Run
@@ -521,11 +522,11 @@ export default function PipelinePage() {
                                                 {stage.toolCalls.map((tc: any, idx: number) => (
                                                     <span key={idx} title={tc.output} style={{
                                                         fontSize: 10, padding: '2px 7px', borderRadius: 5, fontFamily: 'JetBrains Mono, monospace',
-                                                        background: tc.guardrailAllowed !== false ? 'rgba(52,211,153,0.12)' : 'rgba(248,113,113,0.15)',
-                                                        border: `1px solid ${tc.guardrailAllowed !== false ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.35)'}`,
-                                                        color: tc.guardrailAllowed !== false ? '#34d399' : '#f87171',
+                                                        background: tc.guardrailAllowed !== false ? 'rgba(104, 184, 138,0.12)' : 'rgba(224, 108, 94,0.15)',
+                                                        border: `1px solid ${tc.guardrailAllowed !== false ? 'rgba(104, 184, 138,0.3)' : 'rgba(224, 108, 94,0.35)'}`,
+                                                        color: tc.guardrailAllowed !== false ? '#68b88a' : '#e06c5e',
                                                     }}>
-                                                        {tc.guardrailAllowed !== false ? '🛡️' : '⛔'} {tc.tool}
+                                                        {tc.guardrailAllowed !== false ? '' : <Icon name="ban" />} {tc.tool}
                                                     </span>
                                                 ))}
                                             </div>
@@ -536,7 +537,7 @@ export default function PipelinePage() {
                                                 padding: '10px 12px',
                                                 borderTop: '1px solid rgba(255,255,255,0.06)',
                                                 background: 'rgba(2,6,23,0.75)',
-                                                color: '#cbd5e1',
+                                                color: '#c5c9ce',
                                                 fontSize: 11,
                                                 fontFamily: 'JetBrains Mono, monospace',
                                                 whiteSpace: 'pre-wrap',
@@ -560,21 +561,21 @@ export default function PipelinePage() {
                                     href={`/dashboard/preview/${selected.id}`}
                                     style={{
                                         padding: '9px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                        background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.35)',
-                                        color: '#34d399', textDecoration: 'none', textAlign: 'center',
+                                        background: 'rgba(104, 184, 138,0.15)', border: '1px solid rgba(104, 184, 138,0.35)',
+                                        color: '#68b88a', textDecoration: 'none', textAlign: 'center',
                                     }}
                                 >
-                                    🌐 Live Container
+                                    <Icon name="globe" /> Live Container
                                 </Link>
                                 <Link
                                     href={`/dashboard/preview/${selected.id}?tab=artifacts`}
                                     style={{
                                         padding: '9px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                        background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.35)',
-                                        color: '#fbbf24', textDecoration: 'none', textAlign: 'center',
+                                        background: 'rgba(217, 164, 65,0.15)', border: '1px solid rgba(217, 164, 65,0.35)',
+                                        color: '#d9a441', textDecoration: 'none', textAlign: 'center',
                                     }}
                                 >
-                                    📦 IaC & Plan Diff
+                                    <Icon name="package" /> IaC & Plan Diff
                                 </Link>
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -583,11 +584,11 @@ export default function PipelinePage() {
                                         onClick={() => handleStop(selected.id)}
                                         style={{
                                             flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                            background: 'rgba(248,113,113,0.15)', border: '1px solid rgba(248,113,113,0.35)',
-                                            color: '#f87171', cursor: 'pointer',
+                                            background: 'rgba(224, 108, 94,0.15)', border: '1px solid rgba(224, 108, 94,0.35)',
+                                            color: '#e06c5e', cursor: 'pointer',
                                         }}
                                     >
-                                        ⏹ Stop Deployment
+                                         Stop Deployment
                                     </button>
                                 ) : (
                                     <>
@@ -595,8 +596,8 @@ export default function PipelinePage() {
                                             onClick={() => handleRedeploy(selected.id)}
                                             style={{
                                                 flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                background: 'rgba(129,140,248,0.12)', border: '1px solid rgba(129,140,248,0.3)',
-                                                color: '#818cf8', cursor: 'pointer',
+                                                background: 'rgba(212, 162, 74,0.12)', border: '1px solid rgba(212, 162, 74,0.3)',
+                                                color: '#d4a24a', cursor: 'pointer',
                                             }}
                                         >
                                             ↻ Redeploy
@@ -606,11 +607,11 @@ export default function PipelinePage() {
                                                 onClick={() => handlePromote(selected.id, selected.environment)}
                                                 style={{
                                                     flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                    background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)',
-                                                    color: '#fbbf24', cursor: 'pointer',
+                                                    background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
+                                                    color: '#d9a441', cursor: 'pointer',
                                                 }}
                                             >
-                                                ⬆ Promote
+                                                <Icon name="up" /> Promote
                                             </button>
                                         )}
                                         {(selected.status === 'failed' || selected.status === 'cancelled') && (
@@ -618,23 +619,23 @@ export default function PipelinePage() {
                                                 onClick={() => handleRollback(selected.id)}
                                                 style={{
                                                     flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                    background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)',
-                                                    color: '#fbbf24', cursor: 'pointer',
+                                                    background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
+                                                    color: '#d9a441', cursor: 'pointer',
                                                 }}
                                             >
-                                                ⏪ Rollback
+                                                 Rollback
                                             </button>
                                         )}
                                         <button
                                             onClick={() => handleDestroy(selected.id)}
                                             style={{
                                                 padding: '8px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                background: 'rgba(248,113,113,0.12)', border: '1px solid rgba(248,113,113,0.3)',
-                                                color: '#f87171', cursor: 'pointer',
+                                                background: 'rgba(224, 108, 94,0.12)', border: '1px solid rgba(224, 108, 94,0.3)',
+                                                color: '#e06c5e', cursor: 'pointer',
                                             }}
                                             title="Destroy infrastructure (tofu destroy)"
                                         >
-                                            💥 Destroy
+                                            <Icon name="fire" /> Destroy
                                         </button>
                                     </>
                                 )}
@@ -650,7 +651,7 @@ export default function PipelinePage() {
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                                     <span style={{ color: 'var(--text-secondary)' }}>Est. Monthly Infra Cost</span>
-                                    <span style={{ color: '#34d399', fontWeight: 600 }}>${selected.cost.toFixed(2)}/mo</span>
+                                    <span style={{ color: '#68b88a', fontWeight: 600 }}>${selected.cost.toFixed(2)}/mo</span>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                     <span style={{ color: 'var(--text-secondary)' }}>Target Budget</span>
@@ -676,7 +677,7 @@ export default function PipelinePage() {
                     background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }} onClick={e => e.target === e.currentTarget && setShowDeploy(false)}>
                     <div className="glass-card" style={{ padding: 28, width: 440, maxWidth: '90vw' }}>
-                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}>🚀 New Deployment</h3>
+                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}><Icon name="rocket" /> New Deployment</h3>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div>
                                 <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 5 }}>Project Name *</label>
@@ -700,21 +701,21 @@ export default function PipelinePage() {
                                     <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 5 }}>Cloud Provider & Region</label>
                                     <select className="input-field" value={deployForm.region}
                                         onChange={e => setDeployForm({ ...deployForm, region: e.target.value })}>
-                                        <optgroup label="☁️ Amazon Web Services (AWS)">
+                                        <optgroup label="Amazon Web Services (AWS)">
                                             <option value="aws:us-east-1">AWS — US East (N. Virginia)</option>
                                             <option value="aws:eu-west-1">AWS — EU West (Ireland)</option>
                                             <option value="aws:ap-southeast-1">AWS — Asia Pacific (Singapore)</option>
                                             <option value="us-east-1">AWS — Default (us-east-1)</option>
                                         </optgroup>
-                                        <optgroup label="🌐 Google Cloud Platform (GCP)">
+                                        <optgroup label="Google Cloud Platform (GCP)">
                                             <option value="gcp:us-central1">GCP — Iowa (us-central1)</option>
                                             <option value="gcp:europe-west1">GCP — Belgium (europe-west1)</option>
                                         </optgroup>
-                                        <optgroup label="🔷 Microsoft Azure">
+                                        <optgroup label="Microsoft Azure">
                                             <option value="azure:eastus">Azure — East US (eastus)</option>
                                             <option value="azure:westeurope">Azure — West Europe (westeurope)</option>
                                         </optgroup>
-                                        <optgroup label="☸️ Kubernetes (Cloud-Agnostic)">
+                                        <optgroup label="Kubernetes (Cloud-Agnostic)">
                                             <option value="k8s:cluster-default">Kubernetes — Production Cluster</option>
                                         </optgroup>
                                     </select>
@@ -737,7 +738,7 @@ export default function PipelinePage() {
                             <div style={{ display: 'flex', gap: 10 }}>
                                 <button className="btn-primary" onClick={handleDeploy} disabled={deploying || !deployForm.projectName}
                                     style={{ flex: 1, justifyContent: 'center' }}>
-                                    {deploying ? '⏳ Deploying...' : '🚀 Deploy'}
+                                    {deploying ? 'Deploying...' : 'Deploy'}
                                 </button>
                                 <button onClick={() => setShowDeploy(false)} style={{
                                     padding: '10px 16px', borderRadius: 8, background: 'none',

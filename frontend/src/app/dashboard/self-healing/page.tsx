@@ -1,33 +1,34 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 
 const SEVERITY_COLORS: Record<string, string> = {
-    critical: '#f87171',
-    high: '#fb923c',
-    medium: '#fbbf24',
-    low: '#34d399',
+    critical: '#e06c5e',
+    high: '#d98b4a',
+    medium: '#d9a441',
+    low: '#68b88a',
 };
 
 const SEVERITY_BG: Record<string, string> = {
-    critical: 'rgba(248,113,113,0.08)',
+    critical: 'rgba(224, 108, 94,0.08)',
     high: 'rgba(251,146,60,0.08)',
-    medium: 'rgba(251,191,36,0.08)',
-    low: 'rgba(52,211,153,0.08)',
+    medium: 'rgba(217, 164, 65,0.08)',
+    low: 'rgba(104, 184, 138,0.08)',
 };
 
 const STATUS_COLORS: Record<string, string> = {
-    active: '#f87171',
-    investigating: '#fbbf24',
-    resolved: '#34d399',
+    active: '#e06c5e',
+    investigating: '#d9a441',
+    resolved: '#68b88a',
 };
 
 const HEAL_STEPS = [
-    { icon: '🔍', label: 'Sense', desc: 'Detect anomaly' },
-    { icon: '🧠', label: 'Analyze', desc: 'Root cause analysis' },
-    { icon: '⚡', label: 'Act', desc: 'Apply remediation' },
-    { icon: '✅', label: 'Verify', desc: 'Confirm resolution' },
+    { icon: <Icon name="search" />, label: 'Sense', desc: 'Detect anomaly' },
+    { icon: <Icon name="brain" />, label: 'Analyze', desc: 'Root cause analysis' },
+    { icon: <Icon name="zap" />, label: 'Act', desc: 'Apply remediation' },
+    { icon: <Icon name="ok" />, label: 'Verify', desc: 'Confirm resolution' },
 ];
 
 export default function SelfHealingPage() {
@@ -183,43 +184,43 @@ export default function SelfHealingPage() {
                         href="/dashboard/agents?agent=sre-agent"
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, textDecoration: 'none',
-                            background: 'rgba(248,113,113,0.14)', border: '1px solid rgba(248,113,113,0.35)', color: '#f87171',
+                            background: 'rgba(224, 108, 94,0.14)', border: '1px solid rgba(224, 108, 94,0.35)', color: '#e06c5e',
                         }}
                     >
-                        🛡 SRE Agent Console ↗
+                        <Icon name="shield" /> SRE Agent Console ↗
                     </a>
                     <button
                         onClick={() => api.triggerAgent('sre-agent', 'Proactive SAAV SLO health probe & anomaly scan across production fleet').catch(() => {})}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontWeight: 700,
-                            background: 'rgba(129,140,248,0.14)', border: '1px solid rgba(129,140,248,0.35)', color: '#a5b4fc',
+                            background: 'rgba(212, 162, 74,0.14)', border: '1px solid rgba(212, 162, 74,0.35)', color: '#8fa3b8',
                         }}
                     >
-                        🤖 Run SRE Diagnostic
+                        <Icon name="agent" /> Run SRE Diagnostic
                     </button>
                     <button
                         onClick={handleLoadTraces}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontWeight: 700,
-                            background: 'rgba(52,211,153,0.14)', border: '1px solid rgba(52,211,153,0.35)', color: '#34d399',
+                            background: 'rgba(104, 184, 138,0.14)', border: '1px solid rgba(104, 184, 138,0.35)', color: '#68b88a',
                         }}
                     >
-                        🔭 OpenTelemetry OTLP Traces
+                        <Icon name="radar" /> OpenTelemetry OTLP Traces
                     </button>
                     <button
                         onClick={() => setShowRunbooks(v => !v)}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontWeight: 700,
-                            background: 'rgba(251,191,36,0.14)', border: '1px solid rgba(251,191,36,0.35)', color: '#fbbf24',
+                            background: 'rgba(217, 164, 65,0.14)', border: '1px solid rgba(217, 164, 65,0.35)', color: '#d9a441',
                         }}
                     >
-                        📜 YAML Runbooks ({runbooks.length || 4})
+                        <Icon name="doc" /> YAML Runbooks ({runbooks.length || 4})
                     </button>
                     <button
                         onClick={() => setShowCreate(true)}
                         style={{
                             padding: '8px 16px', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontWeight: 600,
-                            background: 'rgba(129,140,248,0.12)', border: '1px solid rgba(129,140,248,0.3)', color: '#818cf8',
+                            background: 'rgba(212, 162, 74,0.12)', border: '1px solid rgba(212, 162, 74,0.3)', color: '#d4a24a',
                         }}
                     >
                         + Create Incident
@@ -230,7 +231,7 @@ export default function SelfHealingPage() {
                         className="btn-primary"
                         style={{ fontSize: 13 }}
                     >
-                        {simulating ? '⏳ Simulating...' : '⚡ Simulate Incident'}
+                        {simulating ? 'Simulating...' : 'Simulate Incident'}
                     </button>
                 </div>
             </div>
@@ -238,17 +239,17 @@ export default function SelfHealingPage() {
             {/* Cloud Alarm Webhook Ingest Bar */}
             <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                 <div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8' }}>🔔 Multi-Cloud Alarm Webhook Receiver (`/api/incidents/webhook/:provider`)</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#8fa3b8' }}><Icon name="bell" /> Multi-Cloud Alarm Webhook Receiver (`/api/incidents/webhook/:provider`)</div>
                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                         Ingest live cloud telemetry alerts from AWS CloudWatch, GCP Monitoring, Azure Monitor, or Prometheus Alertmanager to trigger SAAV remediation:
                     </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {[
-                        { id: 'aws', label: '☁️ AWS CloudWatch' },
-                        { id: 'gcp', label: '🌐 GCP Monitoring' },
-                        { id: 'azure', label: '🔷 Azure Monitor' },
-                        { id: 'alertmanager', label: '🔥 Alertmanager' },
+                        { id: 'aws', label: 'AWS CloudWatch' },
+                        { id: 'gcp', label: 'GCP Monitoring' },
+                        { id: 'azure', label: 'Azure Monitor' },
+                        { id: 'alertmanager', label: 'Alertmanager' },
                     ].map((p: any) => (
                         <button
                             key={p.id}
@@ -256,10 +257,10 @@ export default function SelfHealingPage() {
                             disabled={webhookLoading === p.id}
                             style={{
                                 padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                                background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', color: '#38bdf8',
+                                background: 'rgba(143, 163, 184,0.12)', border: '1px solid rgba(143, 163, 184,0.3)', color: '#8fa3b8',
                             }}
                         >
-                            {webhookLoading === p.id ? '⏳ Sending...' : p.label}
+                            {webhookLoading === p.id ? 'Sending...' : p.label}
                         </button>
                     ))}
                 </div>
@@ -267,11 +268,11 @@ export default function SelfHealingPage() {
 
             {/* OpenTelemetry W3C OTLP Distributed Traces (Faz 4 — E1) */}
             {showTraces && (
-                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(52,211,153,0.3)' }}>
+                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(104, 184, 138,0.3)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                         <div>
-                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
-                                🔭 OpenTelemetry W3C TraceContext Spans (`GET /api/cost/traces` — {otelTraces?.totalSpans || 0} spans)
+                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#68b88a' }}>
+                                <Icon name="radar" /> OpenTelemetry W3C TraceContext Spans (`GET /api/cost/traces` — {otelTraces?.totalSpans || 0} spans)
                             </h3>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                                 Distributed OTLP spans across multi-cloud deployments, autonomous ReAct agent tool calls, and SAAV incidents
@@ -293,15 +294,15 @@ export default function SelfHealingPage() {
                             <tbody>
                                 {(otelTraces?.resourceSpans?.[0]?.scopeSpans?.[0]?.spans || []).slice(0, 12).map((sp: any) => (
                                     <tr key={sp.spanId} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#818cf8' }}>{sp.traceId?.slice(0, 16)}…</td>
-                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#38bdf8' }}>{sp.spanId}</td>
-                                        <td style={{ padding: '6px 10px', fontWeight: 700, color: '#e2e8f0' }}>{sp.name}</td>
-                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#fbbf24' }}>{sp.durationMs}ms</td>
+                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#d4a24a' }}>{sp.traceId?.slice(0, 16)}…</td>
+                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#8fa3b8' }}>{sp.spanId}</td>
+                                        <td style={{ padding: '6px 10px', fontWeight: 700, color: '#ece9e2' }}>{sp.name}</td>
+                                        <td style={{ padding: '6px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#d9a441' }}>{sp.durationMs}ms</td>
                                         <td style={{ padding: '6px 10px' }}>
                                             <span style={{
                                                 padding: '2px 7px', borderRadius: 6, fontSize: 10, fontWeight: 700,
-                                                background: sp.status === 'STATUS_CODE_OK' ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.15)',
-                                                color: sp.status === 'STATUS_CODE_OK' ? '#34d399' : '#f87171',
+                                                background: sp.status === 'STATUS_CODE_OK' ? 'rgba(104, 184, 138,0.15)' : 'rgba(224, 108, 94,0.15)',
+                                                color: sp.status === 'STATUS_CODE_OK' ? '#68b88a' : '#e06c5e',
                                             }}>
                                                 {sp.status === 'STATUS_CODE_OK' ? 'OK' : 'ERROR'}
                                             </span>
@@ -316,10 +317,10 @@ export default function SelfHealingPage() {
 
             {/* Declarative YAML Remediation Runbooks */}
             {showRunbooks && runbooks.length > 0 && (
-                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(251,191,36,0.3)' }}>
+                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(217, 164, 65,0.3)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24' }}>
-                            📜 Declarative YAML Remediation Runbooks (SAAV Policy Engine)
+                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#d9a441' }}>
+                            <Icon name="doc" /> Declarative YAML Remediation Runbooks (SAAV Policy Engine)
                         </h3>
                         <button onClick={() => setShowRunbooks(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>✕ Close</button>
                     </div>
@@ -327,16 +328,16 @@ export default function SelfHealingPage() {
                         {runbooks.map((rb: any) => (
                             <div key={rb.id} style={{ padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.65)', border: '1px solid rgba(255,255,255,0.06)' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                                    <span style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24' }}>{rb.name}</span>
-                                    <code style={{ fontSize: 10, color: '#34d399' }}>tool: {rb.tool || rb.remediationTool}</code>
+                                    <span style={{ fontSize: 13, fontWeight: 700, color: '#d9a441' }}>{rb.name}</span>
+                                    <code style={{ fontSize: 10, color: '#68b88a' }}>tool: {rb.tool || rb.remediationTool}</code>
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
                                     Trigger: <code>{rb.triggerCondition}</code>
                                 </div>
                                 {(rb.yamlSpec || rb.yaml) && (
                                     <pre style={{
-                                        margin: 0, padding: 8, borderRadius: 6, background: '#050811',
-                                        color: '#94a3b8', fontSize: 10, fontFamily: 'JetBrains Mono, monospace', overflowX: 'auto',
+                                        margin: 0, padding: 8, borderRadius: 6, background: '#0d0f11',
+                                        color: '#a2a9b1', fontSize: 10, fontFamily: 'JetBrains Mono, monospace', overflowX: 'auto',
                                     }}>{rb.yamlSpec || rb.yaml}</pre>
                                 )}
                             </div>
@@ -347,19 +348,19 @@ export default function SelfHealingPage() {
 
             {/* 4-Stage SAAV Timeline Inspector Modal */}
             {saavTimeline && (
-                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(52,211,153,0.35)' }}>
+                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(104, 184, 138,0.35)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                         <div>
-                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
-                                🔍 4-Stage SAAV Timeline — {saavTimeline.title}
+                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#68b88a' }}>
+                                <Icon name="search" /> 4-Stage SAAV Timeline — {saavTimeline.title}
                             </h3>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                                <span>Matched Runbook: <code style={{ color: '#fbbf24' }}>{saavTimeline.matchedRunbook?.id || saavTimeline.matchedRunbookId}</code></span>
+                                <span>Matched Runbook: <code style={{ color: '#d9a441' }}>{saavTimeline.matchedRunbook?.id || saavTimeline.matchedRunbookId}</code></span>
                                 <span>Status: <strong>{saavTimeline.status}</strong></span>
                                 {saavTimeline.executionId && (
-                                    <span>SRE Exec: <code style={{ color: '#818cf8' }}>{saavTimeline.executionId.slice(0, 10)}</code></span>
+                                    <span>SRE Exec: <code style={{ color: '#d4a24a' }}>{saavTimeline.executionId.slice(0, 10)}</code></span>
                                 )}
-                                <a href="/dashboard/agents?agent=sre-agent" style={{ color: '#38bdf8', textDecoration: 'none', fontWeight: 600 }}>
+                                <a href="/dashboard/agents?agent=sre-agent" style={{ color: '#8fa3b8', textDecoration: 'none', fontWeight: 600 }}>
                                     Open SRE Agent ↗
                                 </a>
                             </div>
@@ -370,15 +371,15 @@ export default function SelfHealingPage() {
                         {(Array.isArray(saavTimeline.stages) ? saavTimeline.stages : []).map((st: any) => (
                             <div key={st.stage} style={{
                                 padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.65)',
-                                border: `1px solid ${st.status === 'completed' ? 'rgba(52,211,153,0.28)' : 'rgba(129,140,248,0.28)'}`,
+                                border: `1px solid ${st.status === 'completed' ? 'rgba(104, 184, 138,0.28)' : 'rgba(212, 162, 74,0.28)'}`,
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, marginBottom: 6 }}>
-                                    <span style={{ color: '#818cf8' }}>{st.stage}</span>
-                                    <span style={{ color: st.status === 'completed' ? '#34d399' : '#fbbf24', fontSize: 10 }}>{st.status.toUpperCase()}</span>
+                                    <span style={{ color: '#d4a24a' }}>{st.stage}</span>
+                                    <span style={{ color: st.status === 'completed' ? '#68b88a' : '#d9a441', fontSize: 10 }}>{st.status.toUpperCase()}</span>
                                 </div>
-                                <div style={{ fontSize: 11, color: '#e2e8f0', marginBottom: 6, lineHeight: 1.5 }}>{st.summary}</div>
-                                <div style={{ fontSize: 10, color: '#94a3b8', fontFamily: 'JetBrains Mono, monospace' }}>
-                                    🔧 {st.toolUsed}
+                                <div style={{ fontSize: 11, color: '#ece9e2', marginBottom: 6, lineHeight: 1.5 }}>{st.summary}</div>
+                                <div style={{ fontSize: 10, color: '#a2a9b1', fontFamily: 'JetBrains Mono, monospace' }}>
+                                    <Icon name="wrench" /> {st.toolUsed}
                                 </div>
                             </div>
                         ))}
@@ -392,8 +393,8 @@ export default function SelfHealingPage() {
                     <h3 style={{ fontSize: 14, fontWeight: 600 }}>SAAV Heal Cycle</h3>
                     <span style={{
                         fontSize: 11, padding: '3px 10px', borderRadius: 6, fontWeight: 600,
-                        background: stats.active > 0 ? 'rgba(248,113,113,0.1)' : 'rgba(52,211,153,0.1)',
-                        color: stats.active > 0 ? '#f87171' : '#34d399',
+                        background: stats.active > 0 ? 'rgba(224, 108, 94,0.1)' : 'rgba(104, 184, 138,0.1)',
+                        color: stats.active > 0 ? '#e06c5e' : '#68b88a',
                     }}>
                         {stats.active > 0 ? `${stats.active} active incident${stats.active > 1 ? 's' : ''}` : '✓ All Systems Normal'}
                     </span>
@@ -409,17 +410,17 @@ export default function SelfHealingPage() {
                                 }}>
                                     <div style={{
                                         width: 72, height: 72, borderRadius: '50%',
-                                        background: isActive ? 'rgba(99,102,241,0.2)' : isPast ? 'rgba(52,211,153,0.1)' : 'rgba(30,41,59,0.6)',
-                                        border: `2px solid ${isActive ? '#818cf8' : isPast ? '#34d399' : 'rgba(99,102,241,0.2)'}`,
+                                        background: isActive ? 'rgba(212, 162, 74,0.2)' : isPast ? 'rgba(104, 184, 138,0.1)' : 'rgba(30,41,59,0.6)',
+                                        border: `2px solid ${isActive ? '#d4a24a' : isPast ? '#68b88a' : 'rgba(212, 162, 74,0.2)'}`,
                                         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
                                         transition: 'all 0.4s ease',
-                                        boxShadow: isActive ? '0 0 20px rgba(129,140,248,0.3)' : 'none',
+                                        boxShadow: isActive ? '0 0 20px rgba(212, 162, 74,0.3)' : 'none',
                                         animation: isActive ? 'pulse-ring 1.5s ease infinite' : undefined,
                                     }}>
                                         <span style={{ fontSize: 22 }}>{step.icon}</span>
                                     </div>
                                     <div style={{ textAlign: 'center' }}>
-                                        <div style={{ fontSize: 12, fontWeight: 700, color: isActive ? '#818cf8' : isPast ? '#34d399' : 'var(--text-secondary)' }}>
+                                        <div style={{ fontSize: 12, fontWeight: 700, color: isActive ? '#d4a24a' : isPast ? '#68b88a' : 'var(--text-secondary)' }}>
                                             {step.label}
                                         </div>
                                         <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{step.desc}</div>
@@ -429,10 +430,10 @@ export default function SelfHealingPage() {
                                     <div style={{
                                         width: 48, height: 2, marginBottom: 28,
                                         background: isPast
-                                            ? 'linear-gradient(90deg, #34d399, #34d39960)'
+                                            ? '#68b88a60'
                                             : isActive
-                                                ? 'linear-gradient(90deg, #818cf8, #818cf840)'
-                                                : 'rgba(99,102,241,0.15)',
+                                                ? '#d4a24a40'
+                                                : 'rgba(212, 162, 74,0.15)',
                                         transition: 'all 0.4s ease',
                                     }} />
                                 )}
@@ -445,9 +446,9 @@ export default function SelfHealingPage() {
             {/* Stats */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, marginBottom: 20 }}>
                 {[
-                    { label: 'Active Incidents', value: stats.active, color: '#f87171', icon: '🔴' },
-                    { label: 'Resolved', value: stats.resolved, color: '#34d399', icon: '✅' },
-                    { label: 'Total', value: stats.total, color: '#818cf8', icon: '📊' },
+                    { label: 'Active Incidents', value: stats.active, color: '#e06c5e', icon: <Icon name="fail" /> },
+                    { label: 'Resolved', value: stats.resolved, color: '#68b88a', icon: <Icon name="ok" /> },
+                    { label: 'Total', value: stats.total, color: '#d4a24a', icon: <Icon name="chart" /> },
                 ].map(s => (
                     <div key={s.label} className="glass-card" style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', gap: 14 }}>
                         <span style={{ fontSize: 28 }}>{s.icon}</span>
@@ -461,23 +462,23 @@ export default function SelfHealingPage() {
 
             {/* Active Incidents */}
             {activeIncidents.length > 0 && (
-                <div className="glass-card" style={{ padding: 20, marginBottom: 16, border: '1px solid rgba(248,113,113,0.2)' }}>
-                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 14, color: '#f87171' }}>
-                        🔴 Active Incidents ({activeIncidents.length})
+                <div className="glass-card" style={{ padding: 20, marginBottom: 16, border: '1px solid rgba(224, 108, 94,0.2)' }}>
+                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 14, color: '#e06c5e' }}>
+                        <Icon name="fail" /> Active Incidents ({activeIncidents.length})
                     </h3>
                     {activeIncidents.map(incident => (
                         <div key={incident.id} style={{
                             padding: '14px 16px', borderRadius: 10, marginBottom: 10,
                             background: SEVERITY_BG[incident.severity] || SEVERITY_BG.medium,
-                            border: `1px solid ${SEVERITY_COLORS[incident.severity] || '#fbbf24'}30`,
+                            border: `1px solid ${SEVERITY_COLORS[incident.severity] || '#d9a441'}30`,
                         }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                                 <div style={{ flex: 1 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                                         <span style={{
                                             fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 4,
-                                            background: (SEVERITY_COLORS[incident.severity] || '#fbbf24') + '20',
-                                            color: SEVERITY_COLORS[incident.severity] || '#fbbf24',
+                                            background: (SEVERITY_COLORS[incident.severity] || '#d9a441') + '20',
+                                            color: SEVERITY_COLORS[incident.severity] || '#d9a441',
                                             textTransform: 'uppercase', letterSpacing: '0.05em',
                                         }}>
                                             {incident.severity || 'medium'}
@@ -490,9 +491,9 @@ export default function SelfHealingPage() {
                                         </div>
                                     )}
                                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10 }}>
-                                        <span>🕐 {new Date(incident.createdAt).toLocaleString()}</span>
-                                        <span style={{ color: '#818cf8', fontWeight: 600 }}>
-                                            🤖 SRE Agent executing SAAV Step: {HEAL_STEPS[healStep]?.label} ({HEAL_STEPS[healStep]?.desc})...
+                                        <span><Icon name="clock" /> {new Date(incident.createdAt).toLocaleString()}</span>
+                                        <span style={{ color: '#d4a24a', fontWeight: 600 }}>
+                                            <Icon name="agent" /> SRE Agent executing SAAV Step: {HEAL_STEPS[healStep]?.label} ({HEAL_STEPS[healStep]?.desc})...
                                         </span>
                                     </div>
                                 </div>
@@ -501,30 +502,30 @@ export default function SelfHealingPage() {
                                         onClick={() => handleInspectTimeline(incident.id)}
                                         style={{
                                             padding: '7px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                            background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)',
-                                            color: '#38bdf8', whiteSpace: 'nowrap',
+                                            background: 'rgba(143, 163, 184,0.12)', border: '1px solid rgba(143, 163, 184,0.3)',
+                                            color: '#8fa3b8', whiteSpace: 'nowrap',
                                         }}
                                     >
-                                        🔍 SAAV Timeline
+                                        <Icon name="search" /> SAAV Timeline
                                     </button>
                                     <button
                                         onClick={() => handleAutoHeal(incident.id)}
                                         disabled={resolving === incident.id}
                                         style={{
                                             padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                            background: 'rgba(129,140,248,0.15)', border: '1px solid rgba(129,140,248,0.35)',
-                                            color: '#818cf8', whiteSpace: 'nowrap',
+                                            background: 'rgba(212, 162, 74,0.15)', border: '1px solid rgba(212, 162, 74,0.35)',
+                                            color: '#d4a24a', whiteSpace: 'nowrap',
                                         }}
                                     >
-                                        {resolving === incident.id ? '⏳ Healing...' : '🤖 Auto-Heal Now'}
+                                        {resolving === incident.id ? 'Healing...' : 'Auto-Heal Now'}
                                     </button>
                                     <button
                                         onClick={() => handleResolve(incident.id)}
                                         disabled={resolving === incident.id}
                                         style={{
                                             padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                            background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.3)',
-                                            color: '#34d399', whiteSpace: 'nowrap',
+                                            background: 'rgba(104, 184, 138,0.1)', border: '1px solid rgba(104, 184, 138,0.3)',
+                                            color: '#68b88a', whiteSpace: 'nowrap',
                                         }}
                                     >
                                         ✓ Resolve
@@ -539,11 +540,11 @@ export default function SelfHealingPage() {
             {/* Incident History */}
             <div className="glass-card" style={{ padding: 20 }}>
                 <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 14 }}>
-                    📋 Incident History
+                    <Icon name="doc" /> Incident History
                 </h3>
                 {incidents.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-secondary)', fontSize: 13 }}>
-                        <div style={{ fontSize: 36, marginBottom: 12 }}>🛡️</div>
+                        <div style={{ fontSize: 36, marginBottom: 12 }}></div>
                         No incidents recorded. Your system is healthy!
                         <br />
                         <span style={{ fontSize: 12 }}>Click "Simulate Incident" to test the self-healing flow.</span>
@@ -557,7 +558,7 @@ export default function SelfHealingPage() {
                             }}>
                                 <div style={{
                                     width: 9, height: 9, borderRadius: '50%', marginTop: 5, flexShrink: 0,
-                                    background: STATUS_COLORS[incident.status] || '#94a3b8',
+                                    background: STATUS_COLORS[incident.status] || '#a2a9b1',
                                     boxShadow: incident.status === 'active' ? `0 0 8px ${STATUS_COLORS.active}80` : 'none',
                                 }} />
                                 <div style={{ flex: 1 }}>
@@ -565,8 +566,8 @@ export default function SelfHealingPage() {
                                         <div>
                                             <span style={{
                                                 fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 4, marginRight: 7,
-                                                background: (SEVERITY_COLORS[incident.severity] || '#fbbf24') + '15',
-                                                color: SEVERITY_COLORS[incident.severity] || '#fbbf24',
+                                                background: (SEVERITY_COLORS[incident.severity] || '#d9a441') + '15',
+                                                color: SEVERITY_COLORS[incident.severity] || '#d9a441',
                                             }}>
                                                 {incident.severity || 'medium'}
                                             </span>
@@ -574,8 +575,8 @@ export default function SelfHealingPage() {
                                         </div>
                                         <span style={{
                                             fontSize: 11, padding: '2px 8px', borderRadius: 5, fontWeight: 500, flexShrink: 0,
-                                            background: (STATUS_COLORS[incident.status] || '#94a3b8') + '15',
-                                            color: STATUS_COLORS[incident.status] || '#94a3b8',
+                                            background: (STATUS_COLORS[incident.status] || '#a2a9b1') + '15',
+                                            color: STATUS_COLORS[incident.status] || '#a2a9b1',
                                         }}>
                                             {incident.status}
                                         </span>
@@ -583,15 +584,15 @@ export default function SelfHealingPage() {
                                             onClick={() => handleInspectTimeline(incident.id)}
                                             style={{
                                                 padding: '3px 9px', borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: 'pointer',
-                                                background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', color: '#38bdf8',
+                                                background: 'rgba(143, 163, 184,0.12)', border: '1px solid rgba(143, 163, 184,0.3)', color: '#8fa3b8',
                                             }}
                                         >
-                                            🔍 SAAV Timeline
+                                            <Icon name="search" /> SAAV Timeline
                                         </button>
                                     </div>
                                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3 }}>
                                         {new Date(incident.createdAt).toLocaleString()}
-                                        {incident.resolution && <span style={{ color: '#34d399', marginLeft: 10 }}>→ {incident.resolution}</span>}
+                                        {incident.resolution && <span style={{ color: '#68b88a', marginLeft: 10 }}>→ {incident.resolution}</span>}
                                     </div>
                                 </div>
                             </div>
@@ -607,7 +608,7 @@ export default function SelfHealingPage() {
                     background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }} onClick={e => e.target === e.currentTarget && setShowCreate(false)}>
                     <div className="glass-card" style={{ padding: 28, width: 460, maxWidth: '90vw' }}>
-                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}>🚨 Create Incident</h3>
+                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}><Icon name="siren" /> Create Incident</h3>
                         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div>
                                 <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 5 }}>Title *</label>
@@ -637,15 +638,15 @@ export default function SelfHealingPage() {
                                     value={createForm.severity}
                                     onChange={e => setCreateForm({ ...createForm, severity: e.target.value })}
                                 >
-                                    <option value="critical">🔴 Critical</option>
-                                    <option value="high">🟠 High</option>
-                                    <option value="medium">🟡 Medium</option>
-                                    <option value="low">🟢 Low</option>
+                                    <option value="critical"><Icon name="fail" /> Critical</option>
+                                    <option value="high"><Icon name="warning" /> High</option>
+                                    <option value="medium"><Icon name="warning" /> Medium</option>
+                                    <option value="low"><Icon name="ok" /> Low</option>
                                 </select>
                             </div>
                             <div style={{ display: 'flex', gap: 10 }}>
                                 <button type="submit" className="btn-primary" disabled={creating} style={{ flex: 1, justifyContent: 'center' }}>
-                                    {creating ? '⏳ Creating...' : '🚨 Create Incident'}
+                                    {creating ? 'Creating...' : 'Create Incident'}
                                 </button>
                                 <button type="button" onClick={() => setShowCreate(false)} style={{
                                     padding: '10px 16px', borderRadius: 8, background: 'none',
@@ -659,8 +660,8 @@ export default function SelfHealingPage() {
 
             <style>{`
                 @keyframes pulse-ring {
-                    0%, 100% { box-shadow: 0 0 0 0 rgba(129,140,248,0.3); }
-                    50% { box-shadow: 0 0 0 8px rgba(129,140,248,0); }
+                    0%, 100% { box-shadow: 0 0 0 0 rgba(212, 162, 74,0.3); }
+                    50% { box-shadow: 0 0 0 8px rgba(212, 162, 74,0); }
                 }
             `}</style>
         </div>

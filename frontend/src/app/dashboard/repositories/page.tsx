@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 
 interface Repo {
@@ -185,10 +186,10 @@ export default function RepositoriesPage() {
                 {/* Demo notice */}
                 <div style={{
                     padding: '10px 16px', borderRadius: 8, marginBottom: 16, fontSize: 13,
-                    background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.25)',
-                    color: '#fbbf24', display: 'flex', alignItems: 'center', gap: 8,
+                    background: 'rgba(217, 164, 65,0.06)', border: '1px solid rgba(217, 164, 65,0.25)',
+                    color: '#d9a441', display: 'flex', alignItems: 'center', gap: 8,
                 }}>
-                    <span>⚡</span>
+                    <span><Icon name="zap" /></span>
                     <span>Demo mode active — deployments are real and will appear in your Pipeline. Connect GitHub to import your own repositories.</span>
                 </div>
 
@@ -196,18 +197,18 @@ export default function RepositoriesPage() {
                     {/* Left: repo list */}
                     <div className="glass-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                         <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-color)' }}>
-                            <input className="input-field" placeholder="🔍 Search repositories..." value={search}
+                            <input className="input-field" placeholder="Search repositories..." value={search}
                                 onChange={e => setSearch(e.target.value)} style={{ marginBottom: 10 }} />
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 {demoLangs.map(lang => (
                                     <button key={lang} onClick={() => setLangFilter(lang)} style={{
                                         padding: '3px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer', border: 'none',
-                                        background: langFilter === lang ? 'rgba(129,140,248,0.3)' : 'rgba(30,41,59,0.6)',
-                                        color: langFilter === lang ? '#818cf8' : 'var(--text-secondary)',
+                                        background: langFilter === lang ? 'rgba(212, 162, 74,0.3)' : 'rgba(30,41,59,0.6)',
+                                        color: langFilter === lang ? '#d4a24a' : 'var(--text-secondary)',
                                         fontWeight: langFilter === lang ? 600 : 400,
                                         display: 'flex', alignItems: 'center', gap: 4,
                                     }}>
-                                        {lang !== 'all' && <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[lang] || '#8b949e', display: 'inline-block' }} />}
+                                        {lang !== 'all' && <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[lang] || '#a2a9b1', display: 'inline-block' }} />}
                                         {lang === 'all' ? `All (${DEMO_REPOS.length})` : lang}
                                     </button>
                                 ))}
@@ -217,19 +218,19 @@ export default function RepositoriesPage() {
                             {demoFiltered.map(repo => (
                                 <div key={repo.id} onClick={() => { setSelected(repo); setDeploySuccess(null); }} style={{
                                     padding: '12px 14px', borderRadius: 10, marginBottom: 4, cursor: 'pointer',
-                                    border: `1px solid ${selected?.id === repo.id ? '#818cf8' : 'transparent'}`,
-                                    background: selected?.id === repo.id ? 'rgba(129,140,248,0.08)' : 'rgba(15,23,42,0.3)',
+                                    border: `1px solid ${selected?.id === repo.id ? '#d4a24a' : 'transparent'}`,
+                                    background: selected?.id === repo.id ? 'rgba(212, 162, 74,0.08)' : 'rgba(15,23,42,0.3)',
                                     transition: 'all 0.15s',
                                 }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                        <span style={{ fontSize: 13, fontWeight: 600, color: selected?.id === repo.id ? '#818cf8' : '#e2e8f0' }}>
+                                        <span style={{ fontSize: 13, fontWeight: 600, color: selected?.id === repo.id ? '#d4a24a' : '#ece9e2' }}>
                                             {repo.name}
                                         </span>
                                         <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 11, color: 'var(--text-secondary)' }}>
-                                            {repo.private && <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(251,191,36,0.1)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.2)' }}>Private</span>}
+                                            {repo.private && <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(217, 164, 65,0.1)', color: '#d9a441', border: '1px solid rgba(217, 164, 65,0.2)' }}>Private</span>}
                                             {repo.language && (
                                                 <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                                                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[repo.language] || '#8b949e', display: 'inline-block' }} />
+                                                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[repo.language] || '#a2a9b1', display: 'inline-block' }} />
                                                     {repo.language}
                                                 </span>
                                             )}
@@ -237,8 +238,8 @@ export default function RepositoriesPage() {
                                     </div>
                                     {repo.description && <p style={{ fontSize: 11, color: 'var(--text-secondary)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{repo.description}</p>}
                                     <div style={{ display: 'flex', gap: 12, marginTop: 6, fontSize: 11, color: 'var(--text-secondary)' }}>
-                                        <span>⭐ {repo.stars}</span>
-                                        <span>🌿 {repo.defaultBranch}</span>
+                                        <span><Icon name="star" /> {repo.stars}</span>
+                                        <span><Icon name="leaf" /> {repo.defaultBranch}</span>
                                         <span>{new Date(repo.updatedAt).toLocaleDateString()}</span>
                                     </div>
                                 </div>
@@ -249,7 +250,7 @@ export default function RepositoriesPage() {
                     {/* Right: deploy panel */}
                     {!selected ? (
                         <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                            <span style={{ fontSize: 40 }}>📂</span>
+                            <span style={{ fontSize: 40 }}><Icon name="folder-open" /></span>
                             <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Select a repository to deploy</p>
                         </div>
                     ) : (
@@ -257,16 +258,16 @@ export default function RepositoriesPage() {
                             <div>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                                     <h2 style={{ fontSize: 20, fontWeight: 700 }}><span className="gradient-text">{selected.name}</span></h2>
-                                    <span style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, background: 'rgba(251,191,36,0.1)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.2)' }}>Demo</span>
+                                    <span style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, background: 'rgba(217, 164, 65,0.1)', color: '#d9a441', border: '1px solid rgba(217, 164, 65,0.2)' }}>Demo</span>
                                 </div>
                                 <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{selected.description}</p>
                             </div>
                             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                                 {[
-                                    { icon: '🔀', label: selected.defaultBranch, color: '#34d399' },
-                                    { icon: '⭐', label: `${selected.stars} stars`, color: '#fbbf24' },
-                                    { icon: '🔒', label: selected.private ? 'Private' : 'Public', color: selected.private ? '#f87171' : '#34d399' },
-                                    ...(selected.language ? [{ icon: '●', label: selected.language, color: LANGUAGE_COLORS[selected.language] || '#8b949e' }] : []),
+                                    { icon: <Icon name="branch" />, label: selected.defaultBranch, color: '#68b88a' },
+                                    { icon: <Icon name="star" />, label: `${selected.stars} stars`, color: '#d9a441' },
+                                    { icon: <Icon name="lock" />, label: selected.private ? 'Private' : 'Public', color: selected.private ? '#e06c5e' : '#68b88a' },
+                                    ...(selected.language ? [{ icon: '●', label: selected.language, color: LANGUAGE_COLORS[selected.language] || '#a2a9b1' }] : []),
                                 ].map(badge => (
                                     <span key={badge.label} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 20, fontSize: 12, fontWeight: 500, background: badge.color + '15', border: `1px solid ${badge.color}30`, color: badge.color }}>
                                         <span style={{ fontSize: 10 }}>{badge.icon}</span>{badge.label}
@@ -278,31 +279,31 @@ export default function RepositoriesPage() {
                             </div>
                             <div style={{ height: 1, background: 'var(--border-color)' }} />
                             <div>
-                                <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 16 }}>🚀 Deploy this repository</h3>
+                                <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 16 }}><Icon name="rocket" /> Deploy this repository</h3>
                                 {deploySuccess && (
-                                    <div style={{ padding: '12px 16px', borderRadius: 8, marginBottom: 16, background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.3)', color: '#34d399', fontSize: 13, fontWeight: 600 }}>
-                                        ✅ Deployment started! ID: <span style={{ fontFamily: 'monospace' }}>{deploySuccess}</span>
+                                    <div style={{ padding: '12px 16px', borderRadius: 8, marginBottom: 16, background: 'rgba(104, 184, 138,0.1)', border: '1px solid rgba(104, 184, 138,0.3)', color: '#68b88a', fontSize: 13, fontWeight: 600 }}>
+                                        <Icon name="ok" /> Deployment started! ID: <span style={{ fontFamily: 'monospace' }}>{deploySuccess}</span>
                                     </div>
                                 )}
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
                                     <div>
                                         <label style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 5 }}>Cloud Provider & Region</label>
                                         <select className="input-field" value={deployConfig.region} onChange={e => setDeployConfig({ ...deployConfig, region: e.target.value })}>
-                                            <optgroup label="☁️ Amazon Web Services (AWS)">
+                                            <optgroup label="Amazon Web Services (AWS)">
                                                 <option value="aws:us-east-1">AWS — US East (N. Virginia)</option>
                                                 <option value="aws:eu-west-1">AWS — EU West (Ireland)</option>
                                                 <option value="aws:ap-southeast-1">AWS — Asia Pacific (Singapore)</option>
                                                 <option value="us-east-1">AWS — Default (us-east-1)</option>
                                             </optgroup>
-                                            <optgroup label="🌐 Google Cloud Platform (GCP)">
+                                            <optgroup label="Google Cloud Platform (GCP)">
                                                 <option value="gcp:us-central1">GCP — Iowa (us-central1)</option>
                                                 <option value="gcp:europe-west1">GCP — Belgium (europe-west1)</option>
                                             </optgroup>
-                                            <optgroup label="🔷 Microsoft Azure">
+                                            <optgroup label="Microsoft Azure">
                                                 <option value="azure:eastus">Azure — East US (eastus)</option>
                                                 <option value="azure:westeurope">Azure — West Europe (westeurope)</option>
                                             </optgroup>
-                                            <optgroup label="☸️ Kubernetes (Cloud-Agnostic)">
+                                            <optgroup label="Kubernetes (Cloud-Agnostic)">
                                                 <option value="k8s:cluster-default">Kubernetes — Production Cluster</option>
                                             </optgroup>
                                         </select>
@@ -320,14 +321,14 @@ export default function RepositoriesPage() {
                                     <label style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 5 }}>Budget ($)</label>
                                     <input className="input-field" type="number" value={deployConfig.budget} onChange={e => setDeployConfig({ ...deployConfig, budget: Number(e.target.value) })} />
                                 </div>
-                                <div style={{ padding: '10px 14px', borderRadius: 8, border: '1px solid rgba(129,140,248,0.2)', background: 'rgba(129,140,248,0.04)', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.8 }}>
-                                    <div>📂 <strong>{selected.fullName}</strong></div>
-                                    <div>🌿 Branch: <strong>{selected.defaultBranch}</strong></div>
-                                    <div>🌍 Region: <strong>{deployConfig.region}</strong></div>
-                                    <div>💰 Budget: <strong>${deployConfig.budget}</strong></div>
+                                <div style={{ padding: '10px 14px', borderRadius: 8, border: '1px solid rgba(212, 162, 74,0.2)', background: 'rgba(212, 162, 74,0.04)', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.8 }}>
+                                    <div><Icon name="folder-open" /> <strong>{selected.fullName}</strong></div>
+                                    <div><Icon name="leaf" /> Branch: <strong>{selected.defaultBranch}</strong></div>
+                                    <div><Icon name="globe" /> Region: <strong>{deployConfig.region}</strong></div>
+                                    <div><Icon name="cost" /> Budget: <strong>${deployConfig.budget}</strong></div>
                                 </div>
                                 <button className="btn-primary" onClick={handleDeploy} disabled={deploying} style={{ width: '100%', justifyContent: 'center' }}>
-                                    {deploying ? '⏳ Deploying...' : `🚀 Deploy ${selected.name}`}
+                                    {deploying ? 'Deploying...' : `Deploy ${selected.name}`}
                                 </button>
                             </div>
                         </div>
@@ -340,7 +341,7 @@ export default function RepositoriesPage() {
                         background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }} onClick={e => e.target === e.currentTarget && setShowConnectModal(false)}>
                         <div className="glass-card" style={{ padding: 28, width: 460, maxWidth: '90vw' }}>
-                            <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 8 }}>🐙 Connect GitHub Account</h3>
+                            <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 8 }}><Icon name="branch" /> Connect GitHub Account</h3>
                             <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.5 }}>
                                 Enter your GitHub username to immediately import all your public repositories, or provide a Personal Access Token (PAT) for private repositories.
                             </p>
@@ -366,7 +367,7 @@ export default function RepositoriesPage() {
                                 </div>
                                 <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
                                     <button type="submit" className="btn-primary" disabled={connectingGh} style={{ flex: 1, justifyContent: 'center' }}>
-                                        {connectingGh ? '⏳ Connecting...' : '🔗 Connect & Load Repos'}
+                                        {connectingGh ? 'Connecting...' : 'Connect & Load Repos'}
                                     </button>
                                     <button type="button" onClick={() => setShowConnectModal(false)} style={{
                                         padding: '10px 16px', borderRadius: 8, background: 'none',
@@ -400,7 +401,7 @@ export default function RepositoriesPage() {
                     }}>↻ Refresh</button>
                     <button onClick={() => api.github.disconnect().then(checkStatus)} style={{
                         padding: '8px 14px', borderRadius: 8, fontSize: 13, cursor: 'pointer',
-                        background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', color: '#f87171',
+                        background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.3)', color: '#e06c5e',
                     }}>Disconnect</button>
                 </div>
             </div>
@@ -413,7 +414,7 @@ export default function RepositoriesPage() {
                     <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-color)' }}>
                         <input
                             className="input-field"
-                            placeholder="🔍 Search repositories..."
+                            placeholder="Search repositories..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             style={{ marginBottom: 10 }}
@@ -425,14 +426,14 @@ export default function RepositoriesPage() {
                                     onClick={() => setLangFilter(lang)}
                                     style={{
                                         padding: '3px 9px', borderRadius: 6, fontSize: 11, cursor: 'pointer', border: 'none',
-                                        background: langFilter === lang ? 'rgba(129,140,248,0.3)' : 'rgba(30,41,59,0.6)',
-                                        color: langFilter === lang ? '#818cf8' : 'var(--text-secondary)',
+                                        background: langFilter === lang ? 'rgba(212, 162, 74,0.3)' : 'rgba(30,41,59,0.6)',
+                                        color: langFilter === lang ? '#d4a24a' : 'var(--text-secondary)',
                                         fontWeight: langFilter === lang ? 600 : 400,
                                         display: 'flex', alignItems: 'center', gap: 4,
                                     }}
                                 >
                                     {lang !== 'all' && (
-                                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[lang] || '#8b949e', display: 'inline-block' }} />
+                                        <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[lang] || '#a2a9b1', display: 'inline-block' }} />
                                     )}
                                     {lang === 'all' ? 'All' : lang}
                                 </button>
@@ -461,24 +462,24 @@ export default function RepositoriesPage() {
                                     borderRadius: 10,
                                     marginBottom: 4,
                                     cursor: 'pointer',
-                                    border: `1px solid ${selected?.id === repo.id ? '#818cf8' : 'transparent'}`,
-                                    background: selected?.id === repo.id ? 'rgba(129,140,248,0.08)' : 'rgba(15,23,42,0.3)',
+                                    border: `1px solid ${selected?.id === repo.id ? '#d4a24a' : 'transparent'}`,
+                                    background: selected?.id === repo.id ? 'rgba(212, 162, 74,0.08)' : 'rgba(15,23,42,0.3)',
                                     transition: 'all 0.15s',
                                 }}
                             >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                                    <span style={{ fontSize: 13, fontWeight: 600, color: selected?.id === repo.id ? '#818cf8' : '#e2e8f0' }}>
+                                    <span style={{ fontSize: 13, fontWeight: 600, color: selected?.id === repo.id ? '#d4a24a' : '#ece9e2' }}>
                                         {repo.name}
                                     </span>
                                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, color: 'var(--text-secondary)' }}>
                                         {repo.private && (
-                                            <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(251,191,36,0.1)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.2)' }}>
+                                            <span style={{ padding: '1px 5px', borderRadius: 4, background: 'rgba(217, 164, 65,0.1)', color: '#d9a441', border: '1px solid rgba(217, 164, 65,0.2)' }}>
                                                 Private
                                             </span>
                                         )}
                                         {repo.language && (
                                             <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-                                                <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[repo.language] || '#8b949e', display: 'inline-block' }} />
+                                                <span style={{ width: 7, height: 7, borderRadius: '50%', background: LANGUAGE_COLORS[repo.language] || '#a2a9b1', display: 'inline-block' }} />
                                                 {repo.language}
                                             </span>
                                         )}
@@ -490,8 +491,8 @@ export default function RepositoriesPage() {
                                     </p>
                                 )}
                                 <div style={{ display: 'flex', gap: 12, marginTop: 6, fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    <span>⭐ {repo.stars}</span>
-                                    <span>🌿 {repo.defaultBranch}</span>
+                                    <span><Icon name="star" /> {repo.stars}</span>
+                                    <span><Icon name="leaf" /> {repo.defaultBranch}</span>
                                     <span>{new Date(repo.updatedAt).toLocaleDateString()}</span>
                                 </div>
                             </div>
@@ -502,7 +503,7 @@ export default function RepositoriesPage() {
                 {/* Right: Repo detail */}
                 {!selected ? (
                     <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                        <span style={{ fontSize: 40 }}>📂</span>
+                        <span style={{ fontSize: 40 }}><Icon name="folder-open" /></span>
                         <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Select a repository to view details</p>
                     </div>
                 ) : (
@@ -533,10 +534,10 @@ export default function RepositoriesPage() {
                         {/* Meta badges */}
                         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                             {[
-                                { icon: '🔀', label: selected.defaultBranch, color: '#34d399' },
-                                { icon: '⭐', label: `${selected.stars} stars`, color: '#fbbf24' },
-                                { icon: '🔒', label: selected.private ? 'Private' : 'Public', color: selected.private ? '#f87171' : '#34d399' },
-                                ...(selected.language ? [{ icon: '●', label: selected.language, color: LANGUAGE_COLORS[selected.language] || '#8b949e' }] : []),
+                                { icon: <Icon name="branch" />, label: selected.defaultBranch, color: '#68b88a' },
+                                { icon: <Icon name="star" />, label: `${selected.stars} stars`, color: '#d9a441' },
+                                { icon: <Icon name="lock" />, label: selected.private ? 'Private' : 'Public', color: selected.private ? '#e06c5e' : '#68b88a' },
+                                ...(selected.language ? [{ icon: '●', label: selected.language, color: LANGUAGE_COLORS[selected.language] || '#a2a9b1' }] : []),
                             ].map(badge => (
                                 <span key={badge.label} style={{
                                     display: 'flex', alignItems: 'center', gap: 5,
@@ -560,15 +561,15 @@ export default function RepositoriesPage() {
 
                         {/* Deploy section */}
                         <div>
-                            <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 16 }}>🚀 Deploy this repository</h3>
+                            <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 16 }}><Icon name="rocket" /> Deploy this repository</h3>
 
                             {deploySuccess && (
                                 <div style={{
                                     padding: '12px 16px', borderRadius: 8, marginBottom: 16,
-                                    background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.3)',
-                                    color: '#34d399', fontSize: 13, fontWeight: 600,
+                                    background: 'rgba(104, 184, 138,0.1)', border: '1px solid rgba(104, 184, 138,0.3)',
+                                    color: '#68b88a', fontSize: 13, fontWeight: 600,
                                 }}>
-                                    ✅ Deployment started! ID: <span style={{ fontFamily: 'monospace' }}>{deploySuccess}</span>
+                                    <Icon name="ok" /> Deployment started! ID: <span style={{ fontFamily: 'monospace' }}>{deploySuccess}</span>
                                 </div>
                             )}
 
@@ -577,21 +578,21 @@ export default function RepositoriesPage() {
                                     <label style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 5 }}>Cloud Provider & Region</label>
                                     <select className="input-field" value={deployConfig.region}
                                         onChange={e => setDeployConfig({ ...deployConfig, region: e.target.value })}>
-                                        <optgroup label="☁️ Amazon Web Services (AWS)">
+                                        <optgroup label="Amazon Web Services (AWS)">
                                             <option value="aws:us-east-1">AWS — US East (N. Virginia)</option>
                                             <option value="aws:eu-west-1">AWS — EU West (Ireland)</option>
                                             <option value="aws:ap-southeast-1">AWS — Asia Pacific (Singapore)</option>
                                             <option value="us-east-1">AWS — Default (us-east-1)</option>
                                         </optgroup>
-                                        <optgroup label="🌐 Google Cloud Platform (GCP)">
+                                        <optgroup label="Google Cloud Platform (GCP)">
                                             <option value="gcp:us-central1">GCP — Iowa (us-central1)</option>
                                             <option value="gcp:europe-west1">GCP — Belgium (europe-west1)</option>
                                         </optgroup>
-                                        <optgroup label="🔷 Microsoft Azure">
+                                        <optgroup label="Microsoft Azure">
                                             <option value="azure:eastus">Azure — East US (eastus)</option>
                                             <option value="azure:westeurope">Azure — West Europe (westeurope)</option>
                                         </optgroup>
-                                        <optgroup label="☸️ Kubernetes (Cloud-Agnostic)">
+                                        <optgroup label="Kubernetes (Cloud-Agnostic)">
                                             <option value="k8s:cluster-default">Kubernetes — Production Cluster</option>
                                         </optgroup>
                                     </select>
@@ -614,15 +615,15 @@ export default function RepositoriesPage() {
 
                             {/* Summary box */}
                             <div style={{
-                                padding: '10px 14px', borderRadius: 8, border: '1px solid rgba(129,140,248,0.25)',
-                                background: 'rgba(129,140,248,0.05)', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16,
+                                padding: '10px 14px', borderRadius: 8, border: '1px solid rgba(212, 162, 74,0.25)',
+                                background: 'rgba(212, 162, 74,0.05)', fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16,
                                 lineHeight: 1.8,
                             }}>
-                                <div>📂 <strong>{selected.fullName}</strong></div>
-                                <div>🌿 Branch: <strong>{selected.defaultBranch}</strong></div>
-                                <div>🌍 Region: <strong>{deployConfig.region}</strong></div>
-                                <div>🏷️ Environment: <strong>{deployConfig.environment}</strong></div>
-                                <div>💰 Budget: <strong>${deployConfig.budget}</strong></div>
+                                <div><Icon name="folder-open" /> <strong>{selected.fullName}</strong></div>
+                                <div><Icon name="leaf" /> Branch: <strong>{selected.defaultBranch}</strong></div>
+                                <div><Icon name="globe" /> Region: <strong>{deployConfig.region}</strong></div>
+                                <div>Environment: <strong>{deployConfig.environment}</strong></div>
+                                <div><Icon name="cost" /> Budget: <strong>${deployConfig.budget}</strong></div>
                             </div>
 
                             <button
@@ -631,7 +632,7 @@ export default function RepositoriesPage() {
                                 disabled={deploying}
                                 style={{ width: '100%', justifyContent: 'center' }}
                             >
-                                {deploying ? '⏳ Deploying...' : `🚀 Deploy ${selected.name}`}
+                                {deploying ? 'Deploying...' : `Deploy ${selected.name}`}
                             </button>
                         </div>
                     </div>

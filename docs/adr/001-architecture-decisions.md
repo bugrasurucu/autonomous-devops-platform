@@ -1,4 +1,4 @@
-# 🏛️ Architecture Decision Records (ADR)
+# Architecture Decision Records (ADR)
 
 Bu belge, **Orbitron Multi-Cloud Autonomous DevOps Platform** mimarisinde alınan temel mühendislik kararlarını (Faz 0 – Faz 10) kayıt altına alır.
 

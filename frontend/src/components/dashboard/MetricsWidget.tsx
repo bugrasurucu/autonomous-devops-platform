@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 import {
   LineChart, Line, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -16,14 +17,14 @@ interface UsageResponse {
 }
 
 const AGENT_COLORS: Record<string, string> = {
-  'infra-agent': '#818cf8',
-  'pipeline-agent': '#34d399',
-  'finops-agent': '#fbbf24',
-  'sre-agent': '#f87171',
-  'bootstrap-agent': '#38bdf8',
+  'infra-agent': '#d4a24a',
+  'pipeline-agent': '#68b88a',
+  'finops-agent': '#d9a441',
+  'sre-agent': '#e06c5e',
+  'bootstrap-agent': '#8fa3b8',
 };
 
-const tooltipStyle = { background: '#0f172a', border: '1px solid rgba(0,255,200,0.2)', borderRadius: 8, fontSize: 12 };
+const tooltipStyle = { background: '#1a1d21', border: '1px solid rgba(0,255,200,0.2)', borderRadius: 8, fontSize: 12 };
 
 /** Real LLM token usage from GET /api/token-usage — no generated or hard-coded data. */
 export default function MetricsWidget() {
@@ -51,7 +52,7 @@ export default function MetricsWidget() {
   }));
   const byAgent = (usage?.byAgent ?? []).map((a) => {
     const tokens = (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0);
-    return { name: a.agentId.replace('-agent', ''), tokens, fill: AGENT_COLORS[a.agentId] ?? '#94a3b8' };
+    return { name: a.agentId.replace('-agent', ''), tokens, fill: AGENT_COLORS[a.agentId] ?? '#a2a9b1' };
   }).sort((a, b) => b.tokens - a.tokens);
   const hasUsage = (usage?.usedTokens ?? 0) > 0;
   const pct = usage && usage.monthlyBudgetTokens > 0 ? Math.min(100, Math.round((usage.usedTokens / usage.monthlyBudgetTokens) * 100)) : 0;
@@ -59,7 +60,7 @@ export default function MetricsWidget() {
   return (
     <div className="glass-card" style={{ padding: 20, marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 16 }}>
-        <h3 style={{ fontSize: 14, fontWeight: 600 }}>📊 LLM Token Usage</h3>
+        <h3 style={{ fontSize: 14, fontWeight: 600 }}><Icon name="chart" /> LLM Token Usage</h3>
         <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
           {error
             ? 'Could not load usage'
@@ -80,11 +81,11 @@ export default function MetricsWidget() {
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>Tokens per hour (last 12h)</div>
           <ResponsiveContainer width="100%" height={160}>
             <LineChart data={timeline}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
-              <XAxis dataKey="time" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-              <YAxis tick={{ fill: '#94a3b8', fontSize: 10 }} allowDecimals={false} />
-              <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: '#94a3b8' }} />
-              <Line type="monotone" dataKey="tokens" stroke="#00ffc8" strokeWidth={2} dot={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(162, 169, 177,0.1)" />
+              <XAxis dataKey="time" tick={{ fill: '#a2a9b1', fontSize: 10 }} />
+              <YAxis tick={{ fill: '#a2a9b1', fontSize: 10 }} allowDecimals={false} />
+              <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: '#a2a9b1' }} />
+              <Line type="monotone" dataKey="tokens" stroke="#68b88a" strokeWidth={2} dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -93,9 +94,9 @@ export default function MetricsWidget() {
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>Tokens by agent (this month)</div>
           <ResponsiveContainer width="100%" height={160}>
             <BarChart data={byAgent} layout="vertical">
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
-              <XAxis type="number" tick={{ fill: '#94a3b8', fontSize: 10 }} allowDecimals={false} />
-              <YAxis type="category" dataKey="name" tick={{ fill: '#e2e8f0', fontSize: 11 }} width={70} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(162, 169, 177,0.1)" />
+              <XAxis type="number" tick={{ fill: '#a2a9b1', fontSize: 10 }} allowDecimals={false} />
+              <YAxis type="category" dataKey="name" tick={{ fill: '#ece9e2', fontSize: 11 }} width={70} />
               <Tooltip contentStyle={tooltipStyle} />
               <Bar dataKey="tokens" radius={[0, 4, 4, 0]} />
             </BarChart>

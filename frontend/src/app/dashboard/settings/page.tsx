@@ -1,39 +1,40 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 const TABS = [
-    { id: 'profile', label: '👤 Profile', icon: '👤' },
-    { id: 'agents', label: '🤖 Agent Models', icon: '🤖' },
-    { id: 'apikeys', label: '🔑 API Keys', icon: '🔑' },
-    { id: 'notifications', label: '🔔 Notifications', icon: '🔔' },
-    { id: 'danger', label: '⚠️ Danger Zone', icon: '⚠️' },
+    { id: 'profile', label: 'Profile', icon: <Icon name="user" /> },
+    { id: 'agents', label: 'Agent Models', icon: <Icon name="agent" /> },
+    { id: 'apikeys', label: 'API Keys', icon: <Icon name="key" /> },
+    { id: 'notifications', label: 'Notifications', icon: <Icon name="bell" /> },
+    { id: 'danger', label: 'Danger Zone', icon: '' },
 ];
 
 const CHANNEL_TYPES = [
-    { id: 'slack',     label: 'Slack Webhook',           icon: '💬', configField: 'webhookUrl', placeholder: 'https://hooks.slack.com/services/...' },
-    { id: 'discord',   label: 'Discord Webhook',         icon: '🎮', configField: 'webhookUrl', placeholder: 'https://discord.com/api/webhooks/...' },
-    { id: 'teams',     label: 'Microsoft Teams Webhook', icon: '🟦', configField: 'webhookUrl', placeholder: 'https://outlook.office.com/webhook/...' },
-    { id: 'pagerduty', label: 'PagerDuty Events v2',     icon: '📟', configField: 'routingKey', placeholder: 'your-pagerduty-routing-key' },
-    { id: 'email',     label: 'Email (SMTP)',            icon: '📧', configField: 'email',      placeholder: 'alerts@company.com' },
-    { id: 'webhook',   label: 'Generic Webhook',         icon: '🔗', configField: 'webhookUrl', placeholder: 'https://your-server.com/webhook' },
+    { id: 'slack',     label: 'Slack Webhook',           icon: '', configField: 'webhookUrl', placeholder: 'https://hooks.slack.com/services/...' },
+    { id: 'discord',   label: 'Discord Webhook',         icon: '', configField: 'webhookUrl', placeholder: 'https://discord.com/api/webhooks/...' },
+    { id: 'teams',     label: 'Microsoft Teams Webhook', icon: '', configField: 'webhookUrl', placeholder: 'https://outlook.office.com/webhook/...' },
+    { id: 'pagerduty', label: 'PagerDuty Events v2',     icon: '', configField: 'routingKey', placeholder: 'your-pagerduty-routing-key' },
+    { id: 'email',     label: 'Email (SMTP)',            icon: '', configField: 'email',      placeholder: 'alerts@company.com' },
+    { id: 'webhook',   label: 'Generic Webhook',         icon: <Icon name="link" />, configField: 'webhookUrl', placeholder: 'https://your-server.com/webhook' },
 ];
 
 const EVENT_OPTIONS = [
-    { id: 'incident.created',  label: 'Incident Created',    color: '#f87171' },
-    { id: 'incident.resolved', label: 'Incident Resolved',   color: '#34d399' },
-    { id: 'deploy.failed',     label: 'Deploy Failed',       color: '#fb923c' },
-    { id: 'deploy.success',    label: 'Deploy Succeeded',    color: '#818cf8' },
+    { id: 'incident.created',  label: 'Incident Created',    color: '#e06c5e' },
+    { id: 'incident.resolved', label: 'Incident Resolved',   color: '#68b88a' },
+    { id: 'deploy.failed',     label: 'Deploy Failed',       color: '#d98b4a' },
+    { id: 'deploy.success',    label: 'Deploy Succeeded',    color: '#d4a24a' },
 ];
 
 const DEFAULT_AGENT_DEFS = [
-    { id: 'bootstrap-agent', name: 'Auto-Bootstrap Agent', emoji: '🔍', color: '#38bdf8', taskType: 'analysis' },
-    { id: 'infra-agent', name: 'Infrastructure Agent', emoji: '🏗', color: '#818cf8', taskType: 'iac_generation' },
-    { id: 'finops-agent', name: 'FinOps Agent', emoji: '💰', color: '#fbbf24', taskType: 'cost_calc' },
-    { id: 'pipeline-agent', name: 'Pipeline Agent', emoji: '🔄', color: '#34d399', taskType: 'pipeline' },
-    { id: 'sre-agent', name: 'SRE Agent', emoji: '🛡', color: '#f87171', taskType: 'incident_rca' },
+    { id: 'bootstrap-agent', name: 'Auto-Bootstrap Agent', emoji: <Icon name="search" />, color: '#8fa3b8', taskType: 'analysis' },
+    { id: 'infra-agent', name: 'Infrastructure Agent', emoji: <Icon name="build" />, color: '#d4a24a', taskType: 'iac_generation' },
+    { id: 'finops-agent', name: 'FinOps Agent', emoji: <Icon name="cost" />, color: '#d9a441', taskType: 'cost_calc' },
+    { id: 'pipeline-agent', name: 'Pipeline Agent', emoji: <Icon name="refresh" />, color: '#68b88a', taskType: 'pipeline' },
+    { id: 'sre-agent', name: 'SRE Agent', emoji: <Icon name="shield" />, color: '#e06c5e', taskType: 'incident_rca' },
 ];
 
 const FALLBACK_MODELS = [
@@ -47,7 +48,7 @@ const FALLBACK_MODELS = [
 ];
 
 const TIER_COLORS: Record<string, string> = {
-    free: '#34d399', pro: '#818cf8', enterprise: '#fbbf24',
+    free: '#68b88a', pro: '#d4a24a', enterprise: '#d9a441',
 };
 
 export default function SettingsPage() {
@@ -155,9 +156,9 @@ export default function SettingsPage() {
                         style={{
                             padding: '8px 18px', borderRadius: 8, fontSize: 13, cursor: 'pointer',
                             border: 'none', fontWeight: 600,
-                            background: tab === t.id ? 'rgba(129,140,248,0.2)' : 'rgba(30,41,59,0.5)',
-                            color: tab === t.id ? '#818cf8' : 'var(--text-secondary)',
-                            borderBottom: tab === t.id ? '2px solid #818cf8' : '2px solid transparent',
+                            background: tab === t.id ? 'rgba(212, 162, 74,0.2)' : 'rgba(30,41,59,0.5)',
+                            color: tab === t.id ? '#d4a24a' : 'var(--text-secondary)',
+                            borderBottom: tab === t.id ? '2px solid #d4a24a' : '2px solid transparent',
                             transition: 'all 0.15s',
                         }}
                     >
@@ -185,7 +186,7 @@ export default function SettingsPage() {
                                 <input className="input-field" value={user?.email || ''} disabled style={{ opacity: 0.6 }} />
                             </div>
                             <button className="btn-primary" onClick={saveProfile} disabled={saving}>
-                                {saving ? '⏳ Saving...' : '💾 Save Changes'}
+                                {saving ? 'Saving...' : 'Save Changes'}
                             </button>
                         </div>
                     </div>
@@ -194,11 +195,11 @@ export default function SettingsPage() {
                         <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 18 }}>Plan & Usage</h3>
                         <div style={{
                             padding: '14px 16px', borderRadius: 10, marginBottom: 16,
-                            background: 'linear-gradient(135deg, rgba(99,102,241,0.12), rgba(79,70,229,0.08))',
-                            border: '1px solid rgba(99,102,241,0.25)',
+                            background: 'rgba(166, 124, 46,0.08)',
+                            border: '1px solid rgba(212, 162, 74,0.25)',
                         }}>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Current Plan</div>
-                            <div style={{ fontSize: 22, fontWeight: 700, textTransform: 'capitalize', color: '#818cf8' }}>
+                            <div style={{ fontSize: 22, fontWeight: 700, textTransform: 'capitalize', color: '#d4a24a' }}>
                                 {usage?.plan || user?.plan || 'free'}
                             </div>
                         </div>
@@ -225,9 +226,9 @@ export default function SettingsPage() {
             {/* ── Agent Models Tab ─────────────────── */}
             {tab === 'agents' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div className="glass-card" style={{ padding: '14px 20px', background: 'rgba(129,140,248,0.05)', border: '1px solid rgba(129,140,248,0.15)' }}>
+                    <div className="glass-card" style={{ padding: '14px 20px', background: 'rgba(212, 162, 74,0.05)', border: '1px solid rgba(212, 162, 74,0.15)' }}>
                         <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
-                            🤖 Configure which AI model each agent uses. Changes take effect on the next agent run. Lower-tier models reduce token costs.
+                            <Icon name="agent" /> Configure which AI model each agent uses. Changes take effect on the next agent run. Lower-tier models reduce token costs.
                         </p>
                     </div>
 
@@ -263,7 +264,7 @@ export default function SettingsPage() {
                                                 <span>{agent.name}</span>
                                                 <a
                                                     href={`/dashboard/agents?agent=${agent.id}`}
-                                                    style={{ fontSize: 10, color: '#818cf8', textDecoration: 'none' }}
+                                                    style={{ fontSize: 10, color: '#d4a24a', textDecoration: 'none' }}
                                                 >
                                                     Inspect ↗
                                                 </a>
@@ -283,8 +284,8 @@ export default function SettingsPage() {
                                             onClick={() => saveAgentModel(agent.id, { enabled: !isEnabled })}
                                             style={{
                                                 width: 36, height: 20, borderRadius: 10, cursor: 'pointer',
-                                                background: isEnabled ? '#34d399' : 'rgba(30,41,59,0.8)',
-                                                border: `1px solid ${isEnabled ? '#34d399' : 'var(--border-color)'}`,
+                                                background: isEnabled ? '#68b88a' : 'rgba(30,41,59,0.8)',
+                                                border: `1px solid ${isEnabled ? '#68b88a' : 'var(--border-color)'}`,
                                                 position: 'relative', transition: 'all 0.2s',
                                             }}
                                         >
@@ -314,8 +315,8 @@ export default function SettingsPage() {
                                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4, display: 'flex', gap: 6, alignItems: 'center' }}>
                                                 <span style={{
                                                     padding: '1px 6px', borderRadius: 4, fontSize: 10,
-                                                    background: (TIER_COLORS[modelInfo.tier] || '#818cf8') + '15',
-                                                    color: TIER_COLORS[modelInfo.tier] || '#818cf8',
+                                                    background: (TIER_COLORS[modelInfo.tier] || '#d4a24a') + '15',
+                                                    color: TIER_COLORS[modelInfo.tier] || '#d4a24a',
                                                     fontWeight: 600,
                                                 }}>
                                                     {modelInfo.tier}
@@ -367,7 +368,7 @@ export default function SettingsPage() {
                                 </div>
 
                                 {savingAgent === agent.id && (
-                                    <div style={{ fontSize: 11, color: '#818cf8', marginTop: 8 }}>⏳ Saving...</div>
+                                    <div style={{ fontSize: 11, color: '#d4a24a', marginTop: 8 }}><Icon name="clock" /> Saving...</div>
                                 )}
                             </div>
                         );
@@ -394,7 +395,7 @@ export default function SettingsPage() {
                             <input className="input-field" type="password" placeholder="sk-..." value={newKey.key} style={{ flex: 1, minWidth: 200 }}
                                 onChange={e => setNewKey({ ...newKey, key: e.target.value })} />
                             <button className="btn-primary" onClick={addApiKey} disabled={addingKey || !newKey.key} style={{ whiteSpace: 'nowrap' }}>
-                                {addingKey ? '⏳' : '+ Add Key'}
+                                {addingKey ? <Icon name="clock" /> : '+ Add Key'}
                             </button>
                         </div>
                     </div>
@@ -403,7 +404,7 @@ export default function SettingsPage() {
                         <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 16 }}>Stored Keys ({apiKeys.length})</h3>
                         {apiKeys.length === 0 ? (
                             <div style={{ textAlign: 'center', padding: '30px 20px', color: 'var(--text-secondary)', fontSize: 13 }}>
-                                <div style={{ fontSize: 32, marginBottom: 10 }}>🔑</div>
+                                <div style={{ fontSize: 32, marginBottom: 10 }}><Icon name="key" /></div>
                                 No API keys configured. Add your first key above.
                             </div>
                         ) : (
@@ -415,9 +416,9 @@ export default function SettingsPage() {
                                 }}>
                                     <div style={{
                                         width: 32, height: 32, borderRadius: 8, flexShrink: 0,
-                                        background: 'rgba(129,140,248,0.1)', border: '1px solid rgba(129,140,248,0.2)',
+                                        background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.2)',
                                         display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        fontSize: 13, fontWeight: 700, color: '#818cf8', textTransform: 'capitalize',
+                                        fontSize: 13, fontWeight: 700, color: '#d4a24a', textTransform: 'capitalize',
                                     }}>
                                         {k.provider[0].toUpperCase()}
                                     </div>
@@ -432,13 +433,13 @@ export default function SettingsPage() {
                                         background: 'none', border: '1px solid var(--border-color)',
                                         color: 'var(--text-secondary)', borderRadius: 6, padding: '4px 10px', fontSize: 11, cursor: 'pointer', flexShrink: 0,
                                     }}>
-                                        {showKey[k.id] ? '🙈 Hide' : '👁 Show'}
+                                        {showKey[k.id] ? 'Hide' : 'Show'}
                                     </button>
                                     <button onClick={() => deleteKey(k.id)} style={{
-                                        background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)',
-                                        color: '#f87171', borderRadius: 6, padding: '4px 10px', fontSize: 11, cursor: 'pointer', flexShrink: 0,
+                                        background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.3)',
+                                        color: '#e06c5e', borderRadius: 6, padding: '4px 10px', fontSize: 11, cursor: 'pointer', flexShrink: 0,
                                     }}>
-                                        🗑 Delete
+                                        <Icon name="trash" /> Delete
                                     </button>
                                 </div>
                             ))
@@ -468,7 +469,7 @@ export default function SettingsPage() {
 
                     {channels.length === 0 ? (
                         <div style={{ padding: '40px 20px', textAlign: 'center', background: 'rgba(30,41,59,0.3)', borderRadius: 12, border: '1px dashed var(--border-color)' }}>
-                            <div style={{ fontSize: 32, marginBottom: 12 }}>🔕</div>
+                            <div style={{ fontSize: 32, marginBottom: 12 }}><Icon name="bell" /></div>
                             <h4 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>No channels configured</h4>
                             <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>You won't receive external notifications for incidents or deployments.</p>
                         </div>
@@ -480,12 +481,12 @@ export default function SettingsPage() {
                                     <div key={ch.id} className="glass-card" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                                             <div style={{ width: 40, height: 40, borderRadius: 10, background: 'rgba(30,41,59,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
-                                                {t?.icon || '🔔'}
+                                                {t?.icon || <Icon name="bell" />}
                                             </div>
                                             <div>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                                     <span style={{ fontSize: 14, fontWeight: 600 }}>{ch.name}</span>
-                                                    <span style={{ fontSize: 10, padding: '2px 6px', background: ch.enabled ? 'rgba(52,211,153,0.1)' : 'rgba(248,113,113,0.1)', color: ch.enabled ? '#34d399' : '#f87171', borderRadius: 4, fontWeight: 600 }}>
+                                                    <span style={{ fontSize: 10, padding: '2px 6px', background: ch.enabled ? 'rgba(104, 184, 138,0.1)' : 'rgba(224, 108, 94,0.1)', color: ch.enabled ? '#68b88a' : '#e06c5e', borderRadius: 4, fontWeight: 600 }}>
                                                         {ch.enabled ? 'ACTIVE' : 'DISABLED'}
                                                     </span>
                                                 </div>
@@ -510,9 +511,9 @@ export default function SettingsPage() {
                                                     setTestingChannel(null);
                                                 }}
                                                 disabled={testingChannel === ch.id}
-                                                style={{ padding: '6px 12px', fontSize: 12, borderRadius: 6, background: 'rgba(129,140,248,0.1)', border: '1px solid rgba(129,140,248,0.2)', color: '#818cf8', cursor: 'pointer' }}
+                                                style={{ padding: '6px 12px', fontSize: 12, borderRadius: 6, background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.2)', color: '#d4a24a', cursor: 'pointer' }}
                                             >
-                                                {testingChannel === ch.id ? '⏳' : 'Test'}
+                                                {testingChannel === ch.id ? <Icon name="clock" /> : 'Test'}
                                             </button>
                                             <button
                                                 onClick={async () => {
@@ -535,14 +536,14 @@ export default function SettingsPage() {
                                                         } catch (e: any) { alert(e.message); }
                                                     }
                                                 }}
-                                                style={{ padding: '6px 12px', fontSize: 12, borderRadius: 6, background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.2)', color: '#f87171', cursor: 'pointer' }}
+                                                style={{ padding: '6px 12px', fontSize: 12, borderRadius: 6, background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.2)', color: '#e06c5e', cursor: 'pointer' }}
                                             >
                                                 Delete
                                             </button>
                                         </div>
                                         {testResult?.id === ch.id && (
-                                            <div style={{ position: 'absolute', right: 16, top: -30, fontSize: 11, padding: '4px 8px', borderRadius: 4, background: testResult.ok ? '#34d399' : '#f87171', color: '#000', fontWeight: 600 }}>
-                                                {testResult.ok ? '✓ Sent' : `❌ ${testResult.message}`}
+                                            <div style={{ position: 'absolute', right: 16, top: -30, fontSize: 11, padding: '4px 8px', borderRadius: 4, background: testResult.ok ? '#68b88a' : '#e06c5e', color: '#000', fontWeight: 600 }}>
+                                                {testResult.ok ? '✓ Sent' : `${testResult.message}`}
                                             </div>
                                         )}
                                     </div>
@@ -556,8 +557,8 @@ export default function SettingsPage() {
             {/* ── Danger Zone Tab ──────────────────── */}
             {tab === 'danger' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div className="glass-card" style={{ padding: 22, border: '1px solid rgba(248,113,113,0.2)' }}>
-                        <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4, color: '#f87171' }}>⚠️ Danger Zone</h3>
+                    <div className="glass-card" style={{ padding: 22, border: '1px solid rgba(224, 108, 94,0.2)' }}>
+                        <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4, color: '#e06c5e' }}>Danger Zone</h3>
                         <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 20 }}>
                             These actions are permanent and cannot be undone.
                         </p>
@@ -566,11 +567,11 @@ export default function SettingsPage() {
                             {/* Faz 7 (H2): Enterprise SSO (OIDC / SAML 2.0) & 2FA (TOTP RFC 6238) */}
                             <div style={{
                                 padding: '16px 18px', borderRadius: 10,
-                                background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(52,211,153,0.28)',
+                                background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(104, 184, 138,0.28)',
                             }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                                     <div>
-                                        <div style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>🔐 Two-Factor Authentication (RFC 6238 TOTP) & Enterprise SSO</div>
+                                        <div style={{ fontSize: 14, fontWeight: 700, color: '#68b88a' }}><Icon name="lock" /> Two-Factor Authentication (RFC 6238 TOTP) & Enterprise SSO</div>
                                         <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                                             Protect production deployments with HMAC-SHA1 TOTP and OIDC/SAML 2.0 Workforce Identity
                                         </div>
@@ -585,21 +586,21 @@ export default function SettingsPage() {
                                         }}
                                         style={{
                                             padding: '7px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                            background: 'rgba(52,211,153,0.16)', border: '1px solid rgba(52,211,153,0.38)', color: '#34d399',
+                                            background: 'rgba(104, 184, 138,0.16)', border: '1px solid rgba(104, 184, 138,0.38)', color: '#68b88a',
                                         }}
                                     >
-                                        {totpVerified ? '✓ 2FA TOTP Active' : '🛡️ Setup 2FA (TOTP)'}
+                                        {totpVerified ? '✓ 2FA TOTP Active' : 'Setup 2FA (TOTP)'}
                                     </button>
                                 </div>
                                 {totpSetup && (
                                     <div style={{ padding: 12, borderRadius: 8, background: 'rgba(2,6,23,0.75)', border: '1px solid rgba(255,255,255,0.08)', marginBottom: 12, fontSize: 11 }}>
                                         <div style={{ marginBottom: 6 }}>
-                                            <strong>Base32 Secret (Authenticator App):</strong> <code style={{ color: '#fbbf24' }}>{totpSetup.secret}</code>
+                                            <strong>Base32 Secret (Authenticator App):</strong> <code style={{ color: '#d9a441' }}>{totpSetup.secret}</code>
                                         </div>
                                         {Array.isArray(totpSetup.recoveryCodes) && (
-                                            <div style={{ marginBottom: 8, color: '#94a3b8' }}>
+                                            <div style={{ marginBottom: 8, color: '#a2a9b1' }}>
                                                 <strong>Single-Use Recovery Codes:</strong>{' '}
-                                                <code style={{ color: '#38bdf8' }}>{totpSetup.recoveryCodes.join(' · ')}</code>
+                                                <code style={{ color: '#8fa3b8' }}>{totpSetup.recoveryCodes.join(' · ')}</code>
                                             </div>
                                         )}
                                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -607,7 +608,7 @@ export default function SettingsPage() {
                                                 value={totpCode}
                                                 onChange={e => setTotpCode(e.target.value)}
                                                 placeholder="6-digit TOTP code"
-                                                style={{ padding: '6px 10px', borderRadius: 6, background: '#0f172a', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12, width: 140 }}
+                                                style={{ padding: '6px 10px', borderRadius: 6, background: '#1a1d21', border: '1px solid var(--border-color)', color: '#fff', fontSize: 12, width: 140 }}
                                             />
                                             <button
                                                 onClick={async () => {
@@ -618,7 +619,7 @@ export default function SettingsPage() {
                                                 }}
                                                 style={{
                                                     padding: '6px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                                                    background: '#34d399', color: '#052e16', border: 'none',
+                                                    background: '#68b88a', color: '#052e16', border: 'none',
                                                 }}
                                             >
                                                 {totpVerified ? '✓ Verified & Logged to AuditLog' : 'Verify Code'}
@@ -630,8 +631,8 @@ export default function SettingsPage() {
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
                                         {ssoProviders.map((p: any) => (
                                             <div key={p.id} style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(255,255,255,0.06)', fontSize: 11 }}>
-                                                <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{p.name}</div>
-                                                <div style={{ color: '#818cf8', fontSize: 10, marginTop: 2 }}>{p.protocol}</div>
+                                                <div style={{ fontWeight: 700, color: '#ece9e2' }}>{p.name}</div>
+                                                <div style={{ color: '#d4a24a', fontSize: 10, marginTop: 2 }}>{p.protocol}</div>
                                             </div>
                                         ))}
                                     </div>
@@ -643,7 +644,7 @@ export default function SettingsPage() {
                                 padding: '16px 18px', borderRadius: 10,
                                 background: 'rgba(15,23,42,0.5)', border: '1px solid var(--border-color)',
                             }}>
-                                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>🔒 Change Password</div>
+                                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}><Icon name="lock" /> Change Password</div>
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 10 }}>
                                     <input className="input-field" type="password" placeholder="Current password"
                                         value={passwordForm.current} onChange={e => setPasswordForm({ ...passwordForm, current: e.target.value })} />
@@ -666,7 +667,7 @@ export default function SettingsPage() {
                                     }}
                                     style={{ fontSize: 13 }}
                                 >
-                                    {savingPassword ? '⏳ Updating...' : '🔒 Update Password'}
+                                    {savingPassword ? 'Updating...' : 'Update Password'}
                                 </button>
                             </div>
 
@@ -677,12 +678,12 @@ export default function SettingsPage() {
                                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                             }}>
                                 <div>
-                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>📦 Export Data</div>
+                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}><Icon name="package" /> Export Data</div>
                                     <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Download all your data as JSON</div>
                                 </div>
                                 <button style={{
                                     padding: '8px 16px', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontWeight: 600,
-                                    background: 'rgba(129,140,248,0.1)', border: '1px solid rgba(129,140,248,0.3)', color: '#818cf8',
+                                    background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.3)', color: '#d4a24a',
                                 }} onClick={async () => {
                                     try {
                                         const exportData = await api.exportData();
@@ -704,18 +705,18 @@ export default function SettingsPage() {
                             {/* Delete account */}
                             <div style={{
                                 padding: '16px 18px', borderRadius: 10,
-                                background: 'rgba(248,113,113,0.04)', border: '1px solid rgba(248,113,113,0.2)',
+                                background: 'rgba(224, 108, 94,0.04)', border: '1px solid rgba(224, 108, 94,0.2)',
                                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                             }}>
                                 <div>
-                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4, color: '#f87171' }}>🗑 Delete Account</div>
+                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4, color: '#e06c5e' }}><Icon name="trash" /> Delete Account</div>
                                     <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                                         Permanently delete your account and all associated data
                                     </div>
                                 </div>
                                 <button style={{
                                     padding: '8px 16px', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontWeight: 600,
-                                    background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.3)', color: '#f87171',
+                                    background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.3)', color: '#e06c5e',
                                 }} onClick={async () => {
                                     if (!confirm('Are you sure you want to permanently delete your account and all data? This action cannot be undone.')) return;
                                     try {
@@ -806,8 +807,8 @@ export default function SettingsPage() {
                                             <label key={opt.id} style={{
                                                 display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px',
                                                 borderRadius: 6, fontSize: 12, cursor: 'pointer',
-                                                background: isSelected ? 'rgba(129,140,248,0.1)' : 'rgba(30,41,59,0.5)',
-                                                border: `1px solid ${isSelected ? '#818cf8' : 'var(--border-color)'}`,
+                                                background: isSelected ? 'rgba(212, 162, 74,0.1)' : 'rgba(30,41,59,0.5)',
+                                                border: `1px solid ${isSelected ? '#d4a24a' : 'var(--border-color)'}`,
                                             }}>
                                                 <input
                                                     type="checkbox"
@@ -827,7 +828,7 @@ export default function SettingsPage() {
                             </div>
                             <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
                                 <button type="submit" className="btn-primary" disabled={addingChannel} style={{ flex: 1, justifyContent: 'center' }}>
-                                    {addingChannel ? '⏳ Saving...' : 'Save Channel'}
+                                    {addingChannel ? 'Saving...' : 'Save Channel'}
                                 </button>
                                 <button type="button" onClick={() => setShowAddChannel(false)} style={{
                                     padding: '10px 16px', borderRadius: 8, background: 'none',

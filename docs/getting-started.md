@@ -1,70 +1,100 @@
-# 🚀 Orbitron — 10 Dakikada Lokal Kurulum ve İlk Multi-Cloud Deploy (Getting Started)
+# Getting started
 
-Bu rehber, **Orbitron Multi-Cloud Autonomous DevOps Platform**'u sıfırdan yerel ortamınızda ayağa kaldırmanız ve ilk **AWS / GCP / Azure / Kubernetes** dağıtımınızı gerçekleştirmeniz için gereken adımları içerir.
+This gets Orbitron running on your machine and takes one repository through the pipeline. The [README](../README.md) has the full reference.
 
----
+## Requirements
 
-## 1. Ön Gereksinimler
+- Node.js 20 or newer and npm
+- Docker (for PostgreSQL, Redis, and the optional runner)
+- Git
 
-- **Node.js 20+** ve **npm**
-- **Docker Desktop** (PostgreSQL 16 ve Canlı Konteyner Önizleme modu için)
-- **Git**
-
----
-
-## 2. Hızlı Kurulum (Adım Adım)
-
-### Adım 1 — Depoyu Klonlayın ve Ortam Değişkenlerini Hazırlayın
+## 1. Configure
 
 ```bash
 git clone https://github.com/bugrasurucu/autonomous-devops-platform.git
 cd autonomous-devops-platform
 cp .env.example .env
-cp .env.example backend/.env
 ```
 
-### Adım 2 — PostgreSQL 16 ve Redis Konteynerlerini Başlatın
+Set `JWT_SECRET` and `ENCRYPTION_KEY` in `.env`. Each must be at least 32 random characters:
 
 ```bash
-docker compose up -d postgres redis
+openssl rand -hex 32
 ```
 
-### Adım 3 — Backend Kurulumu, Prisma Şema Senkronizasyonu ve Başlatma (`:3001`)
+## 2. Start
+
+The simplest way is everything in containers:
 
 ```bash
-npm --prefix backend install
-./backend/node_modules/.bin/prisma db push --schema=backend/prisma/schema.prisma
-npm --prefix backend run build
-node backend/dist/main.js
+docker compose up --build -d
 ```
 
-> **Doğrulama:** Tarayıcınızda `http://localhost:3001/api/health` veya `http://localhost:3001/api/openapi.json` adresini açarak Control Plane API'nin çevrimiçi olduğunu görebilirsiniz.
-
-### Adım 4 — Frontend Web Konsolunu Başlatma (`:3000`)
-
-Yeni bir terminal sekmesinde:
+The dashboard is on http://localhost:3000 and the API on http://localhost:3001/api. Check that the API is up:
 
 ```bash
-npm --prefix frontend install
-npm --prefix frontend run dev
+curl http://localhost:3001/api/health
 ```
 
-Tarayıcınızda **`http://localhost:3000`** adresine gidin ve yeni bir hesap oluşturarak **Mission Control Dashboard** ekranına giriş yapın.
+To work on the code with hot reload instead, start only the databases and run the apps yourself:
 
----
+```bash
+docker compose up postgres redis -d
 
-## 3. İlk Multi-Cloud Dağıtımınızı Başlatma
+cd backend
+npm install
+npx prisma generate
+npx prisma migrate deploy      # never `db push`: the migration history is the source of truth
+npm run start:dev              # http://localhost:3001
 
-1. Sol menüden **Dashboard** veya **Pipeline** sayfasına gidin (veya `⌘K` komut paletini açın).
-2. **GitHub Repository** alanına public bir repo girin (ör. `vercel/next.js` veya `bugrasurucu/autonomous-devops-platform`).
-3. **Target Cloud & Region** menüsünden hedef bulutu seçin:
-   - **AWS:** `us-east-1` / `eu-central-1` (ECS Fargate ARM64 Graviton2 + RDS PostgreSQL 16)
-   - **GCP:** `gcp-europe-west1` (Cloud Run v2 + Cloud SQL PostgreSQL 16)
-   - **Azure:** `azure-westeurope` (Azure Container Apps + Flexible Server)
-   - **Kubernetes:** `k8s-default` (Deployment + Service + HPA v2)
-4. **Budget ($/mo)** değerini girip **🚀 Deploy** butonuna tıklayın.
-5. Dağıtım tamamlandığında **Preview & DevOps IaC Bundle** ekranından:
-   - Üretilen `Dockerfile`, `terraform/main.tf`, `k8s/manifest.yaml`, `.github/workflows/orbitron-ci-cd.yml` dosyalarını inceleyebilir,
-   - **OpenTofu Plan Diff (`iacHash`)**, **Checkov Security Gate** ve **Multi-Cloud Maliyet Karşılaştırmasını** görebilir,
-   - **🔀 Prepare GitHub Setup PR** butonuyla tüm dosyaları kendi reponuza PR olarak aktarabilirsiniz.
+cd ../frontend
+npm install
+npm run dev                    # http://localhost:3000
+```
 
+## 3. Run your first deployment
+
+1. Open http://localhost:3000 and create an account.
+2. Go to **Repositories**, connect GitHub, and pick a repository. Or use **Dashboard** and enter a public repository.
+3. Choose a target cloud, a region and a monthly budget, then choose **Deploy**.
+4. Open **Pipeline** and expand each stage. Every tool result says `REAL` or `NOT RUN`.
+5. Open **Deployments** to read the generated Dockerfile, OpenTofu, Kubernetes manifest and GitHub Actions workflow, the plan diff, the security gate and the cost report.
+6. To hand the files to your own repository, use **Prepare GitHub Setup PR**.
+
+At this point scanners show `NOT RUN` unless the real tools are available. Turn them on in the next step.
+
+## 4. Turn on the real tools (optional)
+
+Scans, plans and previews run as throw-away containers on the runner:
+
+```bash
+export RUNNER_TOKEN=$(openssl rand -hex 24)
+export RUNNER_URL=http://runner:4600
+docker compose --profile live up -d --build
+```
+
+For real `tofu plan` and `apply` against a free local AWS emulator, add the LocalStack profile and set both opt-ins:
+
+```bash
+export RUNNER_PROVISION=localstack PROVISION_MODE=localstack
+docker compose --profile live --profile localstack up -d --build
+```
+
+`apply` and `destroy` always wait for your approval. See [Real tool execution](../README.md#real-tool-execution) and [Provisioning with LocalStack](../README.md#provisioning-with-localstack).
+
+## 5. Live prices (optional)
+
+Add this to `.env` to price AWS and Azure lines from their public price lists. No account or key is needed:
+
+```bash
+LIVE_PRICING=aws,azure
+```
+
+Lines that are not live are labelled `estimate`. See [Pricing](../README.md#pricing).
+
+## Troubleshooting
+
+- **The API exits at start-up in production.** `JWT_SECRET` or `ENCRYPTION_KEY` is missing or shorter than 32 characters.
+- **A scan says `NOT RUN`.** The runner is not configured or the scanner image is not built. Run `docker compose --profile live build scanner`.
+- **`tofu init` fails with `no available releases match`.** The config pins a provider version the mirror does not have. Refresh the mirror, or set `RUNNER_MIRROR=off`.
+- **The dashboard log panel says "not connected".** The log stream is down. It never shows invented entries and retries every 10 seconds.

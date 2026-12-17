@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/Toast';
 import { useAuth } from '@/lib/auth-context';
@@ -19,11 +20,11 @@ interface Org {
     members: Member[];
 }
 
-const ROLE_META: Record<string, { color: string; bg: string; icon: string; desc: string }> = {
-    owner:  { color: '#fbbf24', bg: 'rgba(251,191,36,0.12)',  icon: '👑', desc: 'Full access, billing, delete org' },
-    admin:  { color: '#818cf8', bg: 'rgba(129,140,248,0.12)', icon: '⚡', desc: 'Manage members, deploy, settings' },
-    member: { color: '#34d399', bg: 'rgba(52,211,153,0.12)',  icon: '🛠', desc: 'Deploy and view resources' },
-    viewer: { color: '#64748b', bg: 'rgba(100,116,139,0.12)', icon: '👁', desc: 'Read-only access' },
+const ROLE_META: Record<string, { color: string; bg: string; icon: React.ReactNode; desc: string }> = {
+    owner:  { color: '#d9a441', bg: 'rgba(217, 164, 65,0.12)',  icon: <Icon name="star" />, desc: 'Full access, billing, delete org' },
+    admin:  { color: '#d4a24a', bg: 'rgba(212, 162, 74,0.12)', icon: <Icon name="zap" />, desc: 'Manage members, deploy, settings' },
+    member: { color: '#68b88a', bg: 'rgba(104, 184, 138,0.12)',  icon: <Icon name="wrench" />, desc: 'Deploy and view resources' },
+    viewer: { color: '#6e7680', bg: 'rgba(110, 118, 128,0.12)', icon: <Icon name="eye" />, desc: 'Read-only access' },
 };
 
 const PLAN_LIMITS: Record<string, number> = {
@@ -35,7 +36,7 @@ function getInitials(name: string) {
 }
 
 function getAvatarColor(email: string) {
-    const colors = ['#818cf8', '#34d399', '#f59e0b', '#f87171', '#a78bfa', '#00d4ff', '#fb923c'];
+    const colors = ['#d4a24a', '#68b88a', '#d9a441', '#e06c5e', '#8fa3b8', '#d4a24a', '#d98b4a'];
     let hash = 0;
     for (const c of email) hash = ((hash << 5) - hash) + c.charCodeAt(0);
     return colors[Math.abs(hash) % colors.length];
@@ -153,11 +154,11 @@ export default function TeamPage() {
                 {/* Seat usage badge */}
                 <div style={{
                     padding: '8px 14px', borderRadius: 10,
-                    background: isAtLimit ? 'rgba(248,113,113,0.08)' : 'rgba(52,211,153,0.06)',
-                    border: `1px solid ${isAtLimit ? 'rgba(248,113,113,0.25)' : 'rgba(52,211,153,0.2)'}`,
+                    background: isAtLimit ? 'rgba(224, 108, 94,0.08)' : 'rgba(104, 184, 138,0.06)',
+                    border: `1px solid ${isAtLimit ? 'rgba(224, 108, 94,0.25)' : 'rgba(104, 184, 138,0.2)'}`,
                     textAlign: 'center',
                 }}>
-                    <div style={{ fontSize: 18, fontWeight: 800, color: isAtLimit ? '#f87171' : '#34d399' }}>
+                    <div style={{ fontSize: 18, fontWeight: 800, color: isAtLimit ? '#e06c5e' : '#68b88a' }}>
                         {seatsUsed}{seatLimit !== 999 ? `/${seatLimit}` : ''}
                     </div>
                     <div style={{ fontSize: 10, color: 'var(--text-secondary)', letterSpacing: '0.05em' }}>
@@ -167,8 +168,8 @@ export default function TeamPage() {
             </div>
 
             {error && (
-                <div className="glass-card" style={{ padding: '12px 16px', marginBottom: 16, color: '#f87171', fontSize: 13 }}>
-                    ❌ {error}
+                <div className="glass-card" style={{ padding: '12px 16px', marginBottom: 16, color: '#e06c5e', fontSize: 13 }}>
+                    <Icon name="fail" /> {error}
                 </div>
             )}
 
@@ -176,14 +177,14 @@ export default function TeamPage() {
             {isAtLimit && (
                 <div style={{
                     padding: '12px 16px', borderRadius: 10, marginBottom: 16, fontSize: 13,
-                    background: 'rgba(248,113,113,0.06)', border: '1px solid rgba(248,113,113,0.2)',
-                    color: '#f87171', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    background: 'rgba(224, 108, 94,0.06)', border: '1px solid rgba(224, 108, 94,0.2)',
+                    color: '#e06c5e', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                 }}>
-                    <span>⚠️ Seat limit reached for the <strong>{planKey}</strong> plan.</span>
+                    <span>Seat limit reached for the <strong>{planKey}</strong> plan.</span>
                     <a href="/dashboard/billing" style={{
                         fontSize: 12, padding: '4px 10px', borderRadius: 6, fontWeight: 600,
-                        background: 'rgba(129,140,248,0.15)', border: '1px solid rgba(129,140,248,0.3)',
-                        color: '#818cf8', textDecoration: 'none',
+                        background: 'rgba(212, 162, 74,0.15)', border: '1px solid rgba(212, 162, 74,0.3)',
+                        color: '#d4a24a', textDecoration: 'none',
                     }}>Upgrade →</a>
                 </div>
             )}
@@ -194,13 +195,13 @@ export default function TeamPage() {
                     padding: '14px 20px', borderBottom: '1px solid var(--border-color)',
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700 }}>👥 Members</span>
+                    <span style={{ fontSize: 14, fontWeight: 700 }}><Icon name="users" /> Members</span>
                     {seatLimit !== 999 && (
                         <div style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 8 }}>
                             <div style={{ width: 80, height: 4, borderRadius: 2, background: 'rgba(30,41,59,0.8)' }}>
                                 <div style={{
                                     height: '100%', borderRadius: 2, transition: 'width 0.5s',
-                                    background: isAtLimit ? '#f87171' : '#34d399',
+                                    background: isAtLimit ? '#e06c5e' : '#68b88a',
                                     width: `${seatPct}%`,
                                 }} />
                             </div>
@@ -247,7 +248,7 @@ export default function TeamPage() {
                                         {isMe && (
                                             <span style={{
                                                 fontSize: 9, padding: '1px 6px', borderRadius: 4, fontWeight: 700,
-                                                background: 'rgba(129,140,248,0.15)', color: '#818cf8', letterSpacing: '0.05em',
+                                                background: 'rgba(212, 162, 74,0.15)', color: '#d4a24a', letterSpacing: '0.05em',
                                             }}>YOU</span>
                                         )}
                                     </div>
@@ -277,8 +278,8 @@ export default function TeamPage() {
                                         onClick={() => handleRemove(m.user.id, m.user.name)}
                                         disabled={removing === m.user.id}
                                         style={{
-                                            background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.2)',
-                                            color: '#f87171', fontSize: 11, cursor: 'pointer', padding: '5px 10px',
+                                            background: 'rgba(224, 108, 94,0.08)', border: '1px solid rgba(224, 108, 94,0.2)',
+                                            color: '#e06c5e', fontSize: 11, cursor: 'pointer', padding: '5px 10px',
                                             borderRadius: 6, fontWeight: 600, transition: 'all 0.15s',
                                             opacity: removing === m.user.id ? 0.5 : 1,
                                         }}
@@ -295,10 +296,10 @@ export default function TeamPage() {
             {/* Invite form */}
             {canManage ? (
                 <div className="glass-card" style={{ padding: 20, marginBottom: 16 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>📩 Invite a Teammate</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}> Invite a Teammate</div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16 }}>
                         {isAtLimit
-                            ? '⚠️ Upgrade your plan to invite more members.'
+                            ? 'Upgrade your plan to invite more members.'
                             : `Invite by email — they'll receive an account link automatically.`}
                     </div>
                     <form onSubmit={handleInvite} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -319,9 +320,9 @@ export default function TeamPage() {
                             className="input-field"
                             style={{ width: 120, opacity: isAtLimit ? 0.5 : 1 }}
                         >
-                            <option value="viewer">👁 Viewer</option>
-                            <option value="member">🛠 Member</option>
-                            <option value="admin">⚡ Admin</option>
+                            <option value="viewer"><Icon name="eye" /> Viewer</option>
+                            <option value="member"><Icon name="wrench" /> Member</option>
+                            <option value="admin"><Icon name="zap" /> Admin</option>
                         </select>
                         <button
                             type="submit"
@@ -329,13 +330,13 @@ export default function TeamPage() {
                             disabled={inviting || isAtLimit}
                             style={{ whiteSpace: 'nowrap', opacity: isAtLimit ? 0.5 : 1 }}
                         >
-                            {inviting ? '⏳ Sending...' : '+ Invite'}
+                            {inviting ? 'Sending...' : '+ Invite'}
                         </button>
                     </form>
                 </div>
             ) : (
                 <div className="glass-card" style={{ padding: 16, fontSize: 13, color: 'var(--text-secondary)' }}>
-                    👁 You have viewer access — contact an admin to invite new members.
+                    <Icon name="eye" /> You have viewer access — contact an admin to invite new members.
                 </div>
             )}
 
@@ -365,7 +366,7 @@ export default function TeamPage() {
             <div className="glass-card" style={{ padding: '16px 20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <div>
-                        <div style={{ fontSize: 14, fontWeight: 700 }}>🛡️ Immutable Security & Governance Audit Logs</div>
+                        <div style={{ fontSize: 14, fontWeight: 700 }}>Immutable Security & Governance Audit Logs</div>
                         <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                             Tracks agent tool executions, guardrail blocks, GitHub PR creations, and FinOps policy actions
                         </div>
@@ -375,10 +376,10 @@ export default function TeamPage() {
                         disabled={exportingCsv}
                         style={{
                             padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.3)', color: '#38bdf8',
+                            background: 'rgba(143, 163, 184,0.14)', border: '1px solid rgba(143, 163, 184,0.3)', color: '#8fa3b8',
                         }}
                     >
-                        {exportingCsv ? '⏳ Exporting...' : '⬇ Export CSV'}
+                        {exportingCsv ? 'Exporting...' : 'Export CSV'}
                     </button>
                 </div>
 
@@ -398,12 +399,12 @@ export default function TeamPage() {
                                     <span style={{
                                         padding: '2px 8px', borderRadius: 4, fontWeight: 700,
                                         fontFamily: 'JetBrains Mono, monospace', fontSize: 10,
-                                        background: log.action?.includes('blocked') ? 'rgba(248,113,113,0.15)' : 'rgba(52,211,153,0.15)',
-                                        color: log.action?.includes('blocked') ? '#f87171' : '#34d399',
+                                        background: log.action?.includes('blocked') ? 'rgba(224, 108, 94,0.15)' : 'rgba(104, 184, 138,0.15)',
+                                        color: log.action?.includes('blocked') ? '#e06c5e' : '#68b88a',
                                     }}>
                                         {log.action}
                                     </span>
-                                    <span style={{ color: '#e2e8f0', fontFamily: 'JetBrains Mono, monospace' }}>
+                                    <span style={{ color: '#ece9e2', fontFamily: 'JetBrains Mono, monospace' }}>
                                         {log.resource || 'system'}
                                     </span>
                                 </div>

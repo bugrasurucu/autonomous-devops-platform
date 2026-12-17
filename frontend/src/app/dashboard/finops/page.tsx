@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 
 const TIER_ORDER = ['free', 'starter', 'pro', 'enterprise'];
 
 function UsageBar({ used, limit, color }: { used: number; limit: number; color: string }) {
     const pct = limit === -1 ? 0 : Math.min(Math.round((used / limit) * 100), 100);
-    const barColor = pct >= 90 ? '#f87171' : pct >= 70 ? '#fbbf24' : color;
+    const barColor = pct >= 90 ? '#e06c5e' : pct >= 70 ? '#d9a441' : color;
     return (
         <div style={{ marginTop: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)', marginBottom: 3 }}>
@@ -18,12 +19,12 @@ function UsageBar({ used, limit, color }: { used: number; limit: number; color: 
                 {limit !== -1 && (
                     <div style={{
                         height: '100%', width: `${pct}%`, borderRadius: 3,
-                        background: `linear-gradient(90deg, ${barColor}90, ${barColor})`,
+                        background: `${barColor}`,
                         transition: 'width 0.8s ease',
                     }} />
                 )}
             </div>
-            {pct >= 90 && <div style={{ fontSize: 10, color: '#f87171', marginTop: 2 }}>⚠ {pct}% — approaching limit</div>}
+            {pct >= 90 && <div style={{ fontSize: 10, color: '#e06c5e', marginTop: 2 }}><Icon name="warning" /> {pct}% — approaching limit</div>}
         </div>
     );
 }
@@ -155,10 +156,10 @@ export default function FinOpsPage() {
             : [];
 
     const TABS = [
-        { id: 'overview', label: '📊 Overview' },
-        { id: 'tiers', label: '💎 Plans' },
-        { id: 'free-tier', label: '🆓 AWS Free Tier' },
-        { id: 'estimates', label: '🧮 Cost Estimates' },
+        { id: 'overview', label: 'Overview' },
+        { id: 'tiers', label: 'Plans' },
+        { id: 'free-tier', label: 'AWS Free Tier' },
+        { id: 'estimates', label: 'Cost Estimates' },
     ];
 
     return (
@@ -175,10 +176,10 @@ export default function FinOpsPage() {
                         href="/dashboard/agents?agent=finops-agent"
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, textDecoration: 'none',
-                            background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)', color: '#fbbf24',
+                            background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)', color: '#d9a441',
                         }}
                     >
-                        💰 Inspect FinOps Agent ↗
+                        <Icon name="cost" /> Inspect FinOps Agent ↗
                     </a>
                     <button
                         onClick={handleRunFinOpsAgentAudit}
@@ -186,28 +187,28 @@ export default function FinOpsPage() {
                         className="btn-primary"
                         style={{ fontSize: 12, padding: '8px 14px' }}
                     >
-                        {runningFinopsAgent ? '⏳ Running FinOps Agent...' : '🤖 Run FinOps Agent & OPA Audit'}
+                        {runningFinopsAgent ? 'Running FinOps Agent...' : 'Run FinOps Agent & OPA Audit'}
                     </button>
                 </div>
             </div>
 
             {agentAuditBanner && (
                 <div className="glass-card" style={{
-                    padding: '10px 14px', marginBottom: 16, fontSize: 12, color: '#34d399',
-                    border: '1px solid rgba(52,211,153,0.35)', background: 'rgba(52,211,153,0.08)',
+                    padding: '10px 14px', marginBottom: 16, fontSize: 12, color: '#68b88a',
+                    border: '1px solid rgba(104, 184, 138,0.35)', background: 'rgba(104, 184, 138,0.08)',
                     fontFamily: 'JetBrains Mono, monospace',
                 }}>
-                    🤖 FinOps Agent: {agentAuditBanner}
+                    <Icon name="agent" /> FinOps Agent: {agentAuditBanner}
                 </div>
             )}
 
             {Array.isArray(finopsData?.anomalies) && finopsData.anomalies.length > 0 && (
                 <div className="glass-card" style={{
-                    padding: '12px 16px', marginBottom: 16, border: '1px solid rgba(248,113,113,0.35)',
-                    background: 'rgba(248,113,113,0.08)',
+                    padding: '12px 16px', marginBottom: 16, border: '1px solid rgba(224, 108, 94,0.35)',
+                    background: 'rgba(224, 108, 94,0.08)',
                 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#f87171', marginBottom: 6 }}>
-                        ⚠️ FinOps Spend Anomalies Detected ({finopsData.anomalies.length})
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#e06c5e', marginBottom: 6 }}>
+                        FinOps Spend Anomalies Detected ({finopsData.anomalies.length})
                     </div>
                     {finopsData.anomalies.map((a: any) => (
                         <div key={a.deployId} style={{ fontSize: 11, color: '#fca5a5', marginTop: 3 }}>
@@ -223,8 +224,8 @@ export default function FinOpsPage() {
                     <button key={t.id} onClick={() => setTab(t.id as any)} style={{
                         padding: '8px 14px', fontSize: 13, fontWeight: tab === t.id ? 600 : 400,
                         background: 'none', border: 'none', cursor: 'pointer',
-                        color: tab === t.id ? '#818cf8' : 'var(--text-secondary)',
-                        borderBottom: tab === t.id ? '2px solid #818cf8' : '2px solid transparent',
+                        color: tab === t.id ? '#d4a24a' : 'var(--text-secondary)',
+                        borderBottom: tab === t.id ? '2px solid #d4a24a' : '2px solid transparent',
                         marginBottom: -1, transition: 'all 0.15s',
                     }}>{t.label}</button>
                 ))}
@@ -239,9 +240,9 @@ export default function FinOpsPage() {
                             <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>Monthly Budget</div>
                             <div style={{ position: 'relative', width: 120, height: 120, margin: '0 auto' }}>
                                 <svg viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
-                                    <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(99,102,241,0.1)" strokeWidth="10" />
+                                    <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(212, 162, 74,0.1)" strokeWidth="10" />
                                     <circle cx="60" cy="60" r="50" fill="none"
-                                        stroke={budgetPct > 80 ? '#f87171' : budgetPct > 50 ? '#fbbf24' : '#34d399'}
+                                        stroke={budgetPct > 80 ? '#e06c5e' : budgetPct > 50 ? '#d9a441' : '#68b88a'}
                                         strokeWidth="10" strokeLinecap="round"
                                         strokeDasharray={`${(budgetPct / 100) * 314} 314`} />
                                 </svg>
@@ -250,7 +251,7 @@ export default function FinOpsPage() {
                                     <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>used</span>
                                 </div>
                             </div>
-                            <div style={{ marginTop: 12, fontSize: 14, fontWeight: 600, color: '#34d399' }}>
+                            <div style={{ marginTop: 12, fontSize: 14, fontWeight: 600, color: '#68b88a' }}>
                                 ${finopsData?.monthlyCost ?? 0} / ${finopsData?.monthlyBudget ?? 500}
                             </div>
                         </div>
@@ -259,11 +260,11 @@ export default function FinOpsPage() {
                         <div className="glass-card" style={{ padding: 24 }}>
                             <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>Cost Summary</div>
                             {[
-                                { label: 'Total Cost', value: `$${finopsData?.totalCost || 0}`, color: '#818cf8' },
-                                { label: 'This Month', value: `$${finopsData?.monthlyCost || 0}`, color: '#34d399' },
-                                { label: '30-Day Projection', value: `$${finopsData?.projectedMonthEndUsd ?? finopsData?.monthlyCost ?? 0}`, color: '#38bdf8' },
-                                { label: 'Avg/Deploy', value: `$${finopsData?.avgCostPerDeploy || 0}`, color: '#fbbf24' },
-                                { label: 'Deploys', value: finopsData?.deployCount || 0, color: '#94a3b8' },
+                                { label: 'Total Cost', value: `$${finopsData?.totalCost || 0}`, color: '#d4a24a' },
+                                { label: 'This Month', value: `$${finopsData?.monthlyCost || 0}`, color: '#68b88a' },
+                                { label: '30-Day Projection', value: `$${finopsData?.projectedMonthEndUsd ?? finopsData?.monthlyCost ?? 0}`, color: '#8fa3b8' },
+                                { label: 'Avg/Deploy', value: `$${finopsData?.avgCostPerDeploy || 0}`, color: '#d9a441' },
+                                { label: 'Deploys', value: finopsData?.deployCount || 0, color: '#a2a9b1' },
                             ].map(s => (
                                 <div key={s.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: '1px solid var(--border-color)' }}>
                                     <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{s.label}</span>
@@ -280,16 +281,16 @@ export default function FinOpsPage() {
                             {usage && (
                                 <>
                                     <div style={{ marginBottom: 12 }}>
-                                        <div style={{ fontSize: 12, fontWeight: 500 }}>🚀 Deploy</div>
-                                        <UsageBar used={usage.usage.deploys.used} limit={usage.usage.deploys.limit} color="#818cf8" />
+                                        <div style={{ fontSize: 12, fontWeight: 500 }}><Icon name="rocket" /> Deploy</div>
+                                        <UsageBar used={usage.usage.deploys.used} limit={usage.usage.deploys.limit} color="#d4a24a" />
                                     </div>
                                     <div style={{ marginBottom: 12 }}>
-                                        <div style={{ fontSize: 12, fontWeight: 500 }}>🤖 Agent Runs</div>
-                                        <UsageBar used={usage.usage.agentRuns.used} limit={usage.usage.agentRuns.limit} color="#34d399" />
+                                        <div style={{ fontSize: 12, fontWeight: 500 }}><Icon name="agent" /> Agent Runs</div>
+                                        <UsageBar used={usage.usage.agentRuns.used} limit={usage.usage.agentRuns.limit} color="#68b88a" />
                                     </div>
                                     <div>
-                                        <div style={{ fontSize: 12, fontWeight: 500 }}>💾 Storage</div>
-                                        <UsageBar used={usage.usage.storage.used} limit={usage.usage.storage.limit} color="#fbbf24" />
+                                        <div style={{ fontSize: 12, fontWeight: 500 }}><Icon name="disk" /> Storage</div>
+                                        <UsageBar used={usage.usage.storage.used} limit={usage.usage.storage.limit} color="#d9a441" />
                                     </div>
                                 </>
                             )}
@@ -300,23 +301,23 @@ export default function FinOpsPage() {
                     {finopsData?.opaEvaluation && (
                         <div className="glass-card" style={{ padding: 20, marginBottom: 16 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                                <h3 style={{ fontSize: 15, fontWeight: 700 }}>🛡️ {finopsData.opaEvaluation.policyEngine} — FinOps Policy Gate</h3>
+                                <h3 style={{ fontSize: 15, fontWeight: 700 }}>{finopsData.opaEvaluation.policyEngine} — FinOps Policy Gate</h3>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                                     {providerSpendList.map((cp: any) => (
                                         <span key={cp.provider} style={{
                                             fontSize: 11, padding: '3px 8px', borderRadius: 6,
-                                            background: 'rgba(129,140,248,0.12)', border: '1px solid rgba(129,140,248,0.25)',
-                                            color: '#cbd5e1', fontFamily: 'JetBrains Mono, monospace',
+                                            background: 'rgba(212, 162, 74,0.12)', border: '1px solid rgba(212, 162, 74,0.25)',
+                                            color: '#c5c9ce', fontFamily: 'JetBrains Mono, monospace',
                                         }}>
-                                            {cp.provider}: <strong style={{ color: '#34d399' }}>${cp.costUsd}</strong> ({cp.sharePercent}%)
+                                            {cp.provider}: <strong style={{ color: '#68b88a' }}>${cp.costUsd}</strong> ({cp.sharePercent}%)
                                         </span>
                                     ))}
                                     <span style={{
                                         fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 12,
-                                        background: finopsData.opaEvaluation.passed ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.15)',
-                                        color: finopsData.opaEvaluation.passed ? '#34d399' : '#f87171',
+                                        background: finopsData.opaEvaluation.passed ? 'rgba(104, 184, 138,0.15)' : 'rgba(224, 108, 94,0.15)',
+                                        color: finopsData.opaEvaluation.passed ? '#68b88a' : '#e06c5e',
                                     }}>
-                                        {finopsData.opaEvaluation.passed ? '✓ ALL OPA POLICIES PASSED' : '⚠ POLICY VIOLATION'}
+                                        {finopsData.opaEvaluation.passed ? '✓ ALL OPA POLICIES PASSED' : 'POLICY VIOLATION'}
                                     </span>
                                 </div>
                             </div>
@@ -324,11 +325,11 @@ export default function FinOpsPage() {
                                 {(Array.isArray(finopsData.opaEvaluation.rules) ? finopsData.opaEvaluation.rules : []).map((rule: any) => (
                                     <div key={rule.id} style={{
                                         padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.55)',
-                                        border: `1px solid ${rule.status === 'PASSED' ? 'rgba(52,211,153,0.25)' : 'rgba(251,191,36,0.3)'}`,
+                                        border: `1px solid ${rule.status === 'PASSED' ? 'rgba(104, 184, 138,0.25)' : 'rgba(217, 164, 65,0.3)'}`,
                                     }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
-                                            <span style={{ fontFamily: 'JetBrains Mono, monospace', color: '#818cf8' }}>{rule.id}</span>
-                                            <span style={{ color: rule.status === 'PASSED' ? '#34d399' : '#fbbf24' }}>{rule.status}</span>
+                                            <span style={{ fontFamily: 'JetBrains Mono, monospace', color: '#d4a24a' }}>{rule.id}</span>
+                                            <span style={{ color: rule.status === 'PASSED' ? '#68b88a' : '#d9a441' }}>{rule.status}</span>
                                         </div>
                                         <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{rule.message}</div>
                                     </div>
@@ -347,8 +348,8 @@ export default function FinOpsPage() {
                                             <span>{b.service}</span>
                                             <span style={{ color: 'var(--accent-light)', fontWeight: 500 }}>${b.cost} ({b.percentage}%)</span>
                                         </div>
-                                        <div style={{ height: 6, borderRadius: 3, background: 'rgba(99,102,241,0.1)' }}>
-                                            <div style={{ width: `${b.percentage}%`, height: '100%', borderRadius: 3, background: 'linear-gradient(90deg, #6366f1, #818cf8)', transition: 'width 0.5s ease' }} />
+                                        <div style={{ height: 6, borderRadius: 3, background: 'rgba(212, 162, 74,0.1)' }}>
+                                            <div style={{ width: `${b.percentage}%`, height: '100%', borderRadius: 3, background: '#d4a24a', transition: 'width 0.5s ease' }} />
                                         </div>
                                     </div>
                                 ))}
@@ -360,12 +361,12 @@ export default function FinOpsPage() {
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                                             <div>
                                                 <div style={{ fontSize: 13, fontWeight: 500 }}>{o.title}</div>
-                                                <div style={{ fontSize: 12, color: '#34d399', fontWeight: 600, marginTop: 4 }}>Savings: {o.savings}</div>
+                                                <div style={{ fontSize: 12, color: '#68b88a', fontWeight: 600, marginTop: 4 }}>Savings: {o.savings}</div>
                                                 {o.iacDiffPatch && (
                                                     <pre style={{
                                                         marginTop: 8, padding: '6px 8px', borderRadius: 6,
-                                                        background: 'rgba(2,12,27,0.85)', border: '1px solid rgba(52,211,153,0.2)',
-                                                        color: '#94a3b8', fontSize: 10, fontFamily: 'JetBrains Mono, monospace',
+                                                        background: 'rgba(18, 20, 23,0.85)', border: '1px solid rgba(104, 184, 138,0.2)',
+                                                        color: '#a2a9b1', fontSize: 10, fontFamily: 'JetBrains Mono, monospace',
                                                         overflowX: 'auto',
                                                     }}>{o.iacDiffPatch}</pre>
                                                 )}
@@ -373,13 +374,13 @@ export default function FinOpsPage() {
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                                 <span style={{
                                                     fontSize: 11, padding: '2px 8px', borderRadius: 4,
-                                                    background: o.impact === 'high' ? 'rgba(248,113,113,0.15)' : 'rgba(251,191,36,0.15)',
-                                                    color: o.impact === 'high' ? '#f87171' : '#fbbf24',
+                                                    background: o.impact === 'high' ? 'rgba(224, 108, 94,0.15)' : 'rgba(217, 164, 65,0.15)',
+                                                    color: o.impact === 'high' ? '#e06c5e' : '#d9a441',
                                                 }}>{o.impact}</span>
                                                 {o.status === 'applied' ? (
                                                     <span style={{
                                                         fontSize: 11, padding: '4px 10px', borderRadius: 6, fontWeight: 700,
-                                                        background: 'rgba(52,211,153,0.15)', color: '#34d399', border: '1px solid rgba(52,211,153,0.3)',
+                                                        background: 'rgba(104, 184, 138,0.15)', color: '#68b88a', border: '1px solid rgba(104, 184, 138,0.3)',
                                                     }}>
                                                         ✓ Applied
                                                     </span>
@@ -389,10 +390,10 @@ export default function FinOpsPage() {
                                                         disabled={applyingOpt === o.id}
                                                         style={{
                                                             fontSize: 11, padding: '5px 10px', borderRadius: 6, fontWeight: 700, cursor: 'pointer',
-                                                            background: 'rgba(129,140,248,0.15)', color: '#818cf8', border: '1px solid rgba(129,140,248,0.35)',
+                                                            background: 'rgba(212, 162, 74,0.15)', color: '#d4a24a', border: '1px solid rgba(212, 162, 74,0.35)',
                                                         }}
                                                     >
-                                                        {applyingOpt === o.id ? '⏳...' : '⚡ Apply'}
+                                                        {applyingOpt === o.id ? '...' : 'Apply'}
                                                     </button>
                                                 )}
                                             </div>
@@ -418,7 +419,7 @@ export default function FinOpsPage() {
                             {tier.popular && (
                                 <div style={{
                                     position: 'absolute', top: -10, left: '50%', transform: 'translateX(-50%)',
-                                    background: tier.color, color: '#0f172a', fontSize: 10, fontWeight: 800,
+                                    background: tier.color, color: '#1a1d21', fontSize: 10, fontWeight: 800,
                                     padding: '2px 10px', borderRadius: 20,
                                 }}>MOST POPULAR</div>
                             )}
@@ -440,11 +441,11 @@ export default function FinOpsPage() {
 
                             <div style={{ marginBottom: 14 }}>
                                 {[
-                                    { key: 'deploysPerMonth', label: '🚀 Deploys', suffix: '/mo' },
-                                    { key: 'agentRunsPerMonth', label: '🤖 Agent Runs', suffix: '/mo' },
-                                    { key: 'storageGB', label: '💾 Storage', suffix: 'GB' },
-                                    { key: 'teamMembers', label: '👥 Team', suffix: ' members' },
-                                    { key: 'awsBudgetUSD', label: '☁️ AWS Budget', prefix: '$' },
+                                    { key: 'deploysPerMonth', label: 'Deploys', suffix: '/mo' },
+                                    { key: 'agentRunsPerMonth', label: 'Agent Runs', suffix: '/mo' },
+                                    { key: 'storageGB', label: 'Storage', suffix: 'GB' },
+                                    { key: 'teamMembers', label: 'Team', suffix: ' members' },
+                                    { key: 'awsBudgetUSD', label: 'AWS Budget', prefix: '$' },
                                 ].map(item => (
                                     <div key={item.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '5px 0', borderBottom: '1px solid rgba(30,41,59,0.5)' }}>
                                         <span style={{ color: 'var(--text-secondary)' }}>{item.label}</span>
@@ -457,8 +458,8 @@ export default function FinOpsPage() {
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                                 {tier.features.slice(0, 4).map((f: string) => (
-                                    <div key={f} style={{ fontSize: 11, color: '#94a3b8', display: 'flex', gap: 5 }}>
-                                        <span style={{ color: '#34d399' }}>✓</span> {f}
+                                    <div key={f} style={{ fontSize: 11, color: '#a2a9b1', display: 'flex', gap: 5 }}>
+                                        <span style={{ color: '#68b88a' }}>✓</span> {f}
                                     </div>
                                 ))}
                             </div>
@@ -470,8 +471,8 @@ export default function FinOpsPage() {
             {/* Free tier tab */}
             {tab === 'free-tier' && (
                 <div>
-                    <div style={{ padding: '14px 18px', borderRadius: 12, marginBottom: 20, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.2)' }}>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: '#34d399', marginBottom: 6 }}>🆓 Start free with AWS Free Tier</div>
+                    <div style={{ padding: '14px 18px', borderRadius: 12, marginBottom: 20, background: 'rgba(104, 184, 138,0.08)', border: '1px solid rgba(104, 184, 138,0.2)' }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: '#68b88a', marginBottom: 6 }}> Start free with AWS Free Tier</div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Test your infrastructure at zero cost with services that are free for the first 12 months or indefinitely.</div>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
@@ -479,13 +480,13 @@ export default function FinOpsPage() {
                             <div key={item.service} className="glass-card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                 <div>
                                     <div style={{ fontSize: 13, fontWeight: 600 }}>{item.service}</div>
-                                    <div style={{ fontSize: 12, color: '#34d399', marginTop: 2 }}>{item.limit}</div>
+                                    <div style={{ fontSize: 12, color: '#68b88a', marginTop: 2 }}>{item.limit}</div>
                                 </div>
                                 <span style={{
                                     fontSize: 11, padding: '3px 9px', borderRadius: 20, fontWeight: 600,
-                                    background: item.note.includes('12 ay') ? 'rgba(251,191,36,0.1)' : 'rgba(52,211,153,0.1)',
-                                    color: item.note.includes('12 ay') ? '#fbbf24' : '#34d399',
-                                    border: `1px solid ${item.note.includes('12 ay') ? 'rgba(251,191,36,0.2)' : 'rgba(52,211,153,0.2)'}`,
+                                    background: item.note.includes('12 ay') ? 'rgba(217, 164, 65,0.1)' : 'rgba(104, 184, 138,0.1)',
+                                    color: item.note.includes('12 ay') ? '#d9a441' : '#68b88a',
+                                    border: `1px solid ${item.note.includes('12 ay') ? 'rgba(217, 164, 65,0.2)' : 'rgba(104, 184, 138,0.2)'}`,
                                 }}>{item.note}</span>
                             </div>
                         ))}
@@ -500,13 +501,13 @@ export default function FinOpsPage() {
                         <div key={key} className="glass-card" style={{ padding: 22 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
                                 <h3 style={{ fontSize: 15, fontWeight: 600 }}>{est.label}</h3>
-                                <span style={{ fontSize: 20, fontWeight: 800, color: '#818cf8' }}>${est.total}<span style={{ fontSize: 12, fontWeight: 400, color: 'var(--text-secondary)' }}>/mo</span></span>
+                                <span style={{ fontSize: 20, fontWeight: 800, color: '#d4a24a' }}>${est.total}<span style={{ fontSize: 12, fontWeight: 400, color: 'var(--text-secondary)' }}>/mo</span></span>
                             </div>
                             {[
-                                { label: '⚡ ECS Fargate', value: est.ecs },
-                                { label: '🗄 RDS', value: est.rds },
-                                { label: '⚖️ Load Balancer', value: est.alb },
-                                { label: '📦 Misc (S3, CW)', value: est.misc },
+                                { label: 'ECS Fargate', value: est.ecs },
+                                { label: 'RDS', value: est.rds },
+                                { label: 'Load Balancer', value: est.alb },
+                                { label: 'Misc (S3, CW)', value: est.misc },
                             ].map(item => (
                                 <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '6px 0', borderBottom: '1px solid rgba(30,41,59,0.5)' }}>
                                     <span style={{ color: 'var(--text-secondary)' }}>{item.label}</span>

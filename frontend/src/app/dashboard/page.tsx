@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/Toast';
 import dynamic from 'next/dynamic';
@@ -10,16 +11,16 @@ const MetricsWidget = dynamic(() => import('@/components/dashboard/MetricsWidget
 const TerminalLogger = dynamic(() => import('@/components/dashboard/TerminalLogger'), { ssr: false });
 
 const PRIORITY_COLORS: Record<string, string> = {
-    critical: '#f87171', high: '#fb923c', medium: '#fbbf24', low: '#34d399',
+    critical: '#e06c5e', high: '#d98b4a', medium: '#d9a441', low: '#68b88a',
 };
 const PRIORITY_BG: Record<string, string> = {
-    critical: 'rgba(248,113,113,0.08)', high: 'rgba(251,146,60,0.08)',
-    medium: 'rgba(251,191,36,0.08)', low: 'rgba(52,211,153,0.08)',
+    critical: 'rgba(224, 108, 94,0.08)', high: 'rgba(251,146,60,0.08)',
+    medium: 'rgba(217, 164, 65,0.08)', low: 'rgba(104, 184, 138,0.08)',
 };
 
 function MetricBar({ label, value, unit = '%', color, warning = 80, critical = 90 }: any) {
     const pct = Math.min(Math.round(value), 100);
-    const barColor = pct >= critical ? '#f87171' : pct >= warning ? '#fbbf24' : color || '#34d399';
+    const barColor = pct >= critical ? '#e06c5e' : pct >= warning ? '#d9a441' : color || '#68b88a';
     return (
         <div style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}>
@@ -29,7 +30,7 @@ function MetricBar({ label, value, unit = '%', color, warning = 80, critical = 9
             <div style={{ height: 6, borderRadius: 3, background: 'rgba(30,41,59,0.8)', overflow: 'hidden' }}>
                 <div style={{
                     height: '100%', width: `${pct}%`, borderRadius: 3,
-                    background: `linear-gradient(90deg, ${barColor}90, ${barColor})`,
+                    background: `${barColor}`,
                     transition: 'width 1s ease',
                     boxShadow: pct >= critical ? `0 0 8px ${barColor}60` : undefined,
                 }} />
@@ -114,7 +115,7 @@ export default function DashboardPage() {
             setShowDeploy(false);
             setDeployForm({ projectName: '', region: 'us-east-1', environment: 'production', budget: 100, sourceType: 'github', sourceValue: '', file: null });
             await loadAll();
-            success('🚀 Deployment Started!', `${deployForm.projectName} is being deployed from ${deployForm.sourceType}`);
+            success('Deployment Started!', `${deployForm.projectName} is being deployed from ${deployForm.sourceType}`);
         } catch (e: any) {
             toastError('Deploy Failed', e.message);
         }
@@ -144,13 +145,13 @@ export default function DashboardPage() {
             {usage && (
                 <div style={{
                     padding: '12px 18px', borderRadius: 12, marginBottom: 20,
-                    background: `linear-gradient(135deg, ${usage.tier?.color}12, transparent)`,
+                    background: `${usage.tier?.color}12`,
                     border: `1px solid ${usage.tier?.color}30`,
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
                 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <span style={{ fontSize: 18 }}>
-                            {usage.plan === 'free' ? '🆓' : usage.plan === 'starter' ? '🚀' : usage.plan === 'pro' ? '⚡' : '🏢'}
+                            {usage.plan === 'free' ? '' : usage.plan === 'starter' ? <Icon name="rocket" /> : usage.plan === 'pro' ? <Icon name="zap" /> : ''}
                         </span>
                         <div>
                             <div style={{ fontSize: 13, fontWeight: 600, color: usage.tier?.color }}>
@@ -160,17 +161,17 @@ export default function DashboardPage() {
                             </div>
                             <div style={{ display: 'flex', gap: 16, marginTop: 3 }}>
                                 <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    Deploy: <strong style={{ color: usage.usage.deploys.pct >= 80 ? '#f87171' : '#94a3b8' }}>
+                                    Deploy: <strong style={{ color: usage.usage.deploys.pct >= 80 ? '#e06c5e' : '#a2a9b1' }}>
                                         {usage.usage.deploys.used}/{usage.usage.deploys.limit === -1 ? '∞' : usage.usage.deploys.limit}
                                     </strong>
                                 </span>
                                 <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    Agents: <strong style={{ color: usage.usage.agentRuns.pct >= 80 ? '#f87171' : '#94a3b8' }}>
+                                    Agents: <strong style={{ color: usage.usage.agentRuns.pct >= 80 ? '#e06c5e' : '#a2a9b1' }}>
                                         {usage.usage.agentRuns.used}/{usage.usage.agentRuns.limit === -1 ? '∞' : usage.usage.agentRuns.limit}
                                     </strong>
                                 </span>
                                 <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    Estimated: <strong style={{ color: '#34d399' }}>${usage.estimatedCost}/mo</strong>
+                                    Estimated: <strong style={{ color: '#68b88a' }}>${usage.estimatedCost}/mo</strong>
                                 </span>
                             </div>
                         </div>
@@ -178,8 +179,8 @@ export default function DashboardPage() {
                     {usage.plan === 'free' && (
                         <a href="/dashboard/billing" style={{
                             fontSize: 12, padding: '6px 12px', borderRadius: 8, fontWeight: 600,
-                            background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)',
-                            color: '#818cf8', textDecoration: 'none',
+                            background: 'rgba(212, 162, 74,0.15)', border: '1px solid rgba(212, 162, 74,0.3)',
+                            color: '#d4a24a', textDecoration: 'none',
                         }}>Compare Plans →</a>
                     )}
                 </div>
@@ -217,7 +218,7 @@ export default function DashboardPage() {
                                         color: PRIORITY_COLORS[sug.priority], cursor: 'pointer', whiteSpace: 'nowrap',
                                     }}
                                 >
-                                    {scaling === sug.actionType ? '⏳ Applying...' : sug.action}
+                                    {scaling === sug.actionType ? 'Applying...' : sug.action}
                                 </button>
                             )}
                         </div>
@@ -228,10 +229,10 @@ export default function DashboardPage() {
             {/* Stat cards */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 18 }}>
                 {[
-                    { label: 'Total Deployments', value: stats?.totalDeployments ?? '—', icon: '🚀', color: '#818cf8' },
-                    { label: 'Active Agents', value: stats ? `${stats.activeAgents || stats.totalAgents || 5}` : '5', icon: '🤖', color: '#34d399' },
-                    { label: 'Success Rate', value: `${stats?.successRate ?? 95}%`, icon: '✅', color: '#34d399' },
-                    { label: 'Est. Monthly Cost', value: usage ? `$${usage.estimatedCost}` : '—', icon: '💰', color: '#fbbf24' },
+                    { label: 'Total Deployments', value: stats?.totalDeployments ?? '—', icon: <Icon name="rocket" />, color: '#d4a24a' },
+                    { label: 'Active Agents', value: stats ? `${stats.activeAgents || stats.totalAgents || 5}` : '5', icon: <Icon name="agent" />, color: '#68b88a' },
+                    { label: 'Success Rate', value: stats?.successRate == null ? '—' : `${stats.successRate}%`, icon: <Icon name="ok" />, color: '#68b88a' },
+                    { label: 'Est. Monthly Cost', value: usage ? `$${usage.estimatedCost}` : '—', icon: <Icon name="cost" />, color: '#d9a441' },
                 ].map(card => (
                     <div key={card.label} className="glass-card" style={{ padding: '16px 18px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -251,15 +252,15 @@ export default function DashboardPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
                 {/* System metrics */}
                 <div className="glass-card" style={{ padding: 20 }}>
-                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>📊 System Metrics</h3>
+                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}><Icon name="chart" /> System Metrics</h3>
                     {metrics ? (
                         <>
-                            <MetricBar label="CPU Usage" value={metrics.cpuPercent} color="#818cf8" />
-                            <MetricBar label="Memory Usage" value={metrics.memPercent} color="#34d399" />
-                            <MetricBar label="Error Rate" value={metrics.errorRate} unit="%" color="#34d399" warning={3} critical={8} />
+                            <MetricBar label="CPU Usage" value={metrics.cpuPercent} color="#d4a24a" />
+                            <MetricBar label="Memory Usage" value={metrics.memPercent} color="#68b88a" />
+                            <MetricBar label="Error Rate" value={metrics.errorRate} unit="%" color="#68b88a" warning={3} critical={8} />
                             <div style={{ display: 'flex', gap: 16, marginTop: 12, fontSize: 12, color: 'var(--text-secondary)' }}>
-                                <span>⚡ {Math.round(metrics.reqPerSec)} req/s</span>
-                                <span>🔗 {metrics.activeConns} conns</span>
+                                <span><Icon name="zap" /> {Math.round(metrics.reqPerSec)} req/s</span>
+                                <span><Icon name="link" /> {metrics.activeConns} conns</span>
                             </div>
                         </>
                     ) : (
@@ -269,31 +270,31 @@ export default function DashboardPage() {
 
                 {/* Usage limits */}
                 <div className="glass-card" style={{ padding: 20 }}>
-                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>📈 Usage Limits</h3>
+                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}><Icon name="chart" /> Usage Limits</h3>
                     {usage ? (
                         <>
                             <MetricBar
                                 label={`Deploy (${usage.usage.deploys.used}/${usage.usage.deploys.limit === -1 ? '∞' : usage.usage.deploys.limit})`}
                                 value={usage.usage.deploys.pct}
-                                color="#818cf8"
+                                color="#d4a24a"
                             />
                             <MetricBar
                                 label={`Agent Runs (${usage.usage.agentRuns.used}/${usage.usage.agentRuns.limit === -1 ? '∞' : usage.usage.agentRuns.limit})`}
                                 value={usage.usage.agentRuns.pct}
-                                color="#34d399"
+                                color="#68b88a"
                             />
                             <MetricBar
                                 label={`Storage (${usage.usage.storage.used} GB / ${usage.usage.storage.limit === -1 ? '∞' : usage.usage.storage.limit} GB)`}
                                 value={usage.usage.storage.pct}
-                                color="#fbbf24"
+                                color="#d9a441"
                             />
                             {usage.plan === 'free' && (
                                 <div style={{
                                     marginTop: 14, padding: '8px 12px', borderRadius: 8, fontSize: 12,
-                                    background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.2)',
-                                    color: '#34d399',
+                                    background: 'rgba(104, 184, 138,0.08)', border: '1px solid rgba(104, 184, 138,0.2)',
+                                    color: '#68b88a',
                                 }}>
-                                    🆓 Start free with AWS Free Tier → <a href="/dashboard/finops" style={{ color: '#34d399', fontWeight: 600 }}>Details</a>
+                                     Start free with AWS Free Tier → <a href="/dashboard/finops" style={{ color: '#68b88a', fontWeight: 600 }}>Details</a>
                                 </div>
                             )}
                         </>
@@ -307,9 +308,9 @@ export default function DashboardPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 {/* Suggestions */}
                 <div className="glass-card" style={{ padding: 20 }}>
-                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 14 }}>💡 Recommendations</h3>
+                    <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 14 }}><Icon name="idea" /> Recommendations</h3>
                     {otherSuggestions.length === 0 && criticalSuggestions.length === 0 ? (
-                        <div style={{ color: '#34d399', fontSize: 13 }}>✅ All metrics are within normal range!</div>
+                        <div style={{ color: '#68b88a', fontSize: 13 }}><Icon name="ok" /> All metrics are within normal range!</div>
                     ) : otherSuggestions.length === 0 ? (
                         <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Critical suggestions are shown above.</div>
                     ) : (
@@ -330,8 +331,8 @@ export default function DashboardPage() {
                 {/* Recent deployments */}
                 <div className="glass-card" style={{ padding: 20 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                        <h3 style={{ fontSize: 14, fontWeight: 600 }}>🚀 Recent Deployments</h3>
-                        <Link href="/dashboard/deployments" style={{ fontSize: 11, color: '#818cf8', textDecoration: 'none', fontWeight: 600 }}>
+                        <h3 style={{ fontSize: 14, fontWeight: 600 }}><Icon name="rocket" /> Recent Deployments</h3>
+                        <Link href="/dashboard/deployments" style={{ fontSize: 11, color: '#d4a24a', textDecoration: 'none', fontWeight: 600 }}>
                             View All →
                         </Link>
                     </div>
@@ -348,30 +349,30 @@ export default function DashboardPage() {
                                     <Link 
                                         href={`/dashboard/preview/${d.id}`}
                                         style={{
-                                            fontSize: 10, color: '#34d399', textDecoration: 'none',
-                                            background: 'rgba(52,211,153,0.1)', padding: '2px 7px', borderRadius: 4,
-                                            fontWeight: 700, border: '1px solid rgba(52,211,153,0.25)'
+                                            fontSize: 10, color: '#68b88a', textDecoration: 'none',
+                                            background: 'rgba(104, 184, 138,0.1)', padding: '2px 7px', borderRadius: 4,
+                                            fontWeight: 700, border: '1px solid rgba(104, 184, 138,0.25)'
                                         }}
                                     >
-                                        🌐 Live Preview
+                                        <Icon name="globe" /> Live Preview
                                     </Link>
                                     <Link 
                                         href={`/dashboard/preview/${d.id}?tab=artifacts`}
                                         style={{
-                                            fontSize: 10, color: '#fbbf24', textDecoration: 'none',
-                                            background: 'rgba(251,191,36,0.12)', padding: '2px 7px', borderRadius: 4,
-                                            fontWeight: 700, border: '1px solid rgba(251,191,36,0.3)'
+                                            fontSize: 10, color: '#d9a441', textDecoration: 'none',
+                                            background: 'rgba(217, 164, 65,0.12)', padding: '2px 7px', borderRadius: 4,
+                                            fontWeight: 700, border: '1px solid rgba(217, 164, 65,0.3)'
                                         }}
                                     >
-                                        📦 IaC & Plan Diff
+                                        <Icon name="package" /> IaC & Plan Diff
                                     </Link>
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{d.deployId} · {d.region}</div>
                             </div>
                             <span style={{
                                 fontSize: 11, padding: '2px 8px', borderRadius: 6, fontWeight: 600,
-                                background: d.status === 'success' ? 'rgba(52,211,153,0.1)' : d.status === 'running' ? 'rgba(129,140,248,0.1)' : 'rgba(248,113,113,0.1)',
-                                color: d.status === 'success' ? '#34d399' : d.status === 'running' ? '#818cf8' : '#f87171',
+                                background: d.status === 'success' ? 'rgba(104, 184, 138,0.1)' : d.status === 'running' ? 'rgba(212, 162, 74,0.1)' : 'rgba(224, 108, 94,0.1)',
+                                color: d.status === 'success' ? '#68b88a' : d.status === 'running' ? '#d4a24a' : '#e06c5e',
                             }}>{d.status}</span>
                         </div>
                     ))}
@@ -385,7 +386,7 @@ export default function DashboardPage() {
                     background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }} onClick={e => e.target === e.currentTarget && setShowDeploy(false)}>
                     <div className="glass-card" style={{ padding: 28, width: 440, maxWidth: '90vw' }}>
-                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}>🚀 New Deployment</h3>
+                        <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}><Icon name="rocket" /> New Deployment</h3>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div>
                                 <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 5 }}>Project Name</label>
@@ -398,18 +399,18 @@ export default function DashboardPage() {
                                     onClick={() => setDeployForm({ ...deployForm, sourceType: 'github' })}
                                     style={{
                                         flex: 1, padding: '6px 0', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                        background: deployForm.sourceType === 'github' ? 'rgba(129,140,248,0.2)' : 'transparent',
-                                        color: deployForm.sourceType === 'github' ? '#818cf8' : 'var(--text-secondary)',
+                                        background: deployForm.sourceType === 'github' ? 'rgba(212, 162, 74,0.2)' : 'transparent',
+                                        color: deployForm.sourceType === 'github' ? '#d4a24a' : 'var(--text-secondary)',
                                     }}
-                                >📦 GitHub Repo</button>
+                                ><Icon name="package" /> GitHub Repo</button>
                                 <button
                                     onClick={() => setDeployForm({ ...deployForm, sourceType: 'upload' })}
                                     style={{
                                         flex: 1, padding: '6px 0', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                                        background: deployForm.sourceType === 'upload' ? 'rgba(129,140,248,0.2)' : 'transparent',
-                                        color: deployForm.sourceType === 'upload' ? '#818cf8' : 'var(--text-secondary)',
+                                        background: deployForm.sourceType === 'upload' ? 'rgba(212, 162, 74,0.2)' : 'transparent',
+                                        color: deployForm.sourceType === 'upload' ? '#d4a24a' : 'var(--text-secondary)',
                                     }}
-                                >📁 Upload Code</button>
+                                ><Icon name="folder" /> Upload Code</button>
                             </div>
 
                             {deployForm.sourceType === 'github' ? (
@@ -435,12 +436,12 @@ export default function DashboardPage() {
                                             }
                                         }}
                                     >
-                                        <span style={{ fontSize: 24 }}>☁️</span>
+                                        <span style={{ fontSize: 24 }}></span>
                                         <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
                                             {deployForm.file ? (
-                                                <span style={{ color: '#00ff88', fontWeight: 600 }}>{deployForm.file.name}</span>
+                                                <span style={{ color: '#68b88a', fontWeight: 600 }}>{deployForm.file.name}</span>
                                             ) : (
-                                                <>Drag & Drop or <span style={{ color: '#818cf8' }}>Click to Browse</span></>
+                                                <>Drag & Drop or <span style={{ color: '#d4a24a' }}>Click to Browse</span></>
                                             )}
                                         </div>
                                         <input
@@ -460,21 +461,21 @@ export default function DashboardPage() {
                                 <div>
                                     <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 5 }}>Cloud Provider & Region</label>
                                     <select className="input-field" value={deployForm.region} onChange={e => setDeployForm({ ...deployForm, region: e.target.value })}>
-                                        <optgroup label="☁️ Amazon Web Services (AWS)">
+                                        <optgroup label="Amazon Web Services (AWS)">
                                             <option value="aws:us-east-1">AWS — US East (N. Virginia)</option>
                                             <option value="aws:eu-west-1">AWS — EU West (Ireland)</option>
                                             <option value="aws:ap-southeast-1">AWS — Asia Pacific (Singapore)</option>
                                             <option value="us-east-1">AWS — Default (us-east-1)</option>
                                         </optgroup>
-                                        <optgroup label="🌐 Google Cloud Platform (GCP)">
+                                        <optgroup label="Google Cloud Platform (GCP)">
                                             <option value="gcp:us-central1">GCP — Iowa (us-central1)</option>
                                             <option value="gcp:europe-west1">GCP — Belgium (europe-west1)</option>
                                         </optgroup>
-                                        <optgroup label="🔷 Microsoft Azure">
+                                        <optgroup label="Microsoft Azure">
                                             <option value="azure:eastus">Azure — East US (eastus)</option>
                                             <option value="azure:westeurope">Azure — West Europe (westeurope)</option>
                                         </optgroup>
-                                        <optgroup label="☸️ Kubernetes (Cloud-Agnostic)">
+                                        <optgroup label="Kubernetes (Cloud-Agnostic)">
                                             <option value="k8s:cluster-default">Kubernetes — Production Cluster</option>
                                         </optgroup>
                                     </select>
@@ -494,7 +495,7 @@ export default function DashboardPage() {
                             </div>
                             <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
                                 <button className="btn-primary" onClick={handleDeploy} disabled={deploying || !deployForm.projectName} style={{ flex: 1, justifyContent: 'center' }}>
-                                    {deploying ? '⏳ Deploying...' : '🚀 Deploy Project'}
+                                    {deploying ? 'Deploying...' : 'Deploy Project'}
                                 </button>
                                 <button onClick={() => setShowDeploy(false)} style={{
                                     padding: '10px 16px', borderRadius: 8, background: 'none', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', cursor: 'pointer',

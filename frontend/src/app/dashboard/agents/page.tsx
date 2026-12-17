@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
+import { Icon, Glyph } from '@/components/Icon';
 import { api } from '@/lib/api';
 
-const STEP_ICONS: Record<string, string> = { reason: '🤔', act: '🔧', observe: '👁' };
-const STEP_COLORS: Record<string, string> = { reason: '#818cf8', act: '#fbbf24', observe: '#34d399' };
+const STEP_ICONS: Record<string, React.ReactNode> = { reason: <Icon name="brain" />, act: <Icon name="wrench" />, observe: <Icon name="eye" /> };
+const STEP_COLORS: Record<string, string> = { reason: '#d4a24a', act: '#d9a441', observe: '#68b88a' };
 const STEP_LABELS: Record<string, string> = { reason: 'REASON', act: 'ACT', observe: 'OBSERVE' };
 
 // Backend returns `capabilities` array; UI expects tool objects with `.name`
@@ -61,7 +62,7 @@ export default function AgentsPage() {
                 role: byoaRole.trim(),
                 description: byoaDesc.trim(),
                 emoji: '🧩',
-                color: '#c084fc',
+                color: '#8fa3b8',
                 capabilities: caps.length ? caps : ['custom-runbook', 'repo-audit'],
                 mcpServers: mcps.length ? mcps : ['byoa-mcp-server'],
                 customPrompt: byoaPrompt.trim() || undefined,
@@ -298,29 +299,29 @@ export default function AgentsPage() {
                         onClick={() => setShowByoaModal(v => !v)}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(192,132,252,0.15)', border: '1px solid rgba(192,132,252,0.35)', color: '#c084fc',
+                            background: 'rgba(192,132,252,0.15)', border: '1px solid rgba(192,132,252,0.35)', color: '#8fa3b8',
                         }}
                     >
-                        🧩 BYOA & Air-Gapped Runtime
+                        <Icon name="puzzle" /> BYOA & Air-Gapped Runtime
                     </button>
                     <button
                         onClick={() => setShowToolsModal(v => !v)}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(251,191,36,0.14)', border: '1px solid rgba(251,191,36,0.35)', color: '#fbbf24',
+                            background: 'rgba(217, 164, 65,0.14)', border: '1px solid rgba(217, 164, 65,0.35)', color: '#d9a441',
                         }}
                     >
-                        🛡️ Tool Guardrails ({toolCatalog.length || 8})
+                        Tool Guardrails ({toolCatalog.length || 8})
                     </button>
                     <button
                         onClick={handleRunBenchmark}
                         disabled={runningBenchmark}
                         style={{
                             padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.35)', color: '#34d399',
+                            background: 'rgba(104, 184, 138,0.15)', border: '1px solid rgba(104, 184, 138,0.35)', color: '#68b88a',
                         }}
                     >
-                        {runningBenchmark ? '⏳ Running 10-Stack Benchmark...' : '🧪 Run 10-Stack Benchmark Suite'}
+                        {runningBenchmark ? 'Running 10-Stack Benchmark...' : 'Run 10-Stack Benchmark Suite'}
                     </button>
                 </div>
             </div>
@@ -329,14 +330,14 @@ export default function AgentsPage() {
             {showByoaModal && (
                 <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(192,132,252,0.35)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#c084fc' }}>
-                            🧩 Bring Your Own Agent (BYOA) & Air-Gapped / On-Prem Runtime Profile
+                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#8fa3b8' }}>
+                            <Icon name="puzzle" /> Bring Your Own Agent (BYOA) & Air-Gapped / On-Prem Runtime Profile
                         </h3>
                         <button onClick={() => setShowByoaModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>✕ Close</button>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                         <form onSubmit={handleRegisterByoa} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                            <div style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>Register Custom Agent in Isolated Namespace</div>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: '#ece9e2' }}>Register Custom Agent in Isolated Namespace</div>
                             <input
                                 value={byoaName}
                                 onChange={e => setByoaName(e.target.value)}
@@ -387,19 +388,19 @@ export default function AgentsPage() {
                                 disabled={registeringByoa}
                                 style={{
                                     padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                    background: 'linear-gradient(135deg, #c084fc, #818cf8)', color: '#0f172a', border: 'none',
+                                    background: '#d4a24a', color: '#1a1d21', border: 'none',
                                 }}
                             >
-                                {registeringByoa ? '⏳ Provisioning Namespace...' : '➕ Deploy Custom BYOA Agent'}
+                                {registeringByoa ? 'Provisioning Namespace...' : '➕ Deploy Custom BYOA Agent'}
                             </button>
                         </form>
                         <div style={{ padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.65)', border: '1px solid rgba(255,255,255,0.06)', fontSize: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <div style={{ fontSize: 12, fontWeight: 700, color: '#38bdf8' }}>🔒 Air-Gapped / On-Premises Configuration (Z2)</div>
-                            <div><strong>Mode:</strong> <code style={{ color: '#34d399' }}>{runtimeProfile?.mode || 'hybrid-cloud-control-plane'}</code></div>
-                            <div><strong>Local LLM (Ollama):</strong> <code style={{ color: '#cbd5e1' }}>{runtimeProfile?.llmProviders?.ollamaLocal || 'http://localhost:11434'}</code></div>
-                            <div><strong>Private Harbor Registry:</strong> <code style={{ color: '#cbd5e1' }}>{runtimeProfile?.registries?.harborOnPrem || 'harbor.internal.corp/orbitron'}</code></div>
-                            <div><strong>OpenTofu Provider Mirror:</strong> <code style={{ color: '#cbd5e1' }}>{runtimeProfile?.registries?.openTofuProviderMirror || 'https://mirror.internal.corp/opentofu'}</code></div>
-                            <div><strong>Namespace Isolation:</strong> <code style={{ color: '#fbbf24' }}>{runtimeProfile?.kagentRuntime?.namespaceIsolation || 'tenant-<orgId> NetworkPolicy enforced'}</code></div>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: '#8fa3b8' }}><Icon name="lock" /> Air-Gapped / On-Premises Configuration (Z2)</div>
+                            <div><strong>Mode:</strong> <code style={{ color: '#68b88a' }}>{runtimeProfile?.mode || 'hybrid-cloud-control-plane'}</code></div>
+                            <div><strong>Local LLM (Ollama):</strong> <code style={{ color: '#c5c9ce' }}>{runtimeProfile?.llmProviders?.ollamaLocal || 'http://localhost:11434'}</code></div>
+                            <div><strong>Private Harbor Registry:</strong> <code style={{ color: '#c5c9ce' }}>{runtimeProfile?.registries?.harborOnPrem || 'harbor.internal.corp/orbitron'}</code></div>
+                            <div><strong>OpenTofu Provider Mirror:</strong> <code style={{ color: '#c5c9ce' }}>{runtimeProfile?.registries?.openTofuProviderMirror || 'https://mirror.internal.corp/opentofu'}</code></div>
+                            <div><strong>Namespace Isolation:</strong> <code style={{ color: '#d9a441' }}>{runtimeProfile?.kagentRuntime?.namespaceIsolation || 'tenant-<orgId> NetworkPolicy enforced'}</code></div>
                         </div>
                     </div>
                 </div>
@@ -407,10 +408,10 @@ export default function AgentsPage() {
 
             {/* Deterministic Tool Guardrail Catalog */}
             {showToolsModal && toolCatalog.length > 0 && (
-                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(251,191,36,0.3)' }}>
+                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(217, 164, 65,0.3)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24' }}>
-                            🛡️ Deterministic Agent Tool Catalog & Production Guardrail Policy
+                        <h3 style={{ fontSize: 14, fontWeight: 700, color: '#d9a441' }}>
+                            Deterministic Agent Tool Catalog & Production Guardrail Policy
                         </h3>
                         <button onClick={() => setShowToolsModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 12 }}>✕ Close</button>
                     </div>
@@ -420,20 +421,20 @@ export default function AgentsPage() {
                             return (
                                 <div key={toolName} style={{
                                     padding: 12, borderRadius: 8, background: 'rgba(15,23,42,0.6)',
-                                    border: `1px solid ${tool.requiresApprovalInProd ? 'rgba(248,113,113,0.3)' : 'rgba(52,211,153,0.2)'}`,
+                                    border: `1px solid ${tool.requiresApprovalInProd ? 'rgba(224, 108, 94,0.3)' : 'rgba(104, 184, 138,0.2)'}`,
                                 }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                        <code style={{ fontSize: 12, fontWeight: 700, color: '#818cf8' }}>{toolName}</code>
+                                        <code style={{ fontSize: 12, fontWeight: 700, color: '#d4a24a' }}>{toolName}</code>
                                         <span style={{
                                             fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
-                                            background: tool.requiresApprovalInProd ? 'rgba(248,113,113,0.15)' : 'rgba(52,211,153,0.15)',
-                                            color: tool.requiresApprovalInProd ? '#f87171' : '#34d399',
+                                            background: tool.requiresApprovalInProd ? 'rgba(224, 108, 94,0.15)' : 'rgba(104, 184, 138,0.15)',
+                                            color: tool.requiresApprovalInProd ? '#e06c5e' : '#68b88a',
                                         }}>
-                                            {tool.requiresApprovalInProd ? '🔒 HITL Approval' : '✓ Auto-Allowed'}
+                                            {tool.requiresApprovalInProd ? 'HITL Approval' : '✓ Auto-Allowed'}
                                         </span>
                                     </div>
                                     <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>{tool.description}</div>
-                                    <div style={{ fontSize: 10, color: '#94a3b8' }}>
+                                    <div style={{ fontSize: 10, color: '#a2a9b1' }}>
                                         Allowed Agents: <strong>{(tool.allowedAgents || []).join(', ')}</strong>
                                     </div>
                                 </div>
@@ -445,11 +446,11 @@ export default function AgentsPage() {
 
             {/* 10-Stack Multi-Cloud Benchmark Results */}
             {benchmarkData && (
-                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(52,211,153,0.3)' }}>
+                <div className="glass-card" style={{ padding: 18, marginBottom: 18, border: '1px solid rgba(104, 184, 138,0.3)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                         <div>
-                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
-                                🧪 10-Stack Multi-Cloud Evaluation Benchmark — {benchmarkData.passedCount ?? benchmarkData.passed ?? 0}/{benchmarkData.totalArchetypes ?? benchmarkData.totalStacks ?? 10} Passed ({benchmarkData.passRatePercent ?? benchmarkData.passRatePct ?? 100}%)
+                            <h3 style={{ fontSize: 14, fontWeight: 700, color: '#68b88a' }}>
+                                 10-Stack Multi-Cloud Evaluation Benchmark — {benchmarkData.passedCount ?? benchmarkData.passed ?? 0}/{benchmarkData.totalArchetypes ?? benchmarkData.totalStacks ?? 10} Passed ({benchmarkData.passRatePercent ?? benchmarkData.passRatePct ?? 100}%)
                             </h3>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                                 End-to-end verification across Repo Analysis → OpenTofu Plan Diff → Checkov Security Gate → Infracost Multi-Cloud Gate
@@ -474,17 +475,17 @@ export default function AgentsPage() {
                                     <tr key={r.id || r.stack} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
                                         <td style={{ padding: '8px 10px', fontWeight: 600 }}>
                                             <div>{r.name || r.stack}</div>
-                                            {r.framework && <div style={{ fontSize: 10, color: '#94a3b8' }}>{r.stack} · {r.framework}</div>}
+                                            {r.framework && <div style={{ fontSize: 10, color: '#a2a9b1' }}>{r.stack} · {r.framework}</div>}
                                         </td>
-                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#818cf8' }}>{r.provider?.toUpperCase()}</td>
-                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#34d399' }}>+{r.resourcesPlanned ?? r.planResourcesAdded ?? 0} resources</td>
+                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#d4a24a' }}>{r.provider?.toUpperCase()}</td>
+                                        <td style={{ padding: '8px 10px', fontFamily: 'JetBrains Mono, monospace', color: '#68b88a' }}>+{r.resourcesPlanned ?? r.planResourcesAdded ?? 0} resources</td>
                                         <td style={{ padding: '8px 10px' }}>{r.securityScore}%</td>
-                                        <td style={{ padding: '8px 10px', color: '#fbbf24', fontWeight: 600 }}>${r.estimatedMonthlyUsd}/mo</td>
+                                        <td style={{ padding: '8px 10px', color: '#d9a441', fontWeight: 600 }}>${r.estimatedMonthlyUsd}/mo</td>
                                         <td style={{ padding: '8px 10px' }}>
                                             <span style={{
                                                 padding: '2px 8px', borderRadius: 10, fontSize: 10, fontWeight: 700,
-                                                background: r.passed ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.15)',
-                                                color: r.passed ? '#34d399' : '#f87171',
+                                                background: r.passed ? 'rgba(104, 184, 138,0.15)' : 'rgba(224, 108, 94,0.15)',
+                                                color: r.passed ? '#68b88a' : '#e06c5e',
                                             }}>
                                                 {r.passed ? '✓ PASS' : '✕ FAIL'}
                                             </span>
@@ -516,35 +517,35 @@ export default function AgentsPage() {
                                     background: agent.color + '20', border: `1.5px solid ${agent.color}40`,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                     fontSize: 18,
-                                }}>{agent.emoji || agent.letter}</div>
+                                }}><Glyph value={agent.emoji} fallback={agent.letter} /></div>
                                 <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div style={{ fontSize: 13, fontWeight: 600, color: selected?.id === agent.id ? agent.color : '#e2e8f0' }}>
+                                    <div style={{ fontSize: 13, fontWeight: 600, color: selected?.id === agent.id ? agent.color : '#ece9e2' }}>
                                         {agent.name}
                                     </div>
                                     <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{agent.role}</div>
                                 </div>
                                 <div style={{
                                     width: 8, height: 8, borderRadius: '50%',
-                                    background: agent.status === 'working' ? '#818cf8' : agent.status === 'error' ? '#f87171' : '#334155',
-                                    boxShadow: agent.status === 'working' ? `0 0 6px #818cf8` : undefined,
+                                    background: agent.status === 'working' ? '#d4a24a' : agent.status === 'error' ? '#e06c5e' : '#3b424a',
+                                    boxShadow: agent.status === 'working' ? `0 0 6px #d4a24a` : undefined,
                                     animation: agent.status === 'working' ? 'pulse 1.5s infinite' : undefined,
                                 }} />
                             </div>
                             <div style={{ display: 'flex', gap: 8, marginTop: 8, fontSize: 11, color: 'var(--text-secondary)', alignItems: 'center' }}>
-                                <span>🔧 {getTools(agent).length} tools</span>
-                                <span>📊 {agent.stats?.totalRuns || 0} runs</span>
-                                <span style={{ color: '#34d399' }}>✓ {agent.stats?.successRate ?? 100}%</span>
+                                <span><Icon name="wrench" /> {getTools(agent).length} tools</span>
+                                <span><Icon name="chart" /> {agent.stats?.totalRuns || 0} runs</span>
+                                {agent.stats?.totalRuns ? <span style={{ color: '#68b88a' }}>✓ {agent.stats.successRate}%</span> : <span style={{ color: 'var(--text-muted)' }}>no runs yet</span>}
                                 {agent.id?.startsWith('custom-') && (
                                     <button
                                         onClick={(e) => handleDeleteByoa(e, agent.id)}
                                         title="Remove custom BYOA agent"
                                         style={{
-                                            marginLeft: 'auto', background: 'rgba(248,113,113,0.12)',
-                                            border: '1px solid rgba(248,113,113,0.3)', color: '#f87171',
+                                            marginLeft: 'auto', background: 'rgba(224, 108, 94,0.12)',
+                                            border: '1px solid rgba(224, 108, 94,0.3)', color: '#e06c5e',
                                             borderRadius: 5, padding: '1px 6px', fontSize: 10, cursor: 'pointer',
                                         }}
                                     >
-                                        🗑️
+                                        
                                     </button>
                                 )}
                             </div>
@@ -555,7 +556,7 @@ export default function AgentsPage() {
                 {/* Right: Agent detail + ReAct chain */}
                 {!selected ? (
                     <div className="glass-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
-                        <span style={{ fontSize: 40 }}>🤖</span>
+                        <span style={{ fontSize: 40 }}><Icon name="agent" /></span>
                         <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Select an agent to view details and reasoning chain</p>
                     </div>
                 ) : (
@@ -567,14 +568,14 @@ export default function AgentsPage() {
                                     width: 52, height: 52, borderRadius: 14,
                                     background: selected.color + '20', border: `2px solid ${selected.color}40`,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26,
-                                }}>{selected.emoji}</div>
+                                }}><Glyph value={selected.emoji} /></div>
                                 <div style={{ flex: 1 }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                         <h2 style={{ fontSize: 17, fontWeight: 700, color: selected.color }}>{selected.name}</h2>
                                         <span style={{
                                             fontSize: 11, padding: '2px 9px', borderRadius: 6, fontWeight: 600,
-                                            background: selected.status === 'working' ? 'rgba(129,140,248,0.2)' : 'rgba(30,41,59,0.5)',
-                                            color: selected.status === 'working' ? '#818cf8' : 'var(--text-secondary)',
+                                            background: selected.status === 'working' ? 'rgba(212, 162, 74,0.2)' : 'rgba(30,41,59,0.5)',
+                                            color: selected.status === 'working' ? '#d4a24a' : 'var(--text-secondary)',
                                         }}>{selected.status}</span>
                                     </div>
                                     <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
@@ -588,8 +589,8 @@ export default function AgentsPage() {
                                 {selected.mcpServers?.map((s: string) => (
                                     <span key={s} style={{
                                         fontSize: 10, padding: '2px 7px', borderRadius: 5,
-                                        background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.2)',
-                                        color: '#818cf8', fontFamily: 'monospace',
+                                        background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.2)',
+                                        color: '#d4a24a', fontFamily: 'monospace',
                                     }}>{s}</span>
                                 ))}
                             </div>
@@ -601,9 +602,9 @@ export default function AgentsPage() {
                                     {getTools(selected).map((t) => (
                                         <span key={t.name} style={{
                                             fontSize: 11, padding: '3px 9px', borderRadius: 6,
-                                            background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.2)',
-                                            color: '#fbbf24',
-                                        }}>🔧 {t.name}</span>
+                                            background: 'rgba(217, 164, 65,0.08)', border: '1px solid rgba(217, 164, 65,0.2)',
+                                            color: '#d9a441',
+                                        }}><Icon name="wrench" /> {t.name}</span>
                                     ))}
                                 </div>
                             </div>
@@ -617,10 +618,10 @@ export default function AgentsPage() {
                                         value={targetDeploymentId}
                                         onChange={e => setTargetDeploymentId(e.target.value)}
                                     >
-                                        <option value="">🌐 Fleet-wide (no target deploy)</option>
+                                        <option value=""><Icon name="globe" /> Fleet-wide (no target deploy)</option>
                                         {deployments.map((d: any) => (
                                             <option key={d.id} value={d.deployId}>
-                                                📦 {d.projectName} ({d.environment} · {d.region})
+                                                <Icon name="package" /> {d.projectName} ({d.environment} · {d.region})
                                             </option>
                                         ))}
                                     </select>
@@ -639,17 +640,17 @@ export default function AgentsPage() {
                                     disabled={triggering || selected.status === 'working'}
                                     style={{ whiteSpace: 'nowrap' }}
                                 >
-                                    {triggering || selected.status === 'working' ? '⏳ Running...' : '▶ Trigger'}
+                                    {triggering || selected.status === 'working' ? 'Running...' : '▶ Trigger'}
                                 </button>
                             </div>
 
                             {/* Direct Guardrail-Enforced Tool Runner */}
                             <div style={{
                                 padding: 12, borderRadius: 10, background: 'rgba(15,23,42,0.55)',
-                                border: '1px solid rgba(129,140,248,0.2)',
+                                border: '1px solid rgba(212, 162, 74,0.2)',
                             }}>
-                                <div style={{ fontSize: 11, fontWeight: 700, color: '#818cf8', marginBottom: 8 }}>
-                                    ⚡ Direct Guardrail-Enforced Tool Execution
+                                <div style={{ fontSize: 11, fontWeight: 700, color: '#d4a24a', marginBottom: 8 }}>
+                                    <Icon name="zap" /> Direct Guardrail-Enforced Tool Execution
                                 </div>
                                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                                     <select
@@ -677,7 +678,7 @@ export default function AgentsPage() {
                                         <option value="development">development</option>
                                     </select>
                                     {selectedToolName === 'cloud.destroy' && (
-                                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#fbbf24', cursor: 'pointer' }}>
+                                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#d9a441', cursor: 'pointer' }}>
                                             <input
                                                 type="checkbox"
                                                 checked={toolApprovedByHuman}
@@ -691,25 +692,25 @@ export default function AgentsPage() {
                                         disabled={invokingTool}
                                         style={{
                                             padding: '6px 12px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                                            background: 'rgba(52,211,153,0.16)', border: '1px solid rgba(52,211,153,0.35)', color: '#34d399',
+                                            background: 'rgba(104, 184, 138,0.16)', border: '1px solid rgba(104, 184, 138,0.35)', color: '#68b88a',
                                         }}
                                     >
-                                        {invokingTool ? '⏳ Executing...' : '▶ Run Tool'}
+                                        {invokingTool ? 'Executing...' : '▶ Run Tool'}
                                     </button>
                                 </div>
                                 {toolRunResult && (
                                     <div style={{
                                         marginTop: 10, padding: '8px 10px', borderRadius: 8, fontSize: 11,
-                                        background: toolRunResult.guardrail?.allowed ? 'rgba(52,211,153,0.08)' : 'rgba(248,113,113,0.1)',
-                                        border: `1px solid ${toolRunResult.guardrail?.allowed ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.35)'}`,
+                                        background: toolRunResult.guardrail?.allowed ? 'rgba(104, 184, 138,0.08)' : 'rgba(224, 108, 94,0.1)',
+                                        border: `1px solid ${toolRunResult.guardrail?.allowed ? 'rgba(104, 184, 138,0.3)' : 'rgba(224, 108, 94,0.35)'}`,
                                     }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontWeight: 700 }}>
-                                            <span style={{ color: toolRunResult.guardrail?.allowed ? '#34d399' : '#f87171' }}>
-                                                {toolRunResult.guardrail?.allowed ? '✅ GUARDRAIL ALLOWED' : '🛡️ GUARDRAIL BLOCKED'} — {toolRunResult.tool || selectedToolName}
+                                            <span style={{ color: toolRunResult.guardrail?.allowed ? '#68b88a' : '#e06c5e' }}>
+                                                {toolRunResult.guardrail?.allowed ? 'GUARDRAIL ALLOWED' : 'GUARDRAIL BLOCKED'} — {toolRunResult.tool || selectedToolName}
                                             </span>
-                                            {toolRunResult.durationMs && <span style={{ color: '#94a3b8' }}>{toolRunResult.durationMs}ms</span>}
+                                            {toolRunResult.durationMs && <span style={{ color: '#a2a9b1' }}>{toolRunResult.durationMs}ms</span>}
                                         </div>
-                                        <div style={{ color: '#cbd5e1', fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+                                        <div style={{ color: '#c5c9ce', fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
                                             {toolRunResult.output || toolRunResult.error}
                                         </div>
                                     </div>
@@ -721,7 +722,7 @@ export default function AgentsPage() {
                         <div className="glass-card" style={{ padding: 20, flex: 1 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                                 <h3 style={{ fontSize: 14, fontWeight: 600 }}>
-                                    🔍 Reasoning Chain {activeExec && <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>— {new Date(activeExec.createdAt).toLocaleString()}</span>}
+                                    <Icon name="search" /> Reasoning Chain {activeExec && <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>— {new Date(activeExec.createdAt).toLocaleString()}</span>}
                                 </h3>
                                 {executions.length > 0 && (
                                     <select
@@ -756,19 +757,19 @@ export default function AgentsPage() {
                                         return (
                                             <div key={step.id || i} style={{
                                                 padding: '12px 14px', borderRadius: 10,
-                                                background: (STEP_COLORS[step.type] || '#818cf8') + '08',
-                                                border: `1px solid ${(STEP_COLORS[step.type] || '#818cf8')}25`,
+                                                background: (STEP_COLORS[step.type] || '#d4a24a') + '08',
+                                                border: `1px solid ${(STEP_COLORS[step.type] || '#d4a24a')}25`,
                                                 animation: 'fadeIn 0.3s ease',
                                             }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                                                    <span style={{ fontSize: 14 }}>{STEP_ICONS[step.type] || '⚙️'}</span>
-                                                    <span style={{ fontSize: 11, fontWeight: 700, color: STEP_COLORS[step.type] || '#818cf8', letterSpacing: '0.08em' }}>
+                                                    <span style={{ fontSize: 14 }}>{STEP_ICONS[step.type] || ''}</span>
+                                                    <span style={{ fontSize: 11, fontWeight: 700, color: STEP_COLORS[step.type] || '#d4a24a', letterSpacing: '0.08em' }}>
                                                         {STEP_LABELS[step.type] || String(step.type || 'STEP').toUpperCase()}
                                                     </span>
                                                     {step.tool && (
                                                         <span style={{
                                                             fontSize: 10, padding: '1px 6px', borderRadius: 4,
-                                                            background: 'rgba(251,191,36,0.1)', color: '#fbbf24',
+                                                            background: 'rgba(217, 164, 65,0.1)', color: '#d9a441',
                                                             fontFamily: 'monospace',
                                                         }}>{step.tool}</span>
                                                     )}
@@ -777,25 +778,25 @@ export default function AgentsPage() {
                                                             title={matchedCall.guardrailReason}
                                                             style={{
                                                                 fontSize: 10, padding: '1px 6px', borderRadius: 4, fontWeight: 700,
-                                                                background: matchedCall.guardrailAllowed ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.18)',
-                                                                color: matchedCall.guardrailAllowed ? '#34d399' : '#f87171',
+                                                                background: matchedCall.guardrailAllowed ? 'rgba(104, 184, 138,0.15)' : 'rgba(224, 108, 94,0.18)',
+                                                                color: matchedCall.guardrailAllowed ? '#68b88a' : '#e06c5e',
                                                             }}
                                                         >
-                                                            {matchedCall.guardrailAllowed ? '🛡️ Allowed' : '⛔ Blocked'}
+                                                            {matchedCall.guardrailAllowed ? 'Allowed' : 'Blocked'}
                                                         </span>
                                                     )}
                                                     <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-secondary)' }}>
                                                         {step.durationMs ? `${step.durationMs}ms` : ''}
                                                     </span>
                                                 </div>
-                                                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.6 }}>
+                                                <div style={{ fontSize: 12, color: '#c5c9ce', lineHeight: 1.6 }}>
                                                     {step.content || step.tool}
                                                 </div>
                                                 {step.input && Object.keys(step.input).length > 0 && (
                                                     <div style={{
                                                         marginTop: 6, padding: '5px 8px', borderRadius: 6,
-                                                        background: 'rgba(99,102,241,0.08)', fontFamily: 'monospace',
-                                                        fontSize: 10, color: '#a5b4fc', overflowX: 'auto',
+                                                        background: 'rgba(212, 162, 74,0.08)', fontFamily: 'monospace',
+                                                        fontSize: 10, color: '#8fa3b8', overflowX: 'auto',
                                                     }}>
                                                         input: {JSON.stringify(step.input)}
                                                     </div>
@@ -804,7 +805,7 @@ export default function AgentsPage() {
                                                     <div style={{
                                                         marginTop: 6, padding: '6px 10px', borderRadius: 6,
                                                         background: 'rgba(15,23,42,0.6)', fontFamily: 'monospace',
-                                                        fontSize: 11, color: '#94a3b8', overflowX: 'auto',
+                                                        fontSize: 11, color: '#a2a9b1', overflowX: 'auto',
                                                     }}>
                                                         {step.output}
                                                     </div>
@@ -815,10 +816,10 @@ export default function AgentsPage() {
                                     {(triggering || selected.status === 'working') && liveSteps.length < 6 && (
                                         <div style={{
                                             padding: '12px 14px', borderRadius: 10,
-                                            background: 'rgba(129,140,248,0.06)',
-                                            border: '1px solid rgba(129,140,248,0.2)',
+                                            background: 'rgba(212, 162, 74,0.06)',
+                                            border: '1px solid rgba(212, 162, 74,0.2)',
                                             display: 'flex', alignItems: 'center', gap: 10, fontSize: 12,
-                                            color: '#818cf8',
+                                            color: '#d4a24a',
                                         }}>
                                             <span style={{ animation: 'spin 1s linear infinite' }}>⟳</span>
                                             Thinking...

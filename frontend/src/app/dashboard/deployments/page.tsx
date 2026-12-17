@@ -1,28 +1,29 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/Toast';
 import Link from 'next/link';
 
 const STATUS_COLORS: Record<string, string> = {
-    running: '#818cf8',
-    success: '#34d399',
-    completed: '#34d399',
-    failed: '#f87171',
-    blocked: '#fbbf24',
-    cancelled: '#94a3b8',
-    pending: '#a78bfa',
+    running: '#d4a24a',
+    success: '#68b88a',
+    completed: '#68b88a',
+    failed: '#e06c5e',
+    blocked: '#d9a441',
+    cancelled: '#a2a9b1',
+    pending: '#8fa3b8',
 };
 
 const STATUS_BG: Record<string, string> = {
-    running: 'rgba(129,140,248,0.08)',
-    success: 'rgba(52,211,153,0.08)',
-    completed: 'rgba(52,211,153,0.08)',
-    failed: 'rgba(248,113,113,0.08)',
-    blocked: 'rgba(251,191,36,0.08)',
-    cancelled: 'rgba(148,163,184,0.08)',
-    pending: 'rgba(167,139,250,0.08)',
+    running: 'rgba(212, 162, 74,0.08)',
+    success: 'rgba(104, 184, 138,0.08)',
+    completed: 'rgba(104, 184, 138,0.08)',
+    failed: 'rgba(224, 108, 94,0.08)',
+    blocked: 'rgba(217, 164, 65,0.08)',
+    cancelled: 'rgba(162, 169, 177,0.08)',
+    pending: 'rgba(143, 163, 184,0.08)',
 };
 
 export default function DeploymentsPage() {
@@ -115,12 +116,12 @@ export default function DeploymentsPage() {
         }
     };
 
-    const isBugrahan = usage?.deployLimit === -1;
+    const unlimited = usage?.deployLimit === -1;
 
     if (loading && deployments.length === 0) {
         return (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '200px' }}>
-                <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>⏳ Orchestrating Deployments Overview...</span>
+                <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}><Icon name="clock" /> Orchestrating Deployments Overview...</span>
             </div>
         );
     }
@@ -137,39 +138,17 @@ export default function DeploymentsPage() {
                 </div>
             </div>
 
-            {/* Admin/Quota Banner */}
+            {/* Monthly deployment allowance */}
             {usage && (
-                <div style={{
-                    padding: '16px 20px', borderRadius: 14, marginBottom: 24,
-                    background: isBugrahan
-                        ? 'linear-gradient(135deg, rgba(0,212,255,0.08), rgba(0,255,136,0.05))'
-                        : 'linear-gradient(135deg, rgba(129,140,248,0.06), transparent)',
-                    border: isBugrahan
-                        ? '1px solid rgba(0,212,255,0.25)'
-                        : '1px solid rgba(255,255,255,0.05)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16,
-                    boxShadow: isBugrahan ? '0 0 20px rgba(0,212,255,0.1)' : 'none',
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                        <span style={{ fontSize: 24 }}>{isBugrahan ? '👑' : '📊'}</span>
-                        <div>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: isBugrahan ? '#00d4ff' : 'var(--text-primary)' }}>
-                                {isBugrahan ? 'Buğrahan Sürücü - Unlimited Admin Mode' : 'Deployment Rights Quota'}
-                            </div>
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
-                                {isBugrahan 
-                                    ? 'You have unlimited deployment rights across all projects. Deploy as code at scale.'
-                                    : `You have consumed ${usage.deploysThisMonth} out of your ${usage.deployLimit} monthly deployments.`}
-                            </div>
+                <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                    <div>
+                        <div style={{ fontSize: 14, fontWeight: 600 }}>Deployments this month</div>
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+                            {unlimited ? 'Your plan has no deployment cap.' : `${Math.max(usage.deployLimit - usage.deploysThisMonth, 0)} left on your plan.`}
                         </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: 20, fontWeight: 800, color: isBugrahan ? '#00ff88' : 'var(--text-primary)' }}>
-                            {isBugrahan ? '∞' : `${usage.deploysThisMonth} / ${usage.deployLimit}`}
-                        </div>
-                        <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>
-                            {isBugrahan ? 'Deployments Remaining' : 'Monthly Allowance'}
-                        </div>
+                    <div className="mono" style={{ fontSize: 20, fontWeight: 600 }}>
+                        {unlimited ? `${usage.deploysThisMonth}` : `${usage.deploysThisMonth} / ${usage.deployLimit}`}
                     </div>
                 </div>
             )}
@@ -178,7 +157,7 @@ export default function DeploymentsPage() {
             <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
                 {deployments.length === 0 ? (
                     <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                        <span style={{ fontSize: 28, display: 'block', marginBottom: 12 }}>🚀</span>
+                        <span style={{ fontSize: 28, display: 'block', marginBottom: 12 }}><Icon name="rocket" /></span>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>No Deployments Yet</div>
                         <div style={{ fontSize: 12, marginTop: 4 }}>Trigger your first autonomous deployment from the Dashboard!</div>
                     </div>
@@ -207,7 +186,7 @@ export default function DeploymentsPage() {
 
                                     return (
                                         <tr key={dep.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', transition: 'background 0.2s' }} className="table-row-hover">
-                                            <td style={{ padding: '16px 20px', fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', color: '#818cf8' }}>
+                                            <td style={{ padding: '16px 20px', fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', color: '#d4a24a' }}>
                                                 {dep.deployId}
                                             </td>
                                             <td style={{ padding: '16px 20px', fontWeight: 600 }}>
@@ -215,7 +194,7 @@ export default function DeploymentsPage() {
                                             </td>
                                             <td style={{ padding: '16px 20px' }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <span style={{ fontSize: 14 }}>{dep.githubBranch === 'upload' ? '📁' : '🐙'}</span>
+                                                    <span style={{ fontSize: 14 }}>{dep.githubBranch === 'upload' ? <Icon name="folder" /> : <Icon name="branch" />}</span>
                                                     <span style={{ 
                                                         color: 'var(--text-secondary)', 
                                                         fontSize: 12, 
@@ -240,7 +219,7 @@ export default function DeploymentsPage() {
                                                             title={`${stage.label}: ${stage.status}`}
                                                             style={{
                                                                 width: 8, height: 8, borderRadius: '50%',
-                                                                background: STATUS_COLORS[stage.status] || '#94a3b8',
+                                                                background: STATUS_COLORS[stage.status] || '#a2a9b1',
                                                                 boxShadow: stage.status === 'running' ? `0 0 8px ${STATUS_COLORS.running}` : 'none',
                                                             }}
                                                         />
@@ -253,15 +232,15 @@ export default function DeploymentsPage() {
                                             <td style={{ padding: '16px 20px' }}>
                                                 <span style={{
                                                     padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
-                                                    color: STATUS_COLORS[dep.status] || '#94a3b8',
-                                                    background: STATUS_BG[dep.status] || 'rgba(148,163,184,0.08)',
+                                                    color: STATUS_COLORS[dep.status] || '#a2a9b1',
+                                                    background: STATUS_BG[dep.status] || 'rgba(162, 169, 177,0.08)',
                                                     border: `1px solid ${STATUS_COLORS[dep.status]}20`,
                                                     textTransform: 'capitalize',
                                                     display: 'inline-flex', alignItems: 'center', gap: 6
                                                 }}>
                                                     {dep.status === 'running' && (
                                                         <span style={{
-                                                            width: 6, height: 6, borderRadius: '50%', background: '#818cf8',
+                                                            width: 6, height: 6, borderRadius: '50%', background: '#d4a24a',
                                                             animation: 'pulse 1.5s infinite'
                                                         }} />
                                                     )}
@@ -274,39 +253,39 @@ export default function DeploymentsPage() {
                                                         href={`/dashboard/preview/${dep.id}`}
                                                         style={{
                                                             padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                            background: 'rgba(52,211,153,0.15)',
-                                                            border: '1px solid rgba(52,211,153,0.3)',
-                                                            color: '#34d399',
+                                                            background: 'rgba(104, 184, 138,0.15)',
+                                                            border: '1px solid rgba(104, 184, 138,0.3)',
+                                                            color: '#68b88a',
                                                             textDecoration: 'none', cursor: 'pointer', transition: 'background 0.2s',
                                                             display: 'inline-flex', alignItems: 'center'
                                                         }}
                                                     >
-                                                        🌐 Live Preview
+                                                        <Icon name="globe" /> Live Preview
                                                     </Link>
                                                     <Link 
                                                         href={`/dashboard/preview/${dep.id}?tab=artifacts`}
                                                         style={{
                                                             padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                            background: 'rgba(251,191,36,0.15)',
-                                                            border: '1px solid rgba(251,191,36,0.35)',
-                                                            color: '#fbbf24',
+                                                            background: 'rgba(217, 164, 65,0.15)',
+                                                            border: '1px solid rgba(217, 164, 65,0.35)',
+                                                            color: '#d9a441',
                                                             textDecoration: 'none', cursor: 'pointer', transition: 'background 0.2s',
                                                             display: 'inline-flex', alignItems: 'center'
                                                         }}
                                                     >
-                                                        📦 IaC & Plan Diff
+                                                        <Icon name="package" /> IaC & Plan Diff
                                                     </Link>
                                                     {dep.status === 'success' && dep.environment !== 'production' && (
                                                         <button
                                                             onClick={() => handlePromote(dep.id, dep.environment)}
                                                             style={{
                                                                 padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                                background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)',
-                                                                color: '#fbbf24', cursor: 'pointer',
+                                                                background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
+                                                                color: '#d9a441', cursor: 'pointer',
                                                             }}
                                                             title="Promote to next environment"
                                                         >
-                                                            ⬆ Promote
+                                                            <Icon name="up" /> Promote
                                                         </button>
                                                     )}
                                                     {(dep.status === 'failed' || dep.status === 'cancelled') && (
@@ -314,12 +293,12 @@ export default function DeploymentsPage() {
                                                             onClick={() => handleRollback(dep.id)}
                                                             style={{
                                                                 padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                                background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)',
-                                                                color: '#fbbf24', cursor: 'pointer',
+                                                                background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
+                                                                color: '#d9a441', cursor: 'pointer',
                                                             }}
                                                             title="Rollback to last stable release"
                                                         >
-                                                            ⏪ Rollback
+                                                             Rollback
                                                         </button>
                                                     )}
                                                     {dep.status !== 'running' && (
@@ -327,8 +306,8 @@ export default function DeploymentsPage() {
                                                             onClick={() => handleRedeploy(dep.id)}
                                                             style={{
                                                                 padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                                background: 'rgba(129,140,248,0.1)', border: '1px solid rgba(129,140,248,0.25)',
-                                                                color: '#818cf8', cursor: 'pointer',
+                                                                background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.25)',
+                                                                color: '#d4a24a', cursor: 'pointer',
                                                             }}
                                                             title="Trigger fresh deployment"
                                                         >
@@ -341,12 +320,12 @@ export default function DeploymentsPage() {
                                                             disabled={stoppingId === dep.id}
                                                             style={{
                                                                 padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                                background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.2)',
-                                                                color: '#f87171', cursor: 'pointer', transition: 'background 0.2s'
+                                                                background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.2)',
+                                                                color: '#e06c5e', cursor: 'pointer', transition: 'background 0.2s'
                                                             }}
                                                             className="btn-danger-hover"
                                                         >
-                                                            {stoppingId === dep.id ? '⏳ Stop' : '⏹ Stop'}
+                                                            {stoppingId === dep.id ? 'Stop' : 'Stop'}
                                                         </button>
                                                     ) : (
                                                         <button 
@@ -359,7 +338,7 @@ export default function DeploymentsPage() {
                                                             }}
                                                             className="btn-secondary-hover"
                                                         >
-                                                            {deletingId === dep.id ? '⏳' : '🗑'}
+                                                            {deletingId === dep.id ? <Icon name="clock" /> : <Icon name="trash" />}
                                                         </button>
                                                     )}
                                                 </div>
@@ -378,7 +357,7 @@ export default function DeploymentsPage() {
                     background: rgba(255,255,255,0.02) !important;
                 }
                 .btn-danger-hover:hover {
-                    background: rgba(248,113,113,0.2) !important;
+                    background: rgba(224, 108, 94,0.2) !important;
                 }
                 .btn-secondary-hover:hover {
                     background: rgba(255,255,255,0.08) !important;

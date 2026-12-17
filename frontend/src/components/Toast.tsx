@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, createContext, useContext, useCallback, useRef, ReactNode } from 'react';
+import { Icon } from '@/components/Icon';
 
 type ToastType = 'success' | 'error' | 'info' | 'warning';
 
@@ -26,12 +27,12 @@ const ToastContext = createContext<ToastContextType>({
     success: () => {}, error: () => {}, info: () => {}, warning: () => {},
 });
 
-const ICONS: Record<ToastType, string>  = { success: '✅', error: '❌', info: 'ℹ️', warning: '⚠️' };
+const ICONS: Record<ToastType, React.ReactNode> = { success: <Icon name="ok" />, error: <Icon name="fail" />, info: <Icon name="info" />, warning: <Icon name="warning" /> };
 const COLORS: Record<ToastType, { bg: string; border: string; text: string }> = {
-    success: { bg: 'rgba(52,211,153,0.08)',  border: 'rgba(52,211,153,0.35)',  text: '#34d399' },
-    error:   { bg: 'rgba(248,113,113,0.08)', border: 'rgba(248,113,113,0.35)', text: '#f87171' },
-    info:    { bg: 'rgba(129,140,248,0.08)', border: 'rgba(129,140,248,0.35)', text: '#818cf8' },
-    warning: { bg: 'rgba(251,191,36,0.08)',  border: 'rgba(251,191,36,0.35)',  text: '#fbbf24' },
+    success: { bg: 'rgba(104, 184, 138,0.08)',  border: 'rgba(104, 184, 138,0.35)',  text: '#68b88a' },
+    error:   { bg: 'rgba(224, 108, 94,0.08)', border: 'rgba(224, 108, 94,0.35)', text: '#e06c5e' },
+    info:    { bg: 'rgba(212, 162, 74,0.08)', border: 'rgba(212, 162, 74,0.35)', text: '#d4a24a' },
+    warning: { bg: 'rgba(217, 164, 65,0.08)',  border: 'rgba(217, 164, 65,0.35)',  text: '#d9a441' },
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -85,12 +86,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                                     {t.title}
                                 </div>
                                 {t.message && (
-                                    <div style={{ fontSize: 12, color: '#7a9cc0', marginTop: 3, lineHeight: 1.5 }}>
+                                    <div style={{ fontSize: 12, color: '#a2a9b1', marginTop: 3, lineHeight: 1.5 }}>
                                         {t.message}
                                     </div>
                                 )}
                             </div>
-                            <span style={{ color: '#3d5a7a', fontSize: 16, flexShrink: 0, lineHeight: 1 }}>×</span>
+                            <span style={{ color: '#6e7680', fontSize: 16, flexShrink: 0, lineHeight: 1 }}>×</span>
                         </div>
                     );
                 })}

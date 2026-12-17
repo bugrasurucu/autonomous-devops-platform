@@ -50,14 +50,14 @@ export class ErrorBoundary extends Component<Props, State> {
                 }}>
                     <div style={{
                         width: 56, height: 56, borderRadius: '50%',
-                        background: 'rgba(248,113,113,0.1)',
+                        background: 'rgba(224, 108, 94,0.1)',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: 24,
                     }}>
-                        ⚠️
+                        
                     </div>
                     <div style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: 16, fontWeight: 600, color: '#f87171', marginBottom: 6 }}>
+                        <div style={{ fontSize: 16, fontWeight: 600, color: '#e06c5e', marginBottom: 6 }}>
                             Something went wrong
                         </div>
                         <div style={{

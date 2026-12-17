@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { useRouter } from 'next/navigation';
 
 interface CommandItem {
     id: string;
     label: string;
-    icon: string;
+    icon: React.ReactNode;
     category: string;
     href?: string;
     action?: () => void;
@@ -16,7 +17,7 @@ interface CommandItem {
 const COMMANDS: CommandItem[] = [
     // Navigation
     { id: 'nav-dashboard', label: 'Dashboard', icon: '⬡', category: 'Navigation', href: '/dashboard', keywords: ['home', 'main', 'overview'] },
-    { id: 'nav-deployments', label: 'Deployments', icon: '🚀', category: 'Navigation', href: '/dashboard/deployments', keywords: ['deploy', 'release', 'ship'] },
+    { id: 'nav-deployments', label: 'Deployments', icon: <Icon name="rocket" />, category: 'Navigation', href: '/dashboard/deployments', keywords: ['deploy', 'release', 'ship'] },
     { id: 'nav-agents', label: 'AI Agents', icon: '⟁', category: 'Navigation', href: '/dashboard/agents', keywords: ['ai', 'bot', 'infra', 'finops', 'sre', 'pipeline'] },
     { id: 'nav-repos', label: 'Repositories', icon: '⌥', category: 'Navigation', href: '/dashboard/repositories', keywords: ['github', 'repo', 'git', 'code'] },
     { id: 'nav-pipeline', label: 'Pipeline', icon: '▸▸', category: 'Navigation', href: '/dashboard/pipeline', keywords: ['ci', 'cd', 'build', 'test'] },
@@ -25,21 +26,21 @@ const COMMANDS: CommandItem[] = [
     { id: 'nav-token-usage', label: 'Token Usage', icon: '⬡', category: 'Navigation', href: '/dashboard/token-usage', keywords: ['token', 'usage', 'api', 'llm'] },
     { id: 'nav-team', label: 'Team', icon: '⊞', category: 'Navigation', href: '/dashboard/team', keywords: ['team', 'members', 'invite', 'org'] },
     { id: 'nav-billing', label: 'Billing', icon: '◎', category: 'Navigation', href: '/dashboard/billing', keywords: ['billing', 'plan', 'subscription', 'payment'] },
-    { id: 'nav-settings', label: 'Settings', icon: '⚙', category: 'Navigation', href: '/dashboard/settings', keywords: ['settings', 'config', 'profile', 'api key'] },
+    { id: 'nav-settings', label: 'Settings', icon: <Icon name="settings" />, category: 'Navigation', href: '/dashboard/settings', keywords: ['settings', 'config', 'profile', 'api key'] },
 
     // Quick Actions
-    { id: 'act-deploy', label: 'New Deployment', icon: '🚀', category: 'Actions', keywords: ['deploy', 'new', 'create', 'launch'] },
-    { id: 'act-incident', label: 'Simulate Incident', icon: '🔥', category: 'Actions', href: '/dashboard/self-healing', keywords: ['incident', 'simulate', 'test', 'alert'] },
-    { id: 'act-trigger-bootstrap', label: 'Inspect Bootstrap Agent', icon: '🔍', category: 'Actions', href: '/dashboard/agents?agent=bootstrap-agent', keywords: ['bootstrap', 'repo', 'scan', 'analyze'] },
-    { id: 'act-trigger-infra', label: 'Inspect Infra Agent', icon: '🏗️', category: 'Actions', href: '/dashboard/agents?agent=infra-agent', keywords: ['infra', 'terraform', 'opentofu', 'aws', 'cloud'] },
-    { id: 'act-trigger-finops', label: 'Inspect FinOps Agent', icon: '💰', category: 'Actions', href: '/dashboard/agents?agent=finops-agent', keywords: ['finops', 'cost', 'optimize', 'opa'] },
-    { id: 'act-trigger-pipeline', label: 'Inspect Pipeline Agent', icon: '🔄', category: 'Actions', href: '/dashboard/agents?agent=pipeline-agent', keywords: ['pipeline', 'ci', 'cd', 'build', 'pr'] },
-    { id: 'act-trigger-sre', label: 'Inspect SRE Agent', icon: '🛡️', category: 'Actions', href: '/dashboard/agents?agent=sre-agent', keywords: ['sre', 'monitor', 'health', 'heal', 'saav'] },
+    { id: 'act-deploy', label: 'New Deployment', icon: <Icon name="rocket" />, category: 'Actions', keywords: ['deploy', 'new', 'create', 'launch'] },
+    { id: 'act-incident', label: 'Simulate Incident', icon: <Icon name="fire" />, category: 'Actions', href: '/dashboard/self-healing', keywords: ['incident', 'simulate', 'test', 'alert'] },
+    { id: 'act-trigger-bootstrap', label: 'Inspect Bootstrap Agent', icon: <Icon name="search" />, category: 'Actions', href: '/dashboard/agents?agent=bootstrap-agent', keywords: ['bootstrap', 'repo', 'scan', 'analyze'] },
+    { id: 'act-trigger-infra', label: 'Inspect Infra Agent', icon: '', category: 'Actions', href: '/dashboard/agents?agent=infra-agent', keywords: ['infra', 'terraform', 'opentofu', 'aws', 'cloud'] },
+    { id: 'act-trigger-finops', label: 'Inspect FinOps Agent', icon: <Icon name="cost" />, category: 'Actions', href: '/dashboard/agents?agent=finops-agent', keywords: ['finops', 'cost', 'optimize', 'opa'] },
+    { id: 'act-trigger-pipeline', label: 'Inspect Pipeline Agent', icon: <Icon name="refresh" />, category: 'Actions', href: '/dashboard/agents?agent=pipeline-agent', keywords: ['pipeline', 'ci', 'cd', 'build', 'pr'] },
+    { id: 'act-trigger-sre', label: 'Inspect SRE Agent', icon: '', category: 'Actions', href: '/dashboard/agents?agent=sre-agent', keywords: ['sre', 'monitor', 'health', 'heal', 'saav'] },
 
     // External & API Specs
-    { id: 'ext-openapi', label: 'OpenAPI 3.1 Spec (/dashboard/openapi)', icon: '📜', category: 'Navigation', href: '/dashboard/openapi', keywords: ['openapi', 'open api', 'swagger', 'api', 'docs', 'spec'] },
-    { id: 'ext-prometheus', label: 'Open Prometheus', icon: '📊', category: 'External', keywords: ['prometheus', 'metrics', 'monitoring'] },
-    { id: 'ext-grafana', label: 'Open Grafana', icon: '📈', category: 'External', keywords: ['grafana', 'dashboard', 'charts'] },
+    { id: 'ext-openapi', label: 'OpenAPI 3.1 Spec (/dashboard/openapi)', icon: <Icon name="doc" />, category: 'Navigation', href: '/dashboard/openapi', keywords: ['openapi', 'open api', 'swagger', 'api', 'docs', 'spec'] },
+    { id: 'ext-prometheus', label: 'Open Prometheus', icon: <Icon name="chart" />, category: 'External', keywords: ['prometheus', 'metrics', 'monitoring'] },
+    { id: 'ext-grafana', label: 'Open Grafana', icon: <Icon name="chart" />, category: 'External', keywords: ['grafana', 'dashboard', 'charts'] },
 ];
 
 function fuzzyMatch(text: string, query: string): boolean {
@@ -179,11 +180,11 @@ export default function CommandPalette() {
             <div
                 style={{
                     width: 560, maxWidth: '90vw',
-                    background: 'rgba(10, 22, 40, 0.98)',
+                    background: 'rgba(26, 29, 33, 0.98)',
                     backdropFilter: 'blur(24px)',
-                    border: '1px solid rgba(0, 212, 255, 0.2)',
+                    border: '1px solid rgba(212, 162, 74, 0.2)',
                     borderRadius: 16,
-                    boxShadow: '0 32px 64px rgba(0,0,0,0.5), 0 0 48px rgba(0,212,255,0.08)',
+                    boxShadow: '0 32px 64px rgba(0,0,0,0.5), 0 0 48px rgba(212, 162, 74,0.08)',
                     overflow: 'hidden',
                     animation: 'slideUp 0.2s ease-out',
                 }}
@@ -192,7 +193,7 @@ export default function CommandPalette() {
                 <div style={{
                     display: 'flex', alignItems: 'center', gap: 12,
                     padding: '16px 20px',
-                    borderBottom: '1px solid rgba(0,212,255,0.1)',
+                    borderBottom: '1px solid rgba(212, 162, 74,0.1)',
                 }}>
                     <span style={{ fontSize: 18, color: 'var(--accent)', opacity: 0.6 }}>⌘</span>
                     <input
@@ -209,7 +210,7 @@ export default function CommandPalette() {
                     />
                     <kbd style={{
                         fontSize: 11, padding: '3px 8px', borderRadius: 6,
-                        background: 'rgba(0,212,255,0.08)', border: '1px solid rgba(0,212,255,0.15)',
+                        background: 'rgba(212, 162, 74,0.08)', border: '1px solid rgba(212, 162, 74,0.15)',
                         color: 'var(--text-muted)', fontFamily: 'JetBrains Mono, monospace',
                     }}>ESC</kbd>
                 </div>
@@ -251,7 +252,7 @@ export default function CommandPalette() {
                                                 display: 'flex', alignItems: 'center', gap: 12,
                                                 padding: '10px 20px',
                                                 cursor: 'pointer',
-                                                background: isSelected ? 'rgba(0,212,255,0.08)' : 'transparent',
+                                                background: isSelected ? 'rgba(212, 162, 74,0.08)' : 'transparent',
                                                 borderLeft: isSelected ? '2px solid var(--accent)' : '2px solid transparent',
                                                 transition: 'all 0.1s ease',
                                             }}
@@ -280,8 +281,8 @@ export default function CommandPalette() {
                                             {isSelected && (
                                                 <kbd style={{
                                                     fontSize: 10, padding: '2px 6px', borderRadius: 4,
-                                                    background: 'rgba(0,212,255,0.1)',
-                                                    border: '1px solid rgba(0,212,255,0.15)',
+                                                    background: 'rgba(212, 162, 74,0.1)',
+                                                    border: '1px solid rgba(212, 162, 74,0.15)',
                                                     color: 'var(--accent)',
                                                     fontFamily: 'JetBrains Mono, monospace',
                                                 }}>↵</kbd>
@@ -298,7 +299,7 @@ export default function CommandPalette() {
                 <div style={{
                     display: 'flex', alignItems: 'center', gap: 16,
                     padding: '10px 20px',
-                    borderTop: '1px solid rgba(0,212,255,0.1)',
+                    borderTop: '1px solid rgba(212, 162, 74,0.1)',
                     fontSize: 11, color: 'var(--text-muted)',
                 }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

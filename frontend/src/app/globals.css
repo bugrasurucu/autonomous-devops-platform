@@ -1,276 +1,226 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ═══════════════════════════════════════════════
-   ORBITRON — Electric Cyan · DevOps AI Palette
-   Why cyan? Kubernetes, Docker, GitHub Actions
-   all use blue-to-cyan as their primary tone.
-   Neon green = terminal/alive/healthy systems.
-   Deep navy = the infinite cloud infrastructure.
-═══════════════════════════════════════════════ */
+/* ════════════════════════════════════════════════════════════════════
+   ORBITRON design tokens
+
+   Idea: a run ledger. Colour is reserved for truth-state, not decoration:
+     verified (green)  - a real tool ran and this is its output
+     failed   (red)    - it ran and it failed
+     NOT RUN           - never a colour: a dashed outline (see .stamp)
+   Everything else is graphite + bone. Brass is the single action colour.
+════════════════════════════════════════════════════════════════════ */
 :root {
-    /* Backgrounds — layered depth */
-    --bg-primary:   #020c1b;
-    --bg-secondary: #0a1628;
-    --bg-tertiary:  #0f2035;
-    --bg-card:      rgba(10, 22, 40, 0.9);
-    --bg-card-hover:rgba(15, 32, 55, 0.95);
+    --font-sans: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'Martian Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 
-    /* Electric Cyan — primary accent
-       Kubernetes uses #326CE5·teal, Docker uses #2496ED·cyan.
-       We blend them into a unique electric #00d4ff  */
-    --accent:       #00d4ff;
-    --accent-dim:   rgba(0, 212, 255, 0.15);
-    --accent-glow:  rgba(0, 212, 255, 0.3);
-    --accent-light: #38e4ff;
+    --bg-primary:    #121417;   /* graphite */
+    --bg-secondary:  #1a1d21;   /* slab */
+    --bg-tertiary:   #22262b;
+    --bg-card:       #1a1d21;
+    --bg-card-hover: #1f2327;
 
-    /* Neon Green — alive/healthy/success
-       Terminal green + modern SaaS active state  */
-    --success:      #00ff88;
-    --success-dim:  rgba(0, 255, 136, 0.12);
-    --success-glow: rgba(0, 255, 136, 0.3);
+    --accent:        #d4a24a;   /* brass: the one action colour */
+    --accent-light:  #e3b864;
+    --accent-dim:    rgba(212, 162, 74, 0.14);
+    --accent-glow:   rgba(212, 162, 74, 0.28);
+    --on-accent:     #15181c;
 
-    /* Supporting palette */
-    --warning:      #f59e0b;
-    --danger:       #ff4d6d;
-    --orange:       #fb923c;
+    --success:       #68b88a;   /* verified */
+    --success-dim:   rgba(104, 184, 138, 0.14);
+    --success-glow:  rgba(104, 184, 138, 0.28);
+    --warning:       #d9a441;
+    --danger:        #e06c5e;   /* failed */
+    --orange:        #d98b4a;
 
-    /* Borders */
-    --border-color: rgba(0, 212, 255, 0.1);
-    --border-glow:  rgba(0, 212, 255, 0.3);
+    --border-color:  #2b3036;
+    --border-glow:   #3b424a;
 
-    /* Typography */
-    --text-primary:   #e2eeff;
-    --text-secondary: #7a9cc0;
-    --text-muted:     #3d5a7a;
+    --text-primary:   #ece9e2;  /* bone */
+    --text-secondary: #a2a9b1;  /* ash */
+    --text-muted:     #6e7680;
+
+    --radius: 6px;
 }
 
-/* ═══════════════════════════════════════════════
-   LIGHT MODE — Professional Slate Blue palette
-   Maintains brand cyan+green accents on light bg
-═══════════════════════════════════════════════ */
-[data-theme="light"] {
-    --bg-primary:     #f1f5f9;
-    --bg-secondary:   #ffffff;
-    --bg-tertiary:    #e2e8f0;
-    --bg-card:        rgba(255, 255, 255, 0.95);
-    --bg-card-hover:  rgba(248, 250, 252, 1);
+[data-theme='light'] {
+    --bg-primary:    #eceff1;   /* lab paper */
+    --bg-secondary:  #ffffff;
+    --bg-tertiary:   #e0e4e8;
+    --bg-card:       #ffffff;
+    --bg-card-hover: #f6f8f9;
 
-    --accent:         #0891b2;
-    --accent-dim:     rgba(8, 145, 178, 0.1);
-    --accent-glow:    rgba(8, 145, 178, 0.2);
-    --accent-light:   #06b6d4;
+    --accent:        #15181c;   /* ink replaces brass on light surfaces (contrast) */
+    --accent-light:  #2c3138;
+    --accent-dim:    rgba(21, 24, 28, 0.08);
+    --accent-glow:   rgba(21, 24, 28, 0.16);
+    --on-accent:     #eceff1;
 
-    --success:        #059669;
-    --success-dim:    rgba(5, 150, 105, 0.08);
-    --success-glow:   rgba(5, 150, 105, 0.2);
+    --success:       #1f7a4d;
+    --success-dim:   rgba(31, 122, 77, 0.1);
+    --success-glow:  rgba(31, 122, 77, 0.2);
+    --warning:       #8a5a00;
+    --danger:        #b3261e;
+    --orange:        #9a5a1e;
 
-    --warning:        #d97706;
-    --danger:         #dc2626;
-    --orange:         #ea580c;
+    --border-color:  #d2d8dd;
+    --border-glow:   #b4bcc4;
 
-    --border-color:   rgba(8, 145, 178, 0.12);
-    --border-glow:    rgba(8, 145, 178, 0.25);
-
-    --text-primary:   #0f172a;
-    --text-secondary: #475569;
-    --text-muted:     #94a3b8;
-}
-
-[data-theme="light"] body {
-    background: var(--bg-primary);
-    color: var(--text-primary);
-}
-
-[data-theme="light"] .glass-card {
-    background: var(--bg-card);
-    border-color: var(--border-color);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
-}
-
-[data-theme="light"] .glass-card:hover {
-    border-color: var(--border-glow);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-}
-
-[data-theme="light"] .gradient-text {
-    background: linear-gradient(135deg, #0891b2 0%, #06b6d4 50%, #059669 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
-
-[data-theme="light"] .btn-primary {
-    background: linear-gradient(135deg, #0891b2, #06b6d4);
-    color: #ffffff;
-}
-
-[data-theme="light"] .input-field {
-    background: rgba(241, 245, 249, 0.8);
-    border-color: var(--border-color);
-    color: var(--text-primary);
-}
-
-[data-theme="light"] .input-field::placeholder {
-    color: var(--text-muted);
-}
-
-[data-theme="light"] .terminal-block {
-    background: rgba(15, 23, 42, 0.95);
-    color: #00ff88;
-}
-
-[data-theme="light"] ::-webkit-scrollbar-thumb {
-    background: rgba(8, 145, 178, 0.2);
+    --text-primary:   #15181c;
+    --text-secondary: #46505a;
+    --text-muted:     #6b7580;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+html { color-scheme: dark; }
+[data-theme='light'] { color-scheme: light; }
 
 body {
-    font-family: 'Inter', system-ui, sans-serif;
     background: var(--bg-primary);
     color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
 }
 
-/* — Scrollbar ——————————————————————————————— */
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(0,212,255,0.2); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(0,212,255,0.4); }
+h1, h2, h3, h4 { letter-spacing: -0.02em; text-wrap: balance; }
+p { text-wrap: pretty; }
+a { color: inherit; }
 
-/* — Glass cards ————————————————————————————— */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+::selection { background: var(--accent); color: var(--on-accent); }
+
+/* ── Surfaces ─────────────────────────────────────────────────────── */
 .glass-card {
     background: var(--bg-card);
-    backdrop-filter: blur(16px);
     border: 1px solid var(--border-color);
-    border-radius: 16px;
-    transition: border-color 0.25s, box-shadow 0.25s;
+    border-radius: var(--radius);
+    transition: border-color 0.15s;
 }
-.glass-card:hover {
-    border-color: var(--border-glow);
-    box-shadow: 0 0 28px rgba(0,212,255,0.06), inset 0 1px 0 rgba(255,255,255,0.03);
-}
+.glass-card:hover { border-color: var(--border-glow); }
 
-/* — Gradient text ——————————————————————————— */
-.gradient-text {
-    background: linear-gradient(135deg, #00d4ff 0%, #38e4ff 50%, #00ff88 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
-.gradient-text-warm {
-    background: linear-gradient(135deg, #fb923c, #f59e0b);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
+/* Kept as class names for existing pages: headings are plain, not gradient-filled. */
+.gradient-text      { color: var(--text-primary); }
+.gradient-text-warm { color: var(--accent); }
 
-/* — Status dots ————————————————————————————— */
-.status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.status-dot.active  { background: var(--success); box-shadow: 0 0 10px var(--success-glow); animation: pulse 2s infinite; }
-.status-dot.idle    { background: var(--text-muted); }
-.status-dot.working { background: var(--accent); box-shadow: 0 0 10px var(--accent-glow); animation: pulse 1.5s infinite; }
-.status-dot.error   { background: var(--danger); box-shadow: 0 0 8px rgba(255,77,109,0.5); }
-
-/* — Buttons ————————————————————————————————— */
+/* ── Controls ─────────────────────────────────────────────────────── */
 .btn-primary {
-    background: linear-gradient(135deg, #006a80, #00d4ff);
-    color: #020c1b;
-    border: none; padding: 10px 20px; border-radius: 10px;
-    font-weight: 700; cursor: pointer;
-    transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s;
-    font-size: 14px; display: inline-flex; align-items: center; gap: 6px;
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 9px 16px;
+    font: 600 14px/1.2 var(--font-sans);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
 }
-.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 24px rgba(0,212,255,0.4); opacity: 0.95; }
-.btn-primary:active { transform: translateY(0); }
-.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-light); border-color: var(--accent-light); }
+.btn-primary:active:not(:disabled) { transform: translateY(1px); }
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .btn-ghost {
     background: transparent;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-color);
-    padding: 10px 20px; border-radius: 10px;
-    font-weight: 600; cursor: pointer; font-size: 14px;
-    transition: border-color 0.2s, color 0.2s;
+    color: var(--text-primary);
+    border: 1px solid var(--border-glow);
+    border-radius: 5px;
+    padding: 9px 16px;
+    font: 500 14px/1.2 var(--font-sans);
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
 }
-.btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+.btn-ghost:hover { background: var(--bg-tertiary); border-color: var(--text-muted); }
 
-/* — Inputs ——————————————————————————————————— */
 .input-field {
-    width: 100%; padding: 12px 16px;
-    background: rgba(2, 12, 27, 0.8);
+    width: 100%;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     border: 1px solid var(--border-color);
-    border-radius: 10px; color: var(--text-primary);
-    font-size: 14px; transition: border-color 0.2s, box-shadow 0.2s;
-    outline: none; font-family: inherit;
+    border-radius: 5px;
+    padding: 9px 12px;
+    font: 400 14px/1.4 var(--font-sans);
+    transition: border-color 0.12s;
 }
-.input-field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0,212,255,0.1); }
+.input-field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .input-field::placeholder { color: var(--text-muted); }
 
-/* — Code / terminal ————————————————————————— */
-.mono { font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 0.88em; color: var(--success); }
-.terminal-block {
-    background: rgba(2, 12, 27, 0.95);
-    border: 1px solid rgba(0,212,255,0.15);
-    border-radius: 10px; padding: 16px 20px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 12px; color: var(--success);
-    line-height: 1.9;
+.tag-pill {
+    display: inline-block;
+    border: 1px solid var(--border-glow);
+    color: var(--text-secondary);
+    border-radius: 4px;
+    padding: 1px 7px;
+    font: 500 12px/1.6 var(--font-mono);
 }
-.terminal-block .cmd { color: var(--accent); }
+.tag-pill.green  { border-color: var(--success); color: var(--success); }
+.tag-pill.orange { border-color: var(--accent);  color: var(--accent); }
+
+.mono { font-family: var(--font-mono); font-feature-settings: 'zero' 1; }
+
+.terminal-block {
+    background: #0d0f11;
+    color: #d8d5ce;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    font: 400 12.5px/1.7 var(--font-mono);
+    overflow-x: auto;
+}
+.terminal-block .cmd     { color: var(--accent); }
 .terminal-block .comment { color: var(--text-muted); }
 
-/* — Tags ————————————————————————————————————— */
-.tag-pill {
-    padding: 3px 10px; border-radius: 6px;
-    font-size: 11px; font-weight: 500;
-    font-family: 'JetBrains Mono', monospace;
-    background: rgba(0,212,255,0.08);
-    color: var(--accent);
-    border: 1px solid rgba(0,212,255,0.18);
-    white-space: nowrap;
+/* ── Truth-state stamps: the product's vocabulary ─────────────────── */
+.stamp {
+    display: inline-block;
+    min-width: 64px;
+    text-align: center;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font: 600 11px/1.6 var(--font-mono);
+    letter-spacing: 0.04em;
 }
-.tag-pill.green { background: rgba(0,255,136,0.08); color: var(--success); border-color: rgba(0,255,136,0.18); }
-.tag-pill.orange { background: rgba(251,146,60,0.08); color: var(--orange); border-color: rgba(251,146,60,0.18); }
+.stamp.real   { color: var(--success); }
+.stamp.failed { color: var(--danger); }
+.stamp.held   { color: var(--accent); }
+.stamp.notrun { color: var(--text-muted); border-style: dashed; }
 
-/* — Orbit loader ————————————————————————————— */
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.status-dot.active  { background: var(--success); }
+.status-dot.idle    { background: var(--text-muted); }
+.status-dot.working { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.status-dot.error   { background: var(--danger); }
+
+/* Loader = the logo mark: a node travelling a ring */
 .orbit-loader {
     width: 28px; height: 28px; border-radius: 50%;
-    border: 2px solid rgba(0,212,255,0.15);
+    border: 2px solid var(--border-glow);
     border-top-color: var(--accent);
-    animation: spin 0.75s linear infinite;
+    animation: spin 0.9s linear infinite;
 }
 
-/* — Animations —————————————————————————————— */
-@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.45} }
-@keyframes fadeIn { from{opacity:0} to{opacity:1} }
-@keyframes slideUp { from{transform:translateY(14px);opacity:0} to{transform:translateY(0);opacity:1} }
-@keyframes spin { to{transform:rotate(360deg)} }
-@keyframes shimmer { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
-@keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
-@keyframes scanline {
-    0%   { top: -4px; }
-    100% { top: 100%; }
-}
+/* Previously decorative; kept as no-ops so existing markup stays valid. */
+.page-enter { animation: fadeIn 0.12s ease-out; }
+.float-anim, .grid-bg { animation: none; background: none; }
+.cyber-border { border: 1px solid var(--border-color); }
 
-.page-enter { animation: fadeIn 0.3s ease-out, slideUp 0.3s ease-out; }
-.float-anim { animation: float 4s ease-in-out infinite; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-glow); border-radius: 5px; border: 2px solid var(--bg-primary); }
 
-/* — Grid bg utility ———————————————————————— */
-.grid-bg {
-    background-image: radial-gradient(circle at 1px 1px, rgba(0,212,255,0.05) 1px, transparent 0);
-    background-size: 36px 36px;
-}
+@keyframes pulse   { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes fadeIn  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes spin    { to { transform: rotate(360deg); } }
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+@keyframes float   { 0%, 100% { transform: none; } }
+@keyframes scanline { from { opacity: 1; } to { opacity: 1; } }
 
-/* — Cyber border glow ——————————————————————— */
-.cyber-border {
-    border: 1px solid rgba(0,212,255,0.25) !important;
-    box-shadow: 0 0 20px rgba(0,212,255,0.08), inset 0 0 20px rgba(0,212,255,0.02);
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
 
 @layer utilities {

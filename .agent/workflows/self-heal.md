@@ -63,7 +63,7 @@ aws ecs update-service --cluster $CLUSTER --service $SERVICE --task-definition $
 ### 6. Doğrulama
 60 saniye boyunca her 10 saniyede health check:
 ```bash
-for i in $(seq 1 6); do curl -sf $HEALTH_URL && echo "✅ OK" || echo "❌ FAIL"; sleep 10; done
+for i in $(seq 1 6); do curl -sf $HEALTH_URL && echo "OK" || echo "FAIL"; sleep 10; done
 ```
 
 ### 7. Raporlama

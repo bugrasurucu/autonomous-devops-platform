@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useToast } from '@/components/Toast';
@@ -14,45 +15,37 @@ interface Plan {
 }
 
 const PLAN_META: Record<string, {
-    label: string; color: string; emoji: string;
+    label: string; color: string; emoji: React.ReactNode;
     gradient: string; tagline: string; popular?: boolean;
     features: string[];
 }> = {
     free: {
-        label: 'Free', color: '#64748b', emoji: '🚀', gradient: 'rgba(100,116,139,0.12)',
-        tagline: 'Perfect to explore Orbitron',
-        features: ['3 deployments / month', '50K tokens / month', '4 AI Agents (shared)', 'Community support', 'Basic CloudWatch alerts', 'GitHub Actions CI/CD'],
+        label: 'Free', color: '#6e7680', emoji: <Icon name="rocket" />, gradient: 'rgba(110, 118, 128,0.12)',
+        tagline: 'To try Orbitron',
+        features: ['3 deployments a month', '50,000 agent tokens a month'],
     },
     starter: {
-        label: 'Starter', color: '#818cf8', emoji: '⚡', gradient: 'rgba(129,140,248,0.12)',
-        tagline: 'For growing teams',
-        features: ['20 deployments / month', '200K tokens / month', '4 AI Agents (dedicated)', 'Priority email support', 'Advanced FinOps policies', 'Slack notifications'],
+        label: 'Starter', color: '#d4a24a', emoji: <Icon name="zap" />, gradient: 'rgba(212, 162, 74,0.12)',
+        tagline: 'For a small team',
+        features: ['20 deployments a month', '200,000 agent tokens a month'],
     },
     pro: {
-        label: 'Pro', color: '#34d399', emoji: '🏆', gradient: 'rgba(52,211,153,0.12)',
-        tagline: 'Most popular for engineering teams', popular: true,
-        features: ['100 deployments / month', '500K tokens / month', 'All AI models (Claude Sonnet)', 'SLA support + priority', 'Full audit logs + SIEM', 'SSO ready', 'Unlimited team members'],
+        label: 'Pro', color: '#68b88a', emoji: <Icon name="star" />, gradient: 'rgba(104, 184, 138,0.12)',
+        tagline: 'No deployment cap', popular: false,
+        features: ['Unlimited deployments', '500,000 agent tokens a month'],
     },
     enterprise: {
-        label: 'Enterprise', color: '#fbbf24', emoji: '🌐', gradient: 'rgba(251,191,36,0.08)',
-        tagline: 'For mission-critical infrastructure',
-        features: ['Unlimited deployments', '5M+ tokens / month', 'Custom AI agents', 'Dedicated K8s cluster', 'SOC2 / GDPR SLA', 'On-prem option', '24/7 white-glove support'],
+        label: 'Enterprise', color: '#d9a441', emoji: <Icon name="globe" />, gradient: 'rgba(217, 164, 65,0.08)',
+        tagline: 'Higher token budget, custom terms',
+        features: ['Unlimited deployments', '5,000,000 agent tokens a month', 'Terms agreed with us'],
     },
 };
 
 const PLAN_ORDER = ['free', 'starter', 'pro', 'enterprise'];
 
 const COMPARISON_ROWS = [
-    ['Deployments/mo',   '3',        '20',          '100',        'Unlimited'],
-    ['Token Budget',      '50K',      '200K',        '500K',       '5M+'],
-    ['AI Agents',         '4 shared', '4 dedicated', '4 dedicated', '4 + custom'],
-    ['Model Access',      'Haiku',    'Haiku + Sonnet', 'All models', 'All + custom'],
-    ['Team Members',      '1',        '5',           'Unlimited',   'Unlimited'],
-    ['Priority Support',  '✕',        '✕',           '✓',          '✓ SLA'],
-    ['Audit Logs',        '✕',        '✕',           '✓',          '✓'],
-    ['SSO / RBAC',        '✕',        '✕',           '✕',          '✓'],
-    ['On-Prem Deploy',    '✕',        '✕',           '✕',          '✓'],
-    ['SLO Guarantee',     '✕',        '✕',           '99.9%',      '99.99%'],
+    ['Deployments a month', '3', '20', 'Unlimited', 'Unlimited'],
+    ['Agent token budget', '50,000', '200,000', '500,000', '5,000,000'],
 ];
 
 export default function BillingPage() {
@@ -113,8 +106,8 @@ export default function BillingPage() {
     }
 
     const getPrice = (plan: Plan) => {
-        if (plan.priceUsd === 0) return { display: '$0', period: '/mo' };
         if (plan.plan === 'enterprise') return { display: 'Custom', period: '' };
+        if (plan.priceUsd === 0) return { display: '$0', period: '/mo' };
         const monthly = plan.priceUsd;
         const annual = Math.round(monthly * 10); // 2 months free
         return billingInterval === 'annual'
@@ -149,21 +142,21 @@ export default function BillingPage() {
                 </div>
                 {currentPlan !== 'free' && (
                     <button onClick={handlePortal} className="btn-primary" style={{ fontSize: 12 }}>
-                        🔗 Billing Portal
+                        <Icon name="link" /> Billing Portal
                     </button>
                 )}
             </div>
 
             {error && (
-                <div className="glass-card" style={{ padding: '12px 16px', marginBottom: 20, color: '#f87171', fontSize: 13, border: '1px solid rgba(248,113,113,0.25)' }}>
-                    ❌ {error} — plan data may not be fully available.
+                <div className="glass-card" style={{ padding: '12px 16px', marginBottom: 20, color: '#e06c5e', fontSize: 13, border: '1px solid rgba(224, 108, 94,0.25)' }}>
+                    <Icon name="fail" /> {error} — plan data may not be fully available.
                 </div>
             )}
 
             {/* Current plan banner */}
             <div style={{
                 padding: '20px 24px', borderRadius: 14, marginBottom: 24,
-                background: `linear-gradient(135deg, ${currentMeta.color}12, ${currentMeta.color}06)`,
+                background: `${currentMeta.color}06`,
                 border: `1px solid ${currentMeta.color}30`,
                 display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap',
             }}>
@@ -178,14 +171,14 @@ export default function BillingPage() {
                     <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>
                             <span>Deployments this month</span>
-                            <span style={{ color: deployPct > 80 ? '#f87171' : 'var(--text-secondary)' }}>
+                            <span style={{ color: deployPct > 80 ? '#e06c5e' : 'var(--text-secondary)' }}>
                                 {deploysUsed} / {deployLimit === -1 ? '∞' : deployLimit}
                             </span>
                         </div>
                         <div style={{ height: 6, borderRadius: 3, background: 'rgba(30,41,59,0.8)' }}>
                             <div style={{
                                 height: '100%', borderRadius: 3, transition: 'width 0.5s',
-                                background: deployPct > 80 ? '#f87171' : currentMeta.color,
+                                background: deployPct > 80 ? '#e06c5e' : currentMeta.color,
                                 width: deployLimit === -1 ? '10%' : `${deployPct}%`,
                             }} />
                         </div>
@@ -199,29 +192,6 @@ export default function BillingPage() {
                             <div style={{ height: '100%', borderRadius: 3, background: currentMeta.color, width: '8%' }} />
                         </div>
                     </div>
-                </div>
-            </div>
-
-            {/* Billing toggle */}
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 28, gap: 0 }}>
-                <div style={{
-                    display: 'flex', background: 'rgba(15,23,42,0.7)', borderRadius: 10,
-                    border: '1px solid var(--border-color)', padding: 3,
-                }}>
-                    {(['monthly', 'annual'] as const).map(interval => (
-                        <button
-                            key={interval}
-                            onClick={() => setBillingInterval(interval)}
-                            style={{
-                                padding: '7px 20px', borderRadius: 8, border: 'none', cursor: 'pointer',
-                                fontSize: 13, fontWeight: 600, transition: 'all 0.2s',
-                                background: billingInterval === interval ? '#818cf8' : 'transparent',
-                                color: billingInterval === interval ? 'white' : 'var(--text-secondary)',
-                            }}
-                        >
-                            {interval === 'monthly' ? 'Monthly' : '🎁 Annual (2mo free)'}
-                        </button>
-                    ))}
                 </div>
             </div>
 
@@ -239,7 +209,7 @@ export default function BillingPage() {
                         <div key={planKey} style={{
                             padding: '24px 20px', borderRadius: 16, position: 'relative',
                             background: meta.popular
-                                ? `linear-gradient(160deg, ${meta.color}10, ${meta.gradient})`
+                                ? `${meta.gradient}`
                                 : meta.gradient,
                             border: `1.5px solid ${isCurrentPlan ? meta.color : meta.popular ? meta.color + '40' : 'var(--border-color)'}`,
                             boxShadow: isCurrentPlan
@@ -251,17 +221,17 @@ export default function BillingPage() {
                             {isCurrentPlan && (
                                 <div style={{
                                     position: 'absolute', top: -12, left: '50%', transform: 'translateX(-50%)',
-                                    background: meta.color, color: '#0a0f1e', fontSize: 9, fontWeight: 800,
+                                    background: meta.color, color: '#121417', fontSize: 9, fontWeight: 800,
                                     padding: '3px 12px', borderRadius: 20, whiteSpace: 'nowrap', letterSpacing: '0.05em',
                                 }}>✓ ACTIVE PLAN</div>
                             )}
                             {meta.popular && !isCurrentPlan && (
                                 <div style={{
                                     position: 'absolute', top: -12, left: '50%', transform: 'translateX(-50%)',
-                                    background: `linear-gradient(135deg, ${meta.color}, #00d4ff)`,
-                                    color: '#0a0f1e', fontSize: 9, fontWeight: 800,
+                                    background: `#d4a24a`,
+                                    color: '#121417', fontSize: 9, fontWeight: 800,
                                     padding: '3px 12px', borderRadius: 20, whiteSpace: 'nowrap', letterSpacing: '0.05em',
-                                }}>⭐ MOST POPULAR</div>
+                                }}><Icon name="star" /> MOST POPULAR</div>
                             )}
 
                             <div style={{ fontSize: 28, marginBottom: 8 }}>{meta.emoji}</div>
@@ -269,7 +239,7 @@ export default function BillingPage() {
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.3 }}>{meta.tagline}</div>
 
                             <div style={{ marginBottom: 20 }}>
-                                <span style={{ fontSize: 32, fontWeight: 900, color: '#e2eeff', letterSpacing: '-1px' }}>{pricing.display}</span>
+                                <span style={{ fontSize: 32, fontWeight: 900, color: '#ece9e2', letterSpacing: '-1px' }}>{pricing.display}</span>
                                 <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 3 }}>{pricing.period}</span>
                                 {'save' in pricing && pricing.save && (
                                     <div style={{ fontSize: 10, color: meta.color, fontWeight: 600, marginTop: 2 }}>{pricing.save}</div>
@@ -304,16 +274,16 @@ export default function BillingPage() {
                                     style={{
                                         width: '100%', padding: '10px 0',
                                         background: meta.popular
-                                            ? `linear-gradient(135deg, ${meta.color}80, ${meta.color})`
+                                            ? `${meta.color}`
                                             : `${meta.color}20`,
                                         border: `1px solid ${meta.color}60`,
                                         borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                        color: meta.popular ? '#0a0f1e' : meta.color,
+                                        color: meta.popular ? '#121417' : meta.color,
                                         opacity: checkoutLoading === planKey ? 0.7 : 1,
                                         transition: 'all 0.2s',
                                     }}
                                 >
-                                    {checkoutLoading === planKey ? '⏳ Redirecting...' : `Upgrade to ${meta.label} →`}
+                                    {checkoutLoading === planKey ? 'Redirecting...' : `Upgrade to ${meta.label} →`}
                                 </button>
                             ) : (
                                 <div style={{
@@ -333,7 +303,7 @@ export default function BillingPage() {
                     padding: '14px 20px', borderBottom: '1px solid var(--border-color)',
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700 }}>📊 Plan Comparison</span>
+                    <span style={{ fontSize: 14, fontWeight: 700 }}><Icon name="chart" /> Plan Comparison</span>
                     <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>All features compared</span>
                 </div>
                 <div style={{ overflowX: 'auto' }}>
@@ -369,7 +339,7 @@ export default function BillingPage() {
                                         return (
                                             <td key={i} style={{
                                                 padding: '10px 16px', textAlign: 'center',
-                                                color: isCross ? '#334155' : isCheck ? '#34d399' : isCurrent ? meta.color : 'var(--text-primary)',
+                                                color: isCross ? '#3b424a' : isCheck ? '#68b88a' : isCurrent ? meta.color : 'var(--text-primary)',
                                                 fontWeight: isCheck ? 700 : 400,
                                                 background: isCurrent ? `${meta.color}05` : 'transparent',
                                             }}>{v}</td>
@@ -389,7 +359,7 @@ export default function BillingPage() {
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                 }}>
                     <span style={{ fontSize: 14, fontWeight: 700 }}>🧾 Invoice History & Billing Ledger</span>
-                    <span style={{ fontSize: 11, color: '#34d399', fontFamily: 'JetBrains Mono, monospace' }}>
+                    <span style={{ fontSize: 11, color: '#68b88a', fontFamily: 'JetBrains Mono, monospace' }}>
                         ✓ DB-Synced Plan Entitlements ({currentMeta.label})
                     </span>
                 </div>
@@ -414,7 +384,7 @@ export default function BillingPage() {
                             ) : (
                                 invoices.map((inv: any) => (
                                     <tr key={inv.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                                        <td style={{ padding: '10px 20px', fontFamily: 'JetBrains Mono, monospace', fontWeight: 700, color: '#818cf8' }}>
+                                        <td style={{ padding: '10px 20px', fontFamily: 'JetBrains Mono, monospace', fontWeight: 700, color: '#d4a24a' }}>
                                             {inv.number}
                                         </td>
                                         <td style={{ padding: '10px 16px', color: 'var(--text-primary)' }}>
@@ -429,7 +399,7 @@ export default function BillingPage() {
                                         <td style={{ padding: '10px 20px', textAlign: 'right' }}>
                                             <span style={{
                                                 fontSize: 10, padding: '2px 8px', borderRadius: 6, fontWeight: 700,
-                                                background: 'rgba(52,211,153,0.12)', color: '#34d399', border: '1px solid rgba(52,211,153,0.3)',
+                                                background: 'rgba(104, 184, 138,0.12)', color: '#68b88a', border: '1px solid rgba(104, 184, 138,0.3)',
                                                 textTransform: 'uppercase',
                                             }}>
                                                 {inv.status || 'PAID'}
@@ -447,8 +417,8 @@ export default function BillingPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
                 {[
                     { icon: '💳', title: 'Secure Payments', desc: 'Stripe-powered checkout. No card stored on our servers.' },
-                    { icon: '🔄', title: 'Cancel Anytime', desc: 'Downgrade or cancel your plan with zero friction.' },
-                    { icon: '📩', title: 'Questions?', desc: 'Email sales@orbitron.dev for enterprise quotes.' },
+                    { icon: <Icon name="refresh" />, title: 'Cancel Anytime', desc: 'Downgrade or cancel your plan with zero friction.' },
+                    { icon: '', title: 'Questions?', desc: 'Email sales@orbitron.dev for enterprise quotes.' },
                 ].map(item => (
                     <div key={item.title} className="glass-card" style={{ padding: '16px 18px', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
                         <span style={{ fontSize: 22, flexShrink: 0 }}>{item.icon}</span>

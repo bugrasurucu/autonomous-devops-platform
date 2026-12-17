@@ -1,4 +1,4 @@
-# 🔐 Anahtarsız Bulut Kimlik Kurulumu (Keyless OIDC Setup — AWS, GCP, Azure, Kubernetes)
+# Anahtarsız Bulut Kimlik Kurulumu (Keyless OIDC Setup — AWS, GCP, Azure, Kubernetes)
 
 Orbitron, statik uzun ömürlü bulut erişim anahtarlarını (`AWS_SECRET_ACCESS_KEY`, GCP Service Account JSON, Azure Client Secret) veritabanında saklamak yerine **OpenID Connect (OIDC) Workload Identity Federation** kullanır.
 

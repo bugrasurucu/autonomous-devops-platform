@@ -51,7 +51,7 @@ export function LoadingSkeleton({ rows = 3, showHeader = true }: { rows?: number
 }
 
 const shimmer: React.CSSProperties = {
-    background: 'linear-gradient(90deg, rgba(99,102,241,0.08), rgba(99,102,241,0.15), rgba(99,102,241,0.08))',
+    background: 'rgba(212, 162, 74,0.08)',
     animation: 'shimmerPulse 1.8s ease-in-out infinite',
 };
 
@@ -67,8 +67,8 @@ export function LoadingSpinner({ text = 'Loading...' }: { text?: string }) {
         }}>
             <div style={{
                 width: 36, height: 36, borderRadius: '50%',
-                border: '3px solid rgba(0,212,255,0.15)',
-                borderTopColor: '#00d4ff',
+                border: '3px solid rgba(212, 162, 74,0.15)',
+                borderTopColor: '#d4a24a',
                 animation: 'spin 0.8s linear infinite',
             }} />
             <div style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>

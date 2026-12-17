@@ -4,7 +4,7 @@ Honest, current status of what is production-ready and what is not. Update this 
 
 _Last reviewed: 2026-12-17_
 
-## ✅ Done
+## Done
 
 ### Security hardening
 - `JWT_SECRET` / `ENCRYPTION_KEY` mandatory (≥ 32 chars) in production; `docker-compose.prod.yml` fails fast without them
@@ -30,7 +30,7 @@ _Last reviewed: 2026-12-17_
 - Measured step durations (no random timings)
 - Health (`/api/health`, `/api/health/ready`), Prometheus metrics, Docker/Helm packaging, CI/CD, CodeQL
 
-## 🔲 Remaining
+## Remaining
 
 | Priority | Item | Why it matters |
 |:--:|------|----------------|

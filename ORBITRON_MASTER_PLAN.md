@@ -1,4 +1,4 @@
-# 🪐 Orbitron — Master Plan (Amaç, Gerçek Durum Analizi ve A'dan Z'ye Yapılacaklar)
+# Orbitron — Master Plan (Amaç, Gerçek Durum Analizi ve A'dan Z'ye Yapılacaklar)
 
 > Bu doküman `ORBITRON_PRODUCTION_PLAN.md` dosyasının yerini alır. Projenin **gerçek** durumunu (neyin çalıştığını, neyin simülasyon olduğunu) dürüstçe ortaya koyar ve Orbitron'u **kullanılabilir, multi-cloud bir ürüne** dönüştürmek için gereken tüm işleri öncelik sırasıyla listeler.
 >
@@ -31,7 +31,7 @@
 > [!TIP]
 > **v2.0 Güncellemesi:** Aşağıdaki `2.2` (Simülasyonlar) ve `2.4` (Güvenlik Açıkları) tablolarında tespit edilen **tüm** eksikler ve güvenlik zafiyetleri Faz 0–11 kapsamında giderilmiş, birim testleriyle (`12/12 PASS` — `devops-engine.spec.ts`) doğrulanmış ve Bölüm 7'de (`Execution Changelog`) kayıt altına alınmıştır.
 
-### 2.1 Gerçekten çalışanlar ✅ (v2.0 İtibarıyla Tüm Çekirdek ve Çoklu-Bulut Yetenekleri)
+### 2.1 Gerçekten çalışanlar (v2.0 İtibarıyla Tüm Çekirdek ve Çoklu-Bulut Yetenekleri)
 
 - NestJS API + Prisma/PostgreSQL: auth (JWT + AES-256-GCM şifreli RFC 6238 TOTP 2FA + SHA-256 kurtarma kodları + SSO kataloğu), kullanıcı/organizasyon, RBAC matrisi, değiştirilemez Audit Log (CSV/JSON dışa aktarma), plan & kota, deployment ve değiştirilemez sürüm (`Release Lineage v1..vN`) kayıtları, incident & 4 aşamalı SAAV kayıtları, aktivite akışı, token bütçesi ve otomatik model düşürme.
 - Next.js dashboard: tüm sayfalar render oluyor, polling koruması + JWT doğrulamalı SSE (`/api/logs/stream`) ve WebSocket ile canlı güncelleniyor; etkileşimli OpenAPI 3.1 gezgini (`/dashboard/openapi`) ve `⌘K` komut paleti mevcut.
@@ -40,7 +40,7 @@
 - Çoklu-Bulut (`AWS`, `GCP`, `Azure`, `Kubernetes`) 6 dosyalık DevOps paketi, OpenTofu Plan Diff (`+add ~change -destroy`, `iacHash`), Checkov/CIS Security Gate, 4 bulut karşılaştırmalı maliyet motoru, OPA/Rego v1 politika kapısı, doğal dil ile altyapı mutasyonu (`nl-mutate`) ve tek tıkla GitHub Setup PR (`github-pr`).
 - Resmi Helm v3 paketi (`charts/orbitron`), W3C OpenTelemetry dağıtık izleme (`GET /api/cost/traces`) ve Prometheus `/api/metrics` + health/readiness probe'ları.
 
-### 2.2 Simülasyon / sahte olanlar ⚠️ (kullanılabilirliği öldüren kısım)
+### 2.2 Simülasyon / sahte olanlar (kullanılabilirliği öldüren kısım)
 
 | Alan | Bugünkü gerçek | Neden sorun |
 |------|----------------|-------------|
@@ -54,7 +54,7 @@
 | **Rollback / Promote** | Yeni bir deployment kaydı oluşturuyor; artefakt/sürüm kavramı yok. | Gerçek sürüm yönetimi yok. |
 | **K8s topoloji sayfası** | Sabit pod listesi, istemci tarafı state. | Gerçek cluster ile bağlantısız. |
 
-### 2.3 Kullanılmayan / yarım bileşenler 🧩
+### 2.3 Kullanılmayan / yarım bileşenler 
 
 - **RabbitMQ** docker-compose'da var, kodda hiç kullanılmıyor. `ioredis` bağımlılığı var, kullanılmıyor.
 - **`orchestrator/` (Python)** — `agent_registry.py`, `orchestrator.py` backend'e bağlı değil.
@@ -62,7 +62,7 @@
 - **`k8s/`, `infrastructure/lambda`, `policies/finops`** — dokümante edilmiş ama otomatik akışta kullanılmıyor.
 - Test kapsamı fiilen sıfır (sadece iskelet `app.controller.spec.ts` ve `app.e2e-spec.ts`).
 
-### 2.4 Güvenlik açıkları 🔴 (öncelikli)
+### 2.4 Güvenlik açıkları (öncelikli)
 
 1. **Kota bypass:** `deployments.service.ts` ve `settings.service.ts` içinde e-postası `bugrahan` içeren **herkes** sınırsız deploy hakkı alıyor (`foo+bugrahan@x.com` ile kayıt olan biri dahil). → Rol tabanlı (`role = 'admin'`) yetkiye taşınmalı.
 2. **Varsayılan JWT secret:** `JWT_SECRET` yoksa koda gömülü sabit anahtar kullanılıyor. Production'da env yoksa uygulama **başlamamalı**.
@@ -252,7 +252,7 @@ interface CloudProvider {
 
 ### Faz 10 — Dokümantasyon · P0
 
-- [x] **J1.** README: gerçek durum tablosu (✅ çalışıyor / 🧪 simüle / 🗺️ planlı).
+- [x] **J1.** README: gerçek durum tablosu (çalışıyor / simüle / planlı).
 - [x] **J2.** `docs/architecture.md`: hedef multi-cloud mimari.
 - [x] **J3.** `docs/wiki/Wiki.md`: Wiki sayfaları gerçek durumla senkronize edildi.
 - [x] **J4.** `docs/getting-started.md`: 10 dakikada lokal kurulum + ilk multi-cloud deploy rehberi.
@@ -303,56 +303,56 @@ flowchart LR
 
 ## 7. Tamamlanan Fazlar ve Güncelleme Günlüğü (Execution Changelog)
 
-- **Faz 0 (Güvenlik, Kriptografi ve Altyapı Temizliği — Tamamlandı ✅):**
+- **Faz 0 (Güvenlik, Kriptografi ve Altyapı Temizliği — Tamamlandı ):**
   - `backend/src/common/crypto.util.ts`: `crypto-js` yerine Node.js native `aes-256-gcm` (`scryptSync` + 96-bit IV + 128-bit AuthTag) ve OAuth CSRF `state` imzalama/doğrulama (`signOAuthState` / `verifyOAuthState`) eklendi.
   - `backend/src/common/env.validation.ts`: Production ortamında `JWT_SECRET`, `ENCRYPTION_KEY`, `DATABASE_URL` doğrulaması (fail-fast) eklendi.
   - `backend/src/common/rate-limit.guard.ts`: Redis kapalıyken bellek-içi (in-memory) rate-limit fallback mekanizması eklendi.
   - `backend/src/main.ts`: Güvenlik başlıkları ve `http://localhost:3001/` & `/api` kök bilgi uç noktası eklendi.
-- **Faz 1 & Faz 2 (Derin Repo Analizi, Güvenlik Gate, Multi-Cloud Maliyet Motoru ve Plan Diff — Tamamlandı ✅):**
+- **Faz 1 & Faz 2 (Derin Repo Analizi, Güvenlik Gate, Multi-Cloud Maliyet Motoru ve Plan Diff — Tamamlandı ):**
   - `backend/src/deployments/devops-engine.ts`: `deepInspectGitHubRepository`, `evaluateSecurityGate` (Checkov/Hadolint/Trivy kuralları) ve `calculateMultiCloudCostReport` (AWS, GCP, Azure, Kubernetes karşılaştırmalı maliyet motoru) eklendi.
   - `backend/src/providers/cloud-provider.registry.ts`: `CLOUD_PROVIDER_CATALOG` ve `buildStructuredPlanDiff` eklendi.
   - `backend/src/deployments/deployments.service.ts` & `deployments.controller.ts`: Multi-Cloud IaC üretimi, `/api/deployments/providers`, `/api/deployments/:id/plan-diff`, `/api/deployments/:id/destroy` uç noktaları, `execFile` güvenliği ve PostgreSQL `provider` sütunu senkronizasyonu tamamlandı.
-- **Telemetri ve Veritabanı İyileştirmeleri (Tamamlandı ✅):**
+- **Telemetri ve Veritabanı İyileştirmeleri (Tamamlandı ):**
   - `backend/prisma/schema.prisma`: PostgreSQL şeması (`deployments.provider`, `audit_logs`, `notification_channels`) canlı veritabanı ile senkronize edildi (`prisma db push`).
   - `backend/src/cost-monitor/cost-monitor.service.ts`: macOS dosya önbelleği nedeniyle `os.freemem()`'in yanlışlıkla `%100 Memory — Critical!` uyarısı üretmesi engellendi; konteyner/süreç RSS tabanlı gerçekçi bellek telemetrisine geçildi.
-- **Faz 3 & Faz 4 (Gerçek Ajan Araçları, Guardrail Politikası, Token Model Düşürme, 10-Stack Benchmark & SAAV Runbook/Webhook — Tamamlandı ✅):**
+- **Faz 3 & Faz 4 (Gerçek Ajan Araçları, Guardrail Politikası, Token Model Düşürme, 10-Stack Benchmark & SAAV Runbook/Webhook — Tamamlandı ):**
   - `backend/src/agents/agent-tools.registry.ts`: `AGENT_TOOLS_CATALOG`, `evaluateToolGuardrail`, `executeDeterministicAgentTool` ve 10 arketipli `runMultiStackBenchmarkSuite` eklendi (`GET /api/agents/tools`, `GET /api/agents/benchmark`).
   - `backend/src/token-budget/token-budget.service.ts`: `resolveModelWithinBudget` ile token bütçesi %80'i aştığında pahalı modellerden ekonomik modellere otomatik geçiş eklendi.
   - `backend/src/incidents/incidents.service.ts` & `incidents.controller.ts`: Deklaratif YAML Remediation Runbook'ları (`GET /api/incidents/runbooks`), 4 aşamalı SAAV zaman çizelgesi (`GET /api/incidents/:id/saav-timeline`) ve çoklu-bulut alarm webhook alıcısı (`POST /api/incidents/webhook/:provider`) eklendi.
-  - `backend/src/deployments/deployments.service.ts` & `frontend/src/app/dashboard/preview/[id]/page.tsx`: GitHub Setup PR hazırlama (`POST /api/deployments/:id/github-pr`) ve önizleme ekranına `🔀 Prepare GitHub Setup PR` özelliği eklendi.
-- **Faz 5, Faz 7 & Faz 8 (FinOps OPA/Rego & Anomali Motoru, RBAC/Audit Dışa Aktarma, OpenAPI 3.1 & Birim Testleri — Tamamlandı ✅):**
+  - `backend/src/deployments/deployments.service.ts` & `frontend/src/app/dashboard/preview/[id]/page.tsx`: GitHub Setup PR hazırlama (`POST /api/deployments/:id/github-pr`) ve önizleme ekranına `Prepare GitHub Setup PR` özelliği eklendi.
+- **Faz 5, Faz 7 & Faz 8 (FinOps OPA/Rego & Anomali Motoru, RBAC/Audit Dışa Aktarma, OpenAPI 3.1 & Birim Testleri — Tamamlandı ):**
   - `backend/src/finops/finops.service.ts` & `finops.controller.ts`: Çoklu-bulut harcama kırılımı, 30 günlük maliyet projeksiyonu, maliyet anomalisi tespiti, OpenTofu/Terraform `iacDiffPatch` önerileri ve OPA/Rego politika değerlendiricisi (`GET /api/finops/opa-evaluate`) eklendi.
   - `backend/src/tenants/tenants.service.ts` & `tenants.controller.ts`: Ortam bazlı RBAC yetki matrisi (`GET /api/tenants/rbac-matrix`) ve Audit Log sorgulama + CSV/JSON dışa aktarma (`GET /api/tenants/audit-logs`, `GET /api/tenants/audit-logs/export`) eklendi.
   - `backend/src/main.ts`: OpenAPI 3.1 şema uç noktası (`GET /api/openapi.json`) eklendi.
   - `backend/src/deployments/devops-engine.spec.ts`: Faz 0–3 çekirdek motorlarını doğrulayan Jest birim test paketi (`7/7 PASS`) eklendi.
-- **Faz 6 & Faz 10 (FinOps/Audit Log UI Panelleri, Komut Paleti & Tüm Dokümantasyon/ADR Seti — Tamamlandı ✅):**
+- **Faz 6 & Faz 10 (FinOps/Audit Log UI Panelleri, Komut Paleti & Tüm Dokümantasyon/ADR Seti — Tamamlandı ):**
   - `frontend/src/app/dashboard/finops/page.tsx`: 30 günlük harcama projeksiyonu, OpenTofu `iacDiffPatch` önizlemesi ve OPA/Rego politika doğrulama kartları eklendi.
-  - `frontend/src/app/dashboard/team/page.tsx`: Değiştirilemez Güvenlik/Yönetişim Audit Log tablosu ve tek tıkla CSV dışa aktarma (`⬇ Export CSV`) eklendi.
+  - `frontend/src/app/dashboard/team/page.tsx`: Değiştirilemez Güvenlik/Yönetişim Audit Log tablosu ve tek tıkla CSV dışa aktarma (`Export CSV`) eklendi.
   - `docs/getting-started.md`, `docs/cloud-setup/keyless-oidc-guide.md`, `docs/adr/001-architecture-decisions.md` ve `.env.example` oluşturuldu/güncellendi.
-- **UI Kararlılık, Polling Koruma, IaC Özet Şeridi ve Etkileşimli OpenAPI 3.1 Gezgini İyileştirmeleri (Tamamlandı ✅):**
+- **UI Kararlılık, Polling Koruma, IaC Özet Şeridi ve Etkileşimli OpenAPI 3.1 Gezgini İyileştirmeleri (Tamamlandı ):**
   - `backend/src/common/rate-limit.guard.ts`: Global `APP_GUARD` seviyesinde çalışan `RateLimitGuard`'ın yoğun dashboard `GET` polling isteklerinde `429 Too Many Requests` döndürerek arayüz verilerini sıfırlaması engellendi (`GET` ve yerel geliştirme trafiği muaf tutuldu, plan limitleri yükseltildi).
-  - `frontend/src/app/dashboard/page.tsx` & `frontend/src/app/dashboard/deployments/page.tsx`: Polling sırasında geçici ağ hatalarında mevcut `deployments`, `stats`, `metrics` ve `usage` state'lerinin korunması sağlandı; her deployment satırına doğrudan `🌐 Live Preview` ve `📦 IaC & Plan Diff` (`?tab=artifacts`) butonları eklendi.
-  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: `?tab=artifacts` URL parametresi desteği ve tüm görünüm sekmelerinde sabit kalan **OpenTofu Plan Diff (`+add ~change -destroy`, `iacHash`)**, **Security Gate (`100% PASSED`)**, **Multi-Cloud Cost** ve **`🔀 Prepare GitHub Setup PR`** özet şeridi eklendi.
-  - `frontend/src/app/dashboard/finops/page.tsx`: Varsayılan deterministik FinOps veri seti ile sayfa açılışında **🛡️ Open Policy Agent (Rego v1) — FinOps Policy Gate**, çoklu-bulut harcama dağılımı (`AWS / GCP / Azure`), **30-Day Projection** ve **OpenTofu `iacDiffPatch`** bloklarının anında görüntülenmesi sağlandı.
-  - `frontend/src/app/dashboard/openapi/page.tsx`, `frontend/src/components/CommandPalette.tsx` & `frontend/src/app/dashboard/layout.tsx`: Etkileşimli **OpenAPI 3.1 Specification Explorer** (`/dashboard/openapi`) sayfası oluşturuldu; üst bara ve sol menüye `📜 OpenAPI 3.1` ve `⌘K Search` butonları eklendi, `CommandPalette` üzerinden doğrudan yönlendirme (`router.push('/dashboard/openapi')`) aktif edildi.
-- **Faz 3, Faz 4 ve Faz 8 UI/CI Uçtan Uca Entegrasyonu (Tamamlandı ✅):**
-  - `frontend/src/app/dashboard/agents/page.tsx`: **🛡️ Tool Guardrails** kataloğu görüntüleyicisi (`GET /api/agents/tools`) ve **🧪 Run 10-Stack Benchmark Suite** (`GET /api/agents/benchmark`) sonuç tablosu eklendi.
-  - `frontend/src/app/dashboard/self-healing/page.tsx`: **🔔 Multi-Cloud Alarm Webhook Receiver** simülatörü (`AWS CloudWatch`, `GCP Monitoring`, `Azure Monitor`, `Prometheus Alertmanager`), **📜 YAML Runbooks** görüntüleyicisi (`GET /api/incidents/runbooks`) ve her incident için **🔍 4-Stage SAAV Timeline** denetleyicisi (`GET /api/incidents/:id/saav-timeline`) eklendi.
+  - `frontend/src/app/dashboard/page.tsx` & `frontend/src/app/dashboard/deployments/page.tsx`: Polling sırasında geçici ağ hatalarında mevcut `deployments`, `stats`, `metrics` ve `usage` state'lerinin korunması sağlandı; her deployment satırına doğrudan `Live Preview` ve `IaC & Plan Diff` (`?tab=artifacts`) butonları eklendi.
+  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: `?tab=artifacts` URL parametresi desteği ve tüm görünüm sekmelerinde sabit kalan **OpenTofu Plan Diff (`+add ~change -destroy`, `iacHash`)**, **Security Gate (`100% PASSED`)**, **Multi-Cloud Cost** ve **`Prepare GitHub Setup PR`** özet şeridi eklendi.
+  - `frontend/src/app/dashboard/finops/page.tsx`: Varsayılan deterministik FinOps veri seti ile sayfa açılışında **Open Policy Agent (Rego v1) — FinOps Policy Gate**, çoklu-bulut harcama dağılımı (`AWS / GCP / Azure`), **30-Day Projection** ve **OpenTofu `iacDiffPatch`** bloklarının anında görüntülenmesi sağlandı.
+  - `frontend/src/app/dashboard/openapi/page.tsx`, `frontend/src/components/CommandPalette.tsx` & `frontend/src/app/dashboard/layout.tsx`: Etkileşimli **OpenAPI 3.1 Specification Explorer** (`/dashboard/openapi`) sayfası oluşturuldu; üst bara ve sol menüye `OpenAPI 3.1` ve `⌘K Search` butonları eklendi, `CommandPalette` üzerinden doğrudan yönlendirme (`router.push('/dashboard/openapi')`) aktif edildi.
+- **Faz 3, Faz 4 ve Faz 8 UI/CI Uçtan Uca Entegrasyonu (Tamamlandı ):**
+  - `frontend/src/app/dashboard/agents/page.tsx`: **Tool Guardrails** kataloğu görüntüleyicisi (`GET /api/agents/tools`) ve **Run 10-Stack Benchmark Suite** (`GET /api/agents/benchmark`) sonuç tablosu eklendi.
+  - `frontend/src/app/dashboard/self-healing/page.tsx`: **Multi-Cloud Alarm Webhook Receiver** simülatörü (`AWS CloudWatch`, `GCP Monitoring`, `Azure Monitor`, `Prometheus Alertmanager`), **YAML Runbooks** görüntüleyicisi (`GET /api/incidents/runbooks`) ve her incident için **4-Stage SAAV Timeline** denetleyicisi (`GET /api/incidents/:id/saav-timeline`) eklendi.
   - `.github/workflows/ci.yml`: Backend CI iş akışına `npx jest src/deployments/devops-engine.spec.ts --runInBand` birim ve 10-stack regresyon testi adımı eklendi.
-- **Faz 1 (B2), Faz 4 (E1, E6), Faz 6 (G2, G6) ve Faz 7 (H6) Tamamlamaları (Tamamlandı ✅):**
+- **Faz 1 (B2), Faz 4 (E1, E6), Faz 6 (G2, G6) ve Faz 7 (H6) Tamamlamaları (Tamamlandı ):**
   - `backend/src/deployments/devops-engine.ts` & `deployments.service.ts`: Deterministik Hadolint & OCI Image Digest doğrulaması (`verifyDockerfileAndBuildPlan`) ve GitLab (`gitlab.com/api/v4`) / Bitbucket (`api.bitbucket.org/2.0`) depo analizi desteği eklendi (`devops-engine.spec.ts` `8/8 PASS`).
   - `backend/src/cost-monitor/cost-monitor.service.ts` & `cost-monitor.controller.ts`: OpenTelemetry OTLP uyumlu dağıtık izleme (trace & span) uç noktası (`GET /api/cost/traces`) eklendi.
   - `frontend/src/app/dashboard/settings/page.tsx`: Bildirim kanallarına Slack, PagerDuty, Email ve Generic Webhook yanı sıra **Discord Webhook** ve **Microsoft Teams Webhook** seçenekleri eklendi.
-  - `frontend/src/app/dashboard/pipeline/page.tsx`: `Development → Staging → Production` ortam sürüm matrisi, doğrudan `📦 IaC & Plan Diff` bağlantısı ve `💥 Destroy (tofu destroy)` aksiyonu eklendi.
-  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: Özet şeridine `🐳 Hadolint & OCI Digest` rozeti eklendi ve K8s topoloji logları gerçek dağıtımın port, OCI digest ve OpenTofu `iacHash` verilerine bağlandı.
-- **Faz 1 (B4), Faz 2 (C7), Faz 6 (G4), Faz 7 (H2, H4), Faz 8 (I2, I3, I5, I6) ve Faz 11 (Z1–Z4) Tamamlamaları — Master Plan %100 Tamamlandı (Tamamlandı ✅):**
+  - `frontend/src/app/dashboard/pipeline/page.tsx`: `Development → Staging → Production` ortam sürüm matrisi, doğrudan `IaC & Plan Diff` bağlantısı ve `Destroy (tofu destroy)` aksiyonu eklendi.
+  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: Özet şeridine `Hadolint & OCI Digest` rozeti eklendi ve K8s topoloji logları gerçek dağıtımın port, OCI digest ve OpenTofu `iacHash` verilerine bağlandı.
+- **Faz 1 (B4), Faz 2 (C7), Faz 6 (G4), Faz 7 (H2, H4), Faz 8 (I2, I3, I5, I6) ve Faz 11 (Z1–Z4) Tamamlamaları — Master Plan %100 Tamamlandı (Tamamlandı ):**
   - `backend/src/auth/auth.service.ts`, `auth.controller.ts` & `frontend/src/app/dashboard/settings/page.tsx`: Kurumsal SSO sağlayıcı kataloğu (`GET /api/auth/sso-providers` — Okta OIDC, Azure Entra SAML 2.0, Google Workspace OIDC, GitHub OAuth) ve HMAC-SHA1 tabanlı RFC 6238 TOTP iki faktörlü kimlik doğrulama (`POST /api/auth/2fa/setup`, `POST /api/auth/2fa/verify`) eklendi.
-  - `backend/src/billing/billing.service.ts`, `billing.controller.ts` & `frontend/src/app/dashboard/billing/page.tsx`: Organizasyon fatura geçmişi (`GET /api/billing/invoices`) ve **🧾 Invoice History & Billing Ledger** tablosu eklendi.
-  - `backend/src/deployments/deployments.service.ts`, `deployments.controller.ts` & `frontend/src/app/dashboard/preview/[id]/page.tsx`: Değiştirilemez sürüm geçmişi (`GET /api/deployments/:id/releases`), doğal dil ile altyapı mutasyonu + çoklu bölge aktif-aktif failover sentezi (`POST /api/deployments/:id/nl-mutate`) ve **✨ AI Infra Copilot (NL Mutate & Active-Active Failover)** etkileşimli paneli eklendi.
+  - `backend/src/billing/billing.service.ts`, `billing.controller.ts` & `frontend/src/app/dashboard/billing/page.tsx`: Organizasyon fatura geçmişi (`GET /api/billing/invoices`) ve **Invoice History & Billing Ledger** tablosu eklendi.
+  - `backend/src/deployments/deployments.service.ts`, `deployments.controller.ts` & `frontend/src/app/dashboard/preview/[id]/page.tsx`: Değiştirilemez sürüm geçmişi (`GET /api/deployments/:id/releases`), doğal dil ile altyapı mutasyonu + çoklu bölge aktif-aktif failover sentezi (`POST /api/deployments/:id/nl-mutate`) ve **AI Infra Copilot (NL Mutate & Active-Active Failover)** etkileşimli paneli eklendi.
   - `backend/src/agents/agents.service.ts`, `agents.controller.ts` & `frontend/src/app/dashboard/agents/page.tsx`: İzole namespace'te (`tenant-<orgId>-byoa`) özel ajan kaydetme (**BYOA** — `POST /api/agents/custom`) ve Air-Gapped / On-Premises (`Ollama`, `Harbor`, `OpenTofu Mirror`) çalışma zamanı profili (`GET /api/agents/runtime-profile`) eklendi.
   - `.github/workflows/cd.yml`: Syft ile SPDX JSON SBOM üretimi (`anchore/sbom-action`), Sigstore Cosign ile anahtarsız OIDC imaj imzalama (`sigstore/cosign-installer`) ve PR başına geçici önizleme ortamı (`pr-preview-environment`) iş akışı eklendi.
   - `backend/src/deployments/devops-engine.spec.ts`: Birim ve regresyon test paketi `9/9 PASS` olarak doğrulandı.
-- **Derin Güvenlik Denetimi (Security Audit) ve Açık Kapatma İyileştirmeleri (Tamamlandı ✅):**
+- **Derin Güvenlik Denetimi (Security Audit) ve Açık Kapatma İyileştirmeleri (Tamamlandı ):**
   - `backend/prisma/schema.prisma` & `backend/src/auth/auth.service.ts`:
     - **2FA (RFC 6238 TOTP) Sıkılaştırması:** `two_factor_secret` (AES-256-GCM ile şifreli CSPRNG), `two_factor_enabled`, `two_factor_last_step` (replay koruması) ve `two_factor_recovery_hashes` (SHA-256 tek kullanımlık kurtarma kodları) veritabanı alanları eklendi (`prisma db push`); kurulum yanıtında TOTP kodunun sızdırılması kaldırıldı ve parola ile girişte (`POST /api/auth/login`) aktif 2FA zorunluluğu (`2FA_REQUIRED`) devreye alındı.
     - **Hassas Alan Sızıntısı Koruması (`SENSITIVE_USER_FIELDS`):** `sanitizeUser` ve `exportUserData` yanıtlarından `passwordHash`, `githubToken`, `twoFactorSecret`, `twoFactorLastStep` ve `twoFactorRecoveryHashes` alanlarının tamamen temizlenmesi garanti altına alındı.
@@ -364,16 +364,16 @@ flowchart LR
   - `backend/src/billing/billing.service.ts`: Stripe yapılandırılmadığında sahte "paid" fatura üretilmesi kaldırıldı (`invoices: []`) ve `createCheckoutSession` / `createPortalSession` üzerindeki `returnUrl` parametresine Open Redirect koruması (`safeReturnUrl`) eklendi.
   - `backend/src/deployments/deployments.service.ts`: Doğal dil ile altyapı değişikliği (`POST /api/deployments/:id/nl-mutate`) varsayılan olarak güvenli `dry-run` moduna alındı; canlı (`production`) ortam değişikliklerinde açık `apply: true` ve `confirm: projectName` doğrulaması zorunlu kılındı.
   - `.github/PULL_REQUEST_TEMPLATE.md` & `ORBITRON_PRODUCTION_PLAN.md`: Şablon ve üretim planı dosyalarındaki eski yer tutucular (`Closes #123` vb.) temizlenerek güncel Multi-Cloud & Güvenlik doğrulama kontrol listesiyle senkronize edildi.
-- **Helm v3 Chart (`charts/orbitron`), 2FA Login Challenge UI, OpenTelemetry W3C Trace Gezgini & Release Lineage Tablosu (Tamamlandı ✅):**
+- **Helm v3 Chart (`charts/orbitron`), 2FA Login Challenge UI, OpenTelemetry W3C Trace Gezgini & Release Lineage Tablosu (Tamamlandı ):**
   - `charts/orbitron/` (`Chart.yaml`, `values.yaml`, `templates/orbitron-stack.yaml`) & `.github/workflows/cd.yml`: Orbitron Control Plane API, Web Console, HPA v2 ve Tenant Isolation `NetworkPolicy` kaynaklarını içeren resmi Helm v3 paketi oluşturuldu; CD iş akışına `helm lint` ve `helm template` doğrulama adımı (`helm-deploy` — Faz 8 `I5`) eklendi.
-  - `frontend/src/app/login/page.tsx`, `frontend/src/lib/auth-context.tsx` & `frontend/src/lib/api.ts`: 2FA aktif kullanıcılar için giriş ekranında otomatik açılan **🔐 2FA Authenticator / Recovery Code** doğrulama alanı eklendi.
-  - `frontend/src/app/dashboard/self-healing/page.tsx`: **🔭 OpenTelemetry OTLP Traces** (`GET /api/cost/traces` — Faz 4 `E1`) W3C `traceId` / `spanId` dağıtık izleme tablosu eklendi.
-  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: **🏷️ Release Lineage** (`GET /api/deployments/:id/releases` — Faz 1 `B4`) değiştirilemez sürüm geçmişi (`version`, `imageDigest`, `iacHash`, `cloudProvider`) tablosu eklendi.
-- **README v2.0 Durum Tablosu, Tam API Referansı ve Genişletilmiş Güvenlik/Yönetişim Birim Testleri (`4/4 Test Suites, 24/24 PASS` — Tamamlandı ✅):**
-  - `README.md` & `ORBITRON_MASTER_PLAN.md`: `📊 What works today` durum tablosu, `📡 API reference` uç nokta listesi ve Bölüm 2 (`Gerçek Durum Analizi`) v2.0 mimarisiyle tam uyumlu hale getirildi.
+  - `frontend/src/app/login/page.tsx`, `frontend/src/lib/auth-context.tsx` & `frontend/src/lib/api.ts`: 2FA aktif kullanıcılar için giriş ekranında otomatik açılan **2FA Authenticator / Recovery Code** doğrulama alanı eklendi.
+  - `frontend/src/app/dashboard/self-healing/page.tsx`: **OpenTelemetry OTLP Traces** (`GET /api/cost/traces` — Faz 4 `E1`) W3C `traceId` / `spanId` dağıtık izleme tablosu eklendi.
+  - `frontend/src/app/dashboard/preview/[id]/page.tsx`: **Release Lineage** (`GET /api/deployments/:id/releases` — Faz 1 `B4`) değiştirilemez sürüm geçmişi (`version`, `imageDigest`, `iacHash`, `cloudProvider`) tablosu eklendi.
+- **README v2.0 Durum Tablosu, Tam API Referansı ve Genişletilmiş Güvenlik/Yönetişim Birim Testleri (`4/4 Test Suites, 24/24 PASS` — Tamamlandı ):**
+  - `README.md` & `ORBITRON_MASTER_PLAN.md`: `What works today` durum tablosu, `API reference` uç nokta listesi ve Bölüm 2 (`Gerçek Durum Analizi`) v2.0 mimarisiyle tam uyumlu hale getirildi.
   - `backend/src/common/crypto.util.ts` (`verifyOAuthState`): `Buffer.from(..., 'hex')` çağrısının hex olmayan sonekleri sessizce yok saymasını engellemek için kanonik `base64url` bütünlük kontrolü ve katı 64 karakterlik `/^[0-9a-f]{64}$/i` imza doğrulaması eklendi.
   - `backend/src/deployments/devops-engine.spec.ts` & `backend/src/auth/auth.service.spec.ts`: Tahrif edilmiş OAuth CSRF `state` reddi, güvensiz IaC/Dockerfile için Checkov Security Gate `BLOCKED` doğrulaması, bütçe aşımı tespiti ve `AuthService` birim testleri güncellenerek tüm backend test paketi `4/4 Suite (24/24 Test) PASS` seviyesine çıkarıldı.
-- **Tüm Platform İş Akışlarının 5 Uzman Ajan Filosuna (`bootstrap`, `infra`, `finops`, `pipeline`, `sre` + BYOA) Uçtan Uca Bağlanması (`4/4 Suite, 27/27 PASS` — Tamamlandı ✅):**
+- **Tüm Platform İş Akışlarının 5 Uzman Ajan Filosuna (`bootstrap`, `infra`, `finops`, `pipeline`, `sre` + BYOA) Uçtan Uca Bağlanması (`4/4 Suite, 27/27 PASS` — Tamamlandı ):**
   - `backend/src/agents/agents.service.ts`, `agents.controller.ts` & `agent-tools.registry.ts`:
     - `bootstrap-agent` 5. çekirdek ajan olarak `AGENT_DEFINITIONS` listesine eklendi; BYOA özel ajanları (`custom-*`) `prisma.agentConfig` üzerinden kalıcı hale getirildi (`hydrateCustomAgents`) ve `DELETE /api/agents/custom/:id` eklendi.
     - Tüm servislerin (`Deployments`, `Incidents`, `FinOps`, `CostMonitor`) ortak kullanacağı `executeAgent(...)` ve doğrudan guardrail korumalı araç yürütme (`POST /api/agents/:id/invoke-tool`) + `GET /api/agents/executions/recent` uç noktaları eklendi.
@@ -386,7 +386,7 @@ flowchart LR
     - `CostMonitorService.applyScaling` `sre-agent` (`cloud.scale`) aracına bağlandı ve `getOpenTelemetryTraces` içindeki eksik `where: { userId }` tenant izolasyon açığı kapatıldı.
   - `frontend/src/lib/api.ts` & Dashboard UI (`agents`, `pipeline`, `finops`, `self-healing`, `preview/[id]`, `settings`, `CommandPalette`):
     - `api.ts` içine `invokeAgentTool`, `deleteCustomAgent`, `getRecentAgentExecutions`, `getFinOpsOpa`, `chatWithContainer` eklendi ve CSV `exportAuditLogs` yanıt ayrıştırması düzeltildi.
-    - `agents/page.tsx` üzerinde Tool Catalog (`tool.name`) ve Benchmark alan eşleştirme hataları düzeltildi; **⚡ Direct Guardrail-Enforced Tool Runner**, deployment hedef seçici, `?agent=` derin bağlantı, BYOA silme/tam form ve Reasoning Chain üzerinde `input` + Guardrail rozetleri eklendi.
+    - `agents/page.tsx` üzerinde Tool Catalog (`tool.name`) ve Benchmark alan eşleştirme hataları düzeltildi; **Direct Guardrail-Enforced Tool Runner**, deployment hedef seçici, `?agent=` derin bağlantı, BYOA silme/tam form ve Reasoning Chain üzerinde `input` + Guardrail rozetleri eklendi.
     - `pipeline`, `finops`, `self-healing`, `preview/[id]`, `settings` ve `CommandPalette` sayfaları 5 çekirdek ajan + BYOA filosuyla tam bağlandı (`settings` artık dinamik `getAgents()` + `getModels()` + `temperature` + `customPrompt` destekliyor; `self-healing` YAML runbook/SAAV alan eşleştirmesi düzeltildi).
   - `ORBITRON_PRODUCT_OVERVIEW.md`, `docs/architecture.md`, `docs/adr/001-architecture-decisions.md`, `docs/wiki/Wiki.md`, `docs/wiki/Code.md` & `devops-engine.spec.ts`: Eski RabbitMQ ve 4-ajan referansları temizlendi; yeni ajan/guardrail/tenant-izolasyon testleriyle tüm backend testleri `4/4 Suite (27/27 Test) PASS` ve frontend production build (`17/17` sayfa) hatasız doğrulandı.
 

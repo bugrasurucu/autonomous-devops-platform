@@ -14,7 +14,7 @@ Altyapı ajanı ile Pipeline ajanı arasına yerleşen bu ajan, dağıtım önce
 
 ---
 
-## ⚠️ Mevcut Sınırlamalar
+## Mevcut Sınırlamalar
 
 | Özellik | Mevcut Durum | Yol Haritası |
 |---------|-------------|--------------|
@@ -67,9 +67,9 @@ thresholds:
 
 Karar ağacı:
 ```
-Tahmini maliyet ≤ per_deploy_max_usd → ✅ ONAY → Pipeline devam
-Tahmini maliyet > per_deploy_max_usd → ⚠️ UYARI → İnsan onayı iste
-Tahmini maliyet > monthly_budget_usd → 🛑 DURDUR → Pipeline'ı kes
+Tahmini maliyet ≤ per_deploy_max_usd → ONAY → Pipeline devam
+Tahmini maliyet > per_deploy_max_usd → UYARI → İnsan onayı iste
+Tahmini maliyet > monthly_budget_usd → DURDUR → Pipeline'ı kes
 ```
 
 ### 3. Maliyet Optimizasyon Önerileri
@@ -84,10 +84,10 @@ Infracost çıktısını analiz ederek AutoFix önerileri:
 
 Her dağıtımda Artifact olarak maliyet raporu üret:
 ```markdown
-## 💰 Maliyet Raporu — [Proje Adı]
+## Maliyet Raporu — [Proje Adı]
 - **Tahmini Aylık Maliyet:** $XXX
 - **Bu Dağıtımın Ek Maliyeti:** $XX
-- **Bütçe Durumu:** ✅ Sınırlar içinde / ⚠️ Uyarı / 🛑 Aşım
+- **Bütçe Durumu:** Sınırlar içinde / Uyarı / Aşım
 - **Optimizasyon Önerileri:** X adet
 ```
 

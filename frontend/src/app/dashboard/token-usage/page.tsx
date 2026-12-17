@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
+import { Icon } from '@/components/Icon';
 import { api } from '@/lib/api';
 
 interface UsageData {
@@ -11,26 +12,26 @@ interface UsageData {
     byAgent: { agentId: string; _sum: { inputTokens: number; outputTokens: number; costUsd: number } }[];
 }
 
-const MODEL_META: Record<string, { label: string; color: string; icon: string }> = {
-    'claude-haiku-4-5-20251001': { label: 'Claude Haiku',    color: '#f59e0b', icon: '⚡' },
-    'claude-sonnet-4-6':         { label: 'Claude Sonnet',   color: '#8b5cf6', icon: '🎵' },
-    'gpt-4.1-mini':              { label: 'GPT-4.1 Mini',    color: '#34d399', icon: '🤖' },
-    'gpt-4o':                    { label: 'GPT-4o',          color: '#06b6d4', icon: '🧠' },
-    'gpt-4o-mini':               { label: 'GPT-4o Mini',     color: '#818cf8', icon: '🤖' },
-    'gemini-2.0-flash':          { label: 'Gemini Flash',    color: '#4ade80', icon: '💎' },
+const MODEL_META: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
+    'claude-haiku-4-5-20251001': { label: 'Claude Haiku',    color: '#d9a441', icon: <Icon name="zap" /> },
+    'claude-sonnet-4-6':         { label: 'Claude Sonnet',   color: '#8fa3b8', icon: '🎵' },
+    'gpt-4.1-mini':              { label: 'GPT-4.1 Mini',    color: '#68b88a', icon: <Icon name="agent" /> },
+    'gpt-4o':                    { label: 'GPT-4o',          color: '#8fa3b8', icon: <Icon name="brain" /> },
+    'gpt-4o-mini':               { label: 'GPT-4o Mini',     color: '#d4a24a', icon: <Icon name="agent" /> },
+    'gemini-2.0-flash':          { label: 'Gemini Flash',    color: '#4ade80', icon: <Icon name="gem" /> },
 };
 
-const AGENT_META: Record<string, { color: string; icon: string; label: string }> = {
-    'infra-agent':     { color: '#818cf8', icon: '🏗️', label: 'Infra'     },
-    'pipeline-agent':  { color: '#34d399', icon: '🔄', label: 'Pipeline'  },
-    'finops-agent':    { color: '#fbbf24', icon: '💰', label: 'FinOps'    },
-    'sre-agent':       { color: '#f87171', icon: '🛡️', label: 'SRE'       },
-    'bootstrap-agent': { color: '#a78bfa', icon: '🚀', label: 'Bootstrap' },
+const AGENT_META: Record<string, { color: string; icon: React.ReactNode; label: string }> = {
+    'infra-agent':     { color: '#d4a24a', icon: '', label: 'Infra'     },
+    'pipeline-agent':  { color: '#68b88a', icon: <Icon name="refresh" />, label: 'Pipeline'  },
+    'finops-agent':    { color: '#d9a441', icon: <Icon name="cost" />, label: 'FinOps'    },
+    'sre-agent':       { color: '#e06c5e', icon: '', label: 'SRE'       },
+    'bootstrap-agent': { color: '#8fa3b8', icon: <Icon name="rocket" />, label: 'Bootstrap' },
 };
 
 // ── Sub-components ────────────────────────────────────────────────
 
-function StatCard({ label, value, sub, color, icon }: { label: string; value: string; sub?: string; color: string; icon: string }) {
+function StatCard({ label, value, sub, color, icon }: { label: string; value: string; sub?: string; color: string; icon: React.ReactNode }) {
     return (
         <div className="glass-card" style={{ padding: '16px 20px' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
@@ -51,12 +52,12 @@ function StatCard({ label, value, sub, color, icon }: { label: string; value: st
 
 function GradientBar({ value, max, color, height = 6 }: { value: number; max: number; color: string; height?: number }) {
     const pct = max > 0 ? Math.min(Math.round((value / max) * 100), 100) : 0;
-    const barColor = pct >= 90 ? '#f87171' : pct >= 75 ? '#fbbf24' : color;
+    const barColor = pct >= 90 ? '#e06c5e' : pct >= 75 ? '#d9a441' : color;
     return (
         <div style={{ height, borderRadius: height / 2, background: 'rgba(30,41,59,0.8)', overflow: 'hidden', marginTop: 6 }}>
             <div style={{
                 height: '100%', width: `${pct}%`, borderRadius: height / 2,
-                background: `linear-gradient(90deg, ${barColor}70, ${barColor})`,
+                background: `${barColor}`,
                 transition: 'width 1s ease',
                 boxShadow: pct >= 75 ? `0 0 8px ${barColor}50` : 'none',
             }} />
@@ -136,13 +137,13 @@ export default function TokenUsagePage() {
 
     if (loading) return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-secondary)', fontSize: 13, paddingTop: 40 }}>
-            <div style={{ width: 16, height: 16, border: '2px solid #00ffc8', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+            <div style={{ width: 16, height: 16, border: '2px solid #68b88a', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
             Loading token analytics…
         </div>
     );
 
     if (error) return (
-        <div className="glass-card" style={{ padding: 20, color: '#f87171', fontSize: 13 }}>❌ {error}</div>
+        <div className="glass-card" style={{ padding: 20, color: '#e06c5e', fontSize: 13 }}><Icon name="fail" /> {error}</div>
     );
 
     if (!data) return (
@@ -157,18 +158,18 @@ export default function TokenUsagePage() {
     const projectedMonthly = data.costUsd * (30 / new Date().getDate());
 
     const modelSegments = data.byModel.map(m => {
-        const meta = MODEL_META[m.model] ?? { color: '#818cf8', label: m.model };
+        const meta = MODEL_META[m.model] ?? { color: '#d4a24a', label: m.model };
         const val = view === 'cost' ? (m._sum.costUsd ?? 0) : (m._sum.inputTokens ?? 0) + (m._sum.outputTokens ?? 0);
         return { value: val, color: meta.color, label: meta.label };
     });
 
     const agentSegments = data.byAgent.map(a => {
-        const meta = AGENT_META[a.agentId] ?? { color: '#818cf8', label: a.agentId };
+        const meta = AGENT_META[a.agentId] ?? { color: '#d4a24a', label: a.agentId };
         const val = view === 'cost' ? (a._sum.costUsd ?? 0) : (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0);
         return { value: val, color: meta.color, label: meta.label };
     });
 
-    const statusColor = usagePct >= 90 ? '#f87171' : usagePct >= 70 ? '#fbbf24' : '#34d399';
+    const statusColor = usagePct >= 90 ? '#e06c5e' : usagePct >= 70 ? '#d9a441' : '#68b88a';
 
     return (
         <div style={{ maxWidth: 960 }}>
@@ -187,11 +188,11 @@ export default function TokenUsagePage() {
                     {(['tokens', 'cost'] as const).map(v => (
                         <button key={v} onClick={() => setView(v)} style={{
                             padding: '5px 14px', borderRadius: 6, fontSize: 11, fontWeight: 600, cursor: 'pointer', border: 'none',
-                            background: view === v ? 'rgba(0,212,255,0.15)' : 'transparent',
-                            color: view === v ? '#00d4ff' : 'var(--text-secondary)',
+                            background: view === v ? 'rgba(212, 162, 74,0.15)' : 'transparent',
+                            color: view === v ? '#d4a24a' : 'var(--text-secondary)',
                             transition: 'all 0.2s',
                         }}>
-                            {v === 'tokens' ? '🔢 Tokens' : '💵 Cost'}
+                            {v === 'tokens' ? 'Tokens' : '💵 Cost'}
                         </button>
                     ))}
                 </div>
@@ -204,27 +205,27 @@ export default function TokenUsagePage() {
                     value={data.usedTokens.toLocaleString()}
                     sub={`of ${data.monthlyBudgetTokens.toLocaleString()} budget`}
                     color={statusColor}
-                    icon="🔢"
+                    icon=''
                 />
                 <StatCard
                     label="Total Cost"
                     value={`$${data.costUsd.toFixed(4)}`}
                     sub={`~$${projectedMonthly.toFixed(2)}/mo projected`}
-                    color="#34d399"
-                    icon="💰"
+                    color="#68b88a"
+                    icon=<Icon name="cost" />
                 />
                 <StatCard
                     label="Avg Cost / 1K tokens"
                     value={`$${avgCostPer1k.toFixed(4)}`}
                     sub={`${data.byModel.length} model${data.byModel.length !== 1 ? 's' : ''} active`}
-                    color="#818cf8"
-                    icon="📊"
+                    color="#d4a24a"
+                    icon=<Icon name="chart" />
                 />
                 <StatCard
                     label="Remaining Budget"
                     value={remaining.toLocaleString()}
                     sub={`${100 - usagePct}% remaining`}
-                    color={remaining < 5000 ? '#f87171' : '#00ffc8'}
+                    color={remaining < 5000 ? '#e06c5e' : '#68b88a'}
                     icon="🎯"
                 />
             </div>
@@ -246,11 +247,11 @@ export default function TokenUsagePage() {
                         </span>
                     </div>
                 </div>
-                <GradientBar value={data.usedTokens} max={data.monthlyBudgetTokens} color="#818cf8" height={10} />
+                <GradientBar value={data.usedTokens} max={data.monthlyBudgetTokens} color="#d4a24a" height={10} />
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-secondary)', marginTop: 6 }}>
                     <span>0</span>
-                    <span style={{ color: usagePct >= 70 ? '#fbbf24' : undefined }}>⚠ 70%</span>
-                    <span style={{ color: usagePct >= 90 ? '#f87171' : undefined }}>🔴 90%</span>
+                    <span style={{ color: usagePct >= 70 ? '#d9a441' : undefined }}><Icon name="warning" /> 70%</span>
+                    <span style={{ color: usagePct >= 90 ? '#e06c5e' : undefined }}><Icon name="fail" /> 90%</span>
                     <span>{data.monthlyBudgetTokens.toLocaleString()}</span>
                 </div>
             </div>
@@ -260,7 +261,7 @@ export default function TokenUsagePage() {
                 {/* Model distribution */}
                 <div className="glass-card" style={{ padding: 20 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-                        🤖 Model Distribution
+                        <Icon name="agent" /> Model Distribution
                         <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 400 }}>
                             ({view === 'tokens' ? 'by tokens' : 'by cost'})
                         </span>
@@ -270,7 +271,7 @@ export default function TokenUsagePage() {
 
                     <div style={{ marginTop: 16, borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 14 }}>
                         {data.byModel.map(m => {
-                            const meta = MODEL_META[m.model] ?? { label: m.model, color: '#818cf8', icon: '🤖' };
+                            const meta = MODEL_META[m.model] ?? { label: m.model, color: '#d4a24a', icon: <Icon name="agent" /> };
                             const total = (m._sum.inputTokens ?? 0) + (m._sum.outputTokens ?? 0);
                             return (
                                 <div key={m.model} style={{ marginBottom: 12 }}>
@@ -302,7 +303,7 @@ export default function TokenUsagePage() {
                 {/* Agent distribution */}
                 <div className="glass-card" style={{ padding: 20 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-                        🤖 Agent Distribution
+                        <Icon name="agent" /> Agent Distribution
                         <span style={{ fontSize: 10, color: 'var(--text-secondary)', fontWeight: 400 }}>
                             ({view === 'tokens' ? 'by tokens' : 'by cost'})
                         </span>
@@ -318,7 +319,7 @@ export default function TokenUsagePage() {
                                 return bv - av;
                             })
                             .map(a => {
-                                const meta = AGENT_META[a.agentId] ?? { color: '#818cf8', icon: '🤖', label: a.agentId };
+                                const meta = AGENT_META[a.agentId] ?? { color: '#d4a24a', icon: <Icon name="agent" />, label: a.agentId };
                                 const total = (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0);
                                 return (
                                     <div key={a.agentId} style={{ marginBottom: 12 }}>
@@ -353,30 +354,12 @@ export default function TokenUsagePage() {
 
             {/* ── Cost efficiency tips ────────────────────────────────── */}
             <div className="glass-card" style={{ padding: 20, marginBottom: 16 }}>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 14 }}>💡 Cost Optimization Insights</div>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 14 }}><Icon name="idea" /> Ways to spend fewer tokens</div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
                     {[
-                        {
-                            icon: '⚡',
-                            title: 'Use Haiku for routing',
-                            desc: 'Claude Haiku is 8× cheaper than Sonnet for classification and simple tasks.',
-                            color: '#f59e0b',
-                            saving: '~60% cost reduction',
-                        },
-                        {
-                            icon: '🔧',
-                            title: 'Batch agent calls',
-                            desc: 'Combine multiple small tasks into one agent run to reduce API overhead.',
-                            color: '#34d399',
-                            saving: '~25% token savings',
-                        },
-                        {
-                            icon: '📋',
-                            title: 'Cache Terraform plans',
-                            desc: 'infra-agent uses the most tokens — enable plan caching to avoid redundant calls.',
-                            color: '#818cf8',
-                            saving: '~40% for infra-agent',
-                        },
+                        { icon: <Icon name="zap" />, title: 'Use a smaller model for simple steps', desc: 'Routing and classification rarely need the largest model. Compare per-agent cost above before changing anything.', color: '#d9a441' },
+                        { icon: <Icon name="wrench" />, title: 'Batch small tasks', desc: 'One agent run with several small tasks carries less repeated context than several separate runs.', color: '#68b88a' },
+                        { icon: <Icon name="chart" />, title: 'Watch the busiest agent', desc: 'The agent at the top of the list is where a prompt change pays off first.', color: '#d4a24a' },
                     ].map((tip, i) => (
                         <div key={i} style={{
                             padding: 14, borderRadius: 10,
@@ -385,10 +368,6 @@ export default function TokenUsagePage() {
                             <div style={{ fontSize: 20, marginBottom: 6 }}>{tip.icon}</div>
                             <div style={{ fontSize: 12, fontWeight: 600, color: tip.color, marginBottom: 4 }}>{tip.title}</div>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 8 }}>{tip.desc}</div>
-                            <div style={{
-                                fontSize: 10, padding: '2px 8px', borderRadius: 20, display: 'inline-block',
-                                background: `${tip.color}15`, color: tip.color, fontWeight: 600,
-                            }}>{tip.saving}</div>
                         </div>
                     ))}
                 </div>
@@ -398,13 +377,13 @@ export default function TokenUsagePage() {
             {usagePct >= 70 && (
                 <div style={{
                     padding: '16px 20px', borderRadius: 12, marginBottom: 16,
-                    background: usagePct >= 90 ? 'rgba(248,113,113,0.08)' : 'rgba(251,191,36,0.08)',
+                    background: usagePct >= 90 ? 'rgba(224, 108, 94,0.08)' : 'rgba(217, 164, 65,0.08)',
                     border: `1px solid ${statusColor}30`,
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16,
                 }}>
                     <div>
                         <div style={{ fontSize: 13, fontWeight: 600, color: statusColor }}>
-                            {usagePct >= 90 ? '🔴 Budget critical — upgrade now' : '⚠️ Budget running low'}
+                            {usagePct >= 90 ? 'Budget critical — upgrade now' : 'Budget running low'}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
                             {remaining.toLocaleString()} tokens remaining · Upgrade for 10× more capacity and unlimited deployments
@@ -412,7 +391,7 @@ export default function TokenUsagePage() {
                     </div>
                     <a href="/dashboard/billing" style={{
                         padding: '8px 18px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                        background: statusColor, color: '#0f172a', textDecoration: 'none', whiteSpace: 'nowrap',
+                        background: statusColor, color: '#1a1d21', textDecoration: 'none', whiteSpace: 'nowrap',
                         flexShrink: 0,
                     }}>
                         Upgrade Plan →
