@@ -82,4 +82,33 @@ describe('external-tools', () => {
             fs.rmSync(binDir, { recursive: true, force: true });
         }
     });
+
+    it('runs tofu with an isolated environment (no platform secrets, shared plugin cache)', async () => {
+        const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orb-tofu-'));
+        const script = `#!/bin/sh
+if [ "$1" = "validate" ]; then
+  echo "{\\"error_count\\":0,\\"warning_count\\":0,\\"diagnostics\\":[{\\"summary\\":\\"jwt=$JWT_SECRET cache=$TF_PLUGIN_CACHE_DIR\\"}]}"
+fi
+exit 0
+`;
+        fs.writeFileSync(path.join(binDir, 'tofu'), script, { mode: 0o755 });
+        const original = process.env.PATH;
+        process.env.PATH = `${binDir}${path.delimiter}${original}`;
+        process.env.JWT_SECRET = 'super-secret-should-not-leak-0123456789';
+        try {
+            const res = await runIacValidate([{ name: 'main.tf', content: '# empty' }]);
+            expect(res.executed).toBe(true);
+            expect(res.ok).toBe(true);
+            expect(res.summary).toContain('valid');
+            // the stub echoes env it saw; secret must be absent, cache dir present
+            const raw = (res as any).details;
+            expect(JSON.stringify(raw)).toContain('jwt= cache=');
+            expect(JSON.stringify(raw)).not.toContain('super-secret');
+            expect(JSON.stringify(raw)).toContain('orbitron-tf-plugin-cache');
+        } finally {
+            process.env.PATH = original;
+            delete process.env.JWT_SECRET;
+            fs.rmSync(binDir, { recursive: true, force: true });
+        }
+    });
 });

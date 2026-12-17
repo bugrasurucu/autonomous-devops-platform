@@ -22,7 +22,7 @@ export interface ExternalToolResult {
 
 const MAX_FILES = 50;
 const MAX_FILE_BYTES = 256 * 1024;
-const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = 180_000;
 
 /** Resolves a binary on PATH (no shell). Returns null when it is not installed. */
 export function findBinary(names: string[], searchPath = process.env.PATH ?? ''): string | null {
@@ -72,10 +72,15 @@ function cleanup(dir: string) {
 }
 
 /** Minimal environment: tools never see platform secrets (JWT_SECRET, API keys, DB URLs...). */
+export const PLUGIN_CACHE_DIR = path.join(os.tmpdir(), 'orbitron-tf-plugin-cache');
+
 function isolatedEnv(dir: string): NodeJS.ProcessEnv {
+    // Public provider binaries are cached across runs so `init` is fast after the first download.
+    fs.mkdirSync(PLUGIN_CACHE_DIR, { recursive: true });
     return {
         PATH: process.env.PATH,
         HOME: dir,
+        TF_PLUGIN_CACHE_DIR: PLUGIN_CACHE_DIR,
         TF_IN_AUTOMATION: '1',
         TF_INPUT: '0',
         CHECKPOINT_DISABLE: '1',

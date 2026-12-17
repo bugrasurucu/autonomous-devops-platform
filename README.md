@@ -195,12 +195,13 @@ Safety properties ([`external-tools.ts`](backend/src/agents/external-tools.ts)):
 
 - Files are written to a fresh temp directory; paths that are absolute or traverse (`..`) are dropped; size and count are capped.
 - Tools run via `execFile` (no shell), with a timeout and a **minimal environment** — they never see `JWT_SECRET`, API keys or database URLs.
+- Provider binaries are cached in a shared plugin cache, so only the first `init` downloads them (~1 min); later runs take seconds.
 - The tool output is appended to the agent step as `REAL: … | NOT RUN: …`, and step metadata carries `realExecution: true|false`. A deterministic estimate is never shown as a real scan.
 
 Install the tools on the API host (or bake them into the backend image) to turn the 🟡 rows green:
 
 ```bash
-brew install opentofu hadolint && pip install checkov     # macOS / local
+brew install opentofu hadolint checkov     # macOS (all free / open source)
 ```
 
 ---
