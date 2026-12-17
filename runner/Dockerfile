@@ -1,6 +1,6 @@
-FROM node:20-alpine
+FROM node:24-alpine
 # The runner is the only image that ships a docker CLI and is the only one given the Docker socket.
-RUN apk add --no-cache docker-cli
+RUN apk add --no-cache docker-cli docker-cli-buildx tar
 WORKDIR /app
 COPY server.js ./
 ENV NODE_ENV=production

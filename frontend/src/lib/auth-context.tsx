@@ -41,8 +41,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        // the token lives in browser storage, which only exists after hydration
         const savedToken = localStorage.getItem('token');
         if (!savedToken) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of browser storage on mount
             setLoading(false);
             return;
         }

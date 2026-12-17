@@ -1,10 +1,5 @@
 /** Minimal Prometheus HTTP API client (instant queries). Base URL comes from server config only. */
-export async function queryInstant(
-    baseUrl: string,
-    promql: string,
-    timeoutMs = 5000,
-    fetchImpl: typeof fetch = fetch,
-): Promise<number | null> {
+export async function queryInstant(baseUrl: string, promql: string, timeoutMs = 5000, fetchImpl: typeof fetch = fetch): Promise<number | null> {
     const url = new URL('/api/v1/query', baseUrl);
     url.searchParams.set('query', promql);
     const ctrl = new AbortController();

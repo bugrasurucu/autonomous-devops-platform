@@ -20,16 +20,12 @@ export class BillingController {
     @UseGuards(JwtAuthGuard)
     async getInvoices(@Request() req: any) {
         const org = await this.tenants.getOrCreateOrgForUser(req.user.userId);
-        return this.billing.getInvoices(org.id, req.user.userId);
+        return this.billing.getInvoices(org.id);
     }
 
     @Post('checkout')
     @UseGuards(JwtAuthGuard)
-    async checkout(
-        @Request() req: any,
-        @Body('plan') plan: Plan,
-        @Body('returnUrl') returnUrl: string,
-    ) {
+    async checkout(@Request() req: any, @Body('plan') plan: Plan, @Body('returnUrl') returnUrl: string) {
         const org = await this.tenants.getOrCreateOrgForUser(req.user.userId);
         return this.billing.createCheckoutSession(org.id, plan, returnUrl, req.user.userId);
     }
@@ -43,11 +39,8 @@ export class BillingController {
 
     // Stripe sends raw body — must be registered before global json parser in main.ts
     @Post('webhook')
-    async webhook(
-        @Req() req: RawBodyRequest<any>,
-        @Headers('stripe-signature') signature: string,
-    ) {
-        await this.billing.handleWebhook(req.rawBody!, signature);
+    async webhook(@Req() req: RawBodyRequest<any>, @Headers('stripe-signature') signature: string) {
+        await this.billing.handleWebhook(req.rawBody, signature);
         return { received: true };
     }
 }

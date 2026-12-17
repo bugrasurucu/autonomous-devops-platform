@@ -1,40 +1,61 @@
-namespace: orbitron-system
+# Orbitron on Kubernetes: the API and the web console.
+#
+# Not included: PostgreSQL (use a managed database or an operator such as CloudNativePG) and the runner, which
+# builds and runs repositories and needs a Docker host. Without a runner the pipeline still analyzes, generates and
+# prices, and marks builds and scans as NOT RUN.
 
-backend:
-  image:
-    repository: ghcr.io/bugrasurucu/autonomous-devops-platform/api
-    tag: latest
-    pullPolicy: IfNotPresent
-  replicas: 2
+image:
+  # images published by .github/workflows/cd.yml: <registry>/api and <registry>/web
+  registry: ghcr.io/bugrasurucu/autonomous-devops-platform
+  # a commit SHA or a release version pins the install; "main" follows the default branch
+  tag: main
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# An existing Secret in the release namespace. Required keys: DATABASE_URL, JWT_SECRET, ENCRYPTION_KEY.
+# Optional keys are passed through as well, for example RUNNER_TOKEN, GEMINI_API_KEY, ANTHROPIC_API_KEY,
+# OPENAI_API_KEY, METRICS_TOKEN, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, GITHUB_CLIENT_SECRET, SMTP_PASS.
+#   kubectl create secret generic orbitron --from-literal=DATABASE_URL=... --from-literal=JWT_SECRET=$(openssl rand -hex 32) \
+#     --from-literal=ENCRYPTION_KEY=$(openssl rand -hex 32)
+existingSecret: orbitron
+
+api:
+  # Always one replica: the pipeline runs and the release watcher live inside the API process, so a second
+  # replica would run them twice. The Deployment uses the Recreate strategy for the same reason.
   port: 3001
+  # Plain settings; put secrets in existingSecret instead.
+  env:
+    FRONTEND_URL: https://orbitron.example.com
+    RUNNER_URL: ""
+    RELEASE_PUBLIC_HOST: ""
+    REDIS_URL: ""
+    LIVE_PRICING: "aws,azure"
   resources:
     requests:
       cpu: 250m
-      memory: 512Mi
+      memory: 384Mi
     limits:
-      cpu: 1000m
-      memory: 1024Mi
-  hpa:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 6
-    targetCPUUtilizationPercentage: 75
+      memory: 1Gi
 
-frontend:
-  image:
-    repository: ghcr.io/bugrasurucu/autonomous-devops-platform/web
-    tag: latest
-    pullPolicy: IfNotPresent
+web:
   replicas: 2
   port: 3000
   resources:
     requests:
-      cpu: 150m
-      memory: 256Mi
+      cpu: 100m
+      memory: 192Mi
     limits:
-      cpu: 500m
       memory: 512Mi
 
+# Routes /api and /socket.io to the API and everything else to the web console on one host.
+ingress:
+  enabled: false
+  className: ""
+  host: orbitron.example.com
+  annotations: {}
+  tlsSecretName: ""
+
+# Lets traffic reach only the API and web ports of these pods. Egress stays open: the API calls GitHub, model
+# providers, public price lists and your database.
 networkPolicy:
   enabled: true
-

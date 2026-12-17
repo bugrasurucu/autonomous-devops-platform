@@ -1,0 +1,488 @@
+/**
+ * Reads a repository through its host's API and works out how to build and run it.
+ *
+ * Everything here comes from files that exist in the repository. When something cannot be determined the field is
+ * left empty and the caller decides what to do; nothing is filled in with a guess about a "typical" stack.
+ */
+
+export type GitHost = 'github' | 'gitlab' | 'bitbucket';
+
+export interface RepoRef {
+    host: GitHost;
+    /** owner/name (GitLab subgroups are kept: group/sub/name) */
+    path: string;
+}
+
+export type Runtime = 'node' | 'python' | 'go' | 'rust' | 'java' | 'static' | 'unknown';
+
+export interface RepoAnalysis {
+    host: GitHost;
+    repo: string;
+    ref: string;
+    commit: string | null;
+    description: string;
+    rootFiles: string[];
+    runtime: Runtime;
+    framework: string | null;
+    runtimeVersion: string | null;
+    packageManager: string | null;
+    port: number;
+    portSource: 'dockerfile' | 'framework-default';
+    hasDockerfile: boolean;
+    dockerfile: string | null;
+    hasDockerignore: boolean;
+    hasBuildScript: boolean;
+    startCommand: string | null;
+    /** Python: the ASGI/WSGI target such as `main:app`; Go: the package to build such as `./cmd/api` */
+    entrypoint: string | null;
+    databases: string[];
+    /** declared top-level dependencies (Node and Python), at most 80 names */
+    dependencies: string[];
+    envKeys: string[];
+    monorepo: boolean;
+}
+
+export class RepoAccessError extends Error {}
+
+const HOSTS: Record<string, GitHost> = { 'github.com': 'github', 'gitlab.com': 'gitlab', 'bitbucket.org': 'bitbucket' };
+const SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/;
+
+/** Accepts `owner/repo`, `https://github.com/owner/repo(.git)`, GitLab and Bitbucket URLs. */
+export function parseRepoRef(input: string | null | undefined): RepoRef | null {
+    if (!input || typeof input !== 'string') return null;
+    let raw = input
+        .trim()
+        .replace(/\.git$/i, '')
+        .replace(/\/+$/, '');
+    let host: GitHost = 'github';
+    const m = /^(?:https?:\/\/)?(?:www\.)?(github\.com|gitlab\.com|bitbucket\.org)\/(.+)$/i.exec(raw);
+    if (m) {
+        host = HOSTS[m[1].toLowerCase()];
+        raw = m[2];
+    }
+    // drop /tree/<branch> and similar suffixes copied from the browser
+    raw = raw.replace(/\/(?:-\/)?(?:tree|blob|src)\/.*$/, '');
+    const parts = raw.split('/').filter(Boolean);
+    const maxParts = host === 'gitlab' ? 5 : 2;
+    if (parts.length < 2 || parts.length > maxParts || !parts.every((p) => SEGMENT.test(p) && p !== '.' && p !== '..')) return null;
+    return { host, path: parts.join('/') };
+}
+
+// ─── Host access ──────────────────────────────────────────────────────────────
+
+export interface RepoReader {
+    meta(): Promise<{ defaultBranch: string; description: string }>;
+    commit(ref: string): Promise<string | null>;
+    list(ref: string, dir?: string): Promise<string[]>;
+    read(ref: string, file: string): Promise<string | null>;
+}
+
+type Fetch = typeof fetch;
+const TIMEOUT_MS = 10_000;
+const MAX_FILE_BYTES = 256 * 1024;
+
+async function getJson(f: Fetch, url: string, headers: Record<string, string>): Promise<any | null> {
+    const res = await f(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (res.status === 404) return null;
+    if (res.status === 401 || res.status === 403) {
+        throw new RepoAccessError(`Repository access denied (${res.status}). Connect an account that can read it.`);
+    }
+    if (!res.ok) throw new RepoAccessError(`Repository host returned ${res.status}`);
+    return res.json();
+}
+
+async function getText(f: Fetch, url: string, headers: Record<string, string>): Promise<string | null> {
+    const res = await f(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return text.length > MAX_FILE_BYTES ? text.slice(0, MAX_FILE_BYTES) : text;
+}
+
+const encPath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+
+export function createRepoReader(ref: RepoRef, token?: string | null, f: Fetch = fetch): RepoReader {
+    const ua = { 'User-Agent': 'orbitron' };
+    if (ref.host === 'github') {
+        const base = `https://api.github.com/repos/${ref.path}`;
+        const h = { ...ua, Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+        return {
+            meta: async () => {
+                const d = await getJson(f, base, h);
+                if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
+                return { defaultBranch: d.default_branch || 'main', description: d.description || '' };
+            },
+            commit: async (r) => {
+                const d = await getJson(f, `${base}/commits/${encodeURIComponent(r)}`, h).catch(() => null);
+                return typeof d?.sha === 'string' ? d.sha : null;
+            },
+            list: async (r, dir = '') => {
+                const d = await getJson(f, `${base}/contents/${encPath(dir)}?ref=${encodeURIComponent(r)}`, h);
+                return Array.isArray(d) ? d.map((e: any) => (e.type === 'dir' ? `${e.name}/` : e.name)) : [];
+            },
+            read: (r, file) => getText(f, `${base}/contents/${encPath(file)}?ref=${encodeURIComponent(r)}`, { ...h, Accept: 'application/vnd.github.raw' }),
+        };
+    }
+    if (ref.host === 'gitlab') {
+        const base = `https://gitlab.com/api/v4/projects/${encodeURIComponent(ref.path)}`;
+        const h = { ...ua, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+        return {
+            meta: async () => {
+                const d = await getJson(f, base, h);
+                if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
+                return { defaultBranch: d.default_branch || 'main', description: d.description || '' };
+            },
+            commit: async (r) => {
+                const d = await getJson(f, `${base}/repository/commits/${encodeURIComponent(r)}`, h).catch(() => null);
+                return typeof d?.id === 'string' ? d.id : null;
+            },
+            list: async (r, dir = '') => {
+                const q = `ref=${encodeURIComponent(r)}&per_page=100${dir ? `&path=${encodeURIComponent(dir.replace(/\/$/, ''))}` : ''}`;
+                const d = await getJson(f, `${base}/repository/tree?${q}`, h);
+                return Array.isArray(d) ? d.map((e: any) => (e.type === 'tree' ? `${e.name}/` : e.name)) : [];
+            },
+            read: (r, file) => getText(f, `${base}/repository/files/${encodeURIComponent(file)}/raw?ref=${encodeURIComponent(r)}`, h),
+        };
+    }
+    const base = `https://api.bitbucket.org/2.0/repositories/${ref.path}`;
+    const h = { ...ua, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    return {
+        meta: async () => {
+            const d = await getJson(f, base, h);
+            if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
+            return { defaultBranch: d.mainbranch?.name || 'main', description: d.description || '' };
+        },
+        commit: async (r) => {
+            const d = await getJson(f, `${base}/commit/${encodeURIComponent(r)}`, h).catch(() => null);
+            return typeof d?.hash === 'string' ? d.hash : null;
+        },
+        list: async (r, dir = '') => {
+            const d = await getJson(f, `${base}/src/${encodeURIComponent(r)}/${encPath(dir)}?pagelen=100`, h);
+            const prefix = dir.replace(/\/?$/, dir ? '/' : '');
+            return Array.isArray(d?.values)
+                ? d.values.map((e: any) => {
+                      const name = String(e.path || '').slice(prefix.length);
+                      return e.type === 'commit_directory' ? `${name}/` : name;
+                  })
+                : [];
+        },
+        read: (r, file) => getText(f, `${base}/src/${encodeURIComponent(r)}/${encPath(file)}`, h),
+    };
+}
+
+// ─── Detection ────────────────────────────────────────────────────────────────
+
+const has = (files: string[], name: string) => files.some((f) => f.toLowerCase() === name.toLowerCase());
+const hasDir = (files: string[], name: string) => has(files, `${name}/`);
+
+function major(version: string | null | undefined): string | null {
+    const m = /(\d+)(?:\.(\d+))?/.exec(version || '');
+    return m ? m[1] : null;
+}
+
+function envKeys(text: string | null): string[] {
+    if (!text) return [];
+    return text
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('#') && /^[A-Za-z_][A-Za-z0-9_]*\s*=/.test(l))
+        .map((l) => l.split('=')[0].trim())
+        .slice(0, 40);
+}
+
+function dockerfilePort(text: string | null): number | null {
+    const m = /^\s*EXPOSE\s+(\d{2,5})/im.exec(text || '');
+    const port = m ? Number(m[1]) : NaN;
+    return port > 0 && port < 65536 ? port : null;
+}
+
+interface Detected {
+    runtime: Runtime;
+    framework: string | null;
+    runtimeVersion: string | null;
+    packageManager: string | null;
+    port: number;
+    hasBuildScript: boolean;
+    startCommand: string | null;
+    entrypoint: string | null;
+    databases: string[];
+    dependencies: string[];
+    monorepo: boolean;
+}
+
+async function detectNode(files: string[], read: (p: string) => Promise<string | null>): Promise<Detected> {
+    const pkgText = await read('package.json');
+    let pkg: any = {};
+    try {
+        pkg = JSON.parse(pkgText || '{}');
+    } catch {
+        pkg = {};
+    }
+    const deps: Record<string, string> = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    const scripts: Record<string, string> = pkg.scripts || {};
+    const nvmrc = has(files, '.nvmrc') ? await read('.nvmrc') : null;
+    const runtimeVersion = major(nvmrc) || major(pkg.engines?.node);
+    const packageManager = has(files, 'pnpm-lock.yaml')
+        ? 'pnpm'
+        : has(files, 'yarn.lock')
+          ? 'yarn'
+          : has(files, 'bun.lockb') || has(files, 'bun.lock')
+            ? 'bun'
+            : 'npm';
+    const monorepo =
+        Boolean(pkg.workspaces) || has(files, 'pnpm-workspace.yaml') || has(files, 'turbo.json') || has(files, 'nx.json') || has(files, 'lerna.json');
+
+    let framework: string | null = null;
+    let runtime: Runtime = 'node';
+    if (deps.next) framework = 'Next.js';
+    else if (deps['@nestjs/core']) framework = 'NestJS';
+    else if (deps.nuxt) framework = 'Nuxt';
+    else if (deps['@remix-run/node'] || deps['@remix-run/serve']) framework = 'Remix';
+    else if (deps.fastify) framework = 'Fastify';
+    else if (deps.express) framework = 'Express';
+    else if (deps.hono) framework = 'Hono';
+    else if (deps.koa) framework = 'Koa';
+    else if ((deps.vite || deps['react-scripts']) && scripts.build && !scripts.start) {
+        // a client-side app: built to static files and served by nginx
+        runtime = 'static';
+        framework = deps['react-scripts'] ? 'Create React App' : 'Vite';
+    }
+
+    const databases = new Set<string>();
+    if (deps.pg || deps.postgres || deps['@neondatabase/serverless']) databases.add('postgresql');
+    if (deps.mysql2 || deps.mysql) databases.add('mysql');
+    if (deps.mongoose || deps.mongodb) databases.add('mongodb');
+    if (deps.ioredis || deps.redis || deps.bullmq) databases.add('redis');
+    if (deps['@prisma/client'] || deps.prisma) {
+        const schema = (await read('prisma/schema.prisma')) || '';
+        const provider = /datasource\s+\w+\s*\{[^}]*provider\s*=\s*"(\w+)"/s.exec(schema)?.[1];
+        if (provider === 'postgresql' || provider === 'mysql' || provider === 'mongodb') databases.add(provider);
+    }
+
+    return {
+        runtime,
+        framework,
+        runtimeVersion,
+        packageManager,
+        port: runtime === 'static' ? 8080 : 3000,
+        hasBuildScript: Boolean(scripts.build),
+        startCommand:
+            runtime === 'static' ? null : scripts.start ? `${packageManager === 'npm' ? 'npm' : packageManager} start` : pkg.main ? `node ${pkg.main}` : null,
+        entrypoint: null,
+        databases: [...databases],
+        dependencies: Object.keys(deps).slice(0, 80),
+        monorepo,
+    };
+}
+
+async function detectPython(files: string[], read: (p: string) => Promise<string | null>): Promise<Detected> {
+    const req = (await read('requirements.txt')) || '';
+    const pyproject = (await read('pyproject.toml')) || '';
+    const text = `${req}\n${pyproject}`.toLowerCase();
+    const pinned = has(files, '.python-version') ? await read('.python-version') : null;
+    const requires = /requires-python\s*=\s*"[^\d]*(\d+\.\d+)/.exec(pyproject)?.[1] ?? null;
+    const runtimeVersion = (pinned || '').trim().match(/^\d+\.\d+/)?.[0] ?? requires;
+    const packageManager = has(files, 'uv.lock') ? 'uv' : has(files, 'poetry.lock') ? 'poetry' : req ? 'pip' : pyproject ? 'pip' : null;
+
+    const dependencies = [
+        ...req
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => l && !l.startsWith('#') && !l.startsWith('-')),
+        ...(/dependencies\s*=\s*\[([^\]]*)\]/s.exec(pyproject)?.[1] ?? '').split(',').map((x) => x.trim().replace(/^["']|["']$/g, '')),
+    ]
+        .map((l) => l.toLowerCase().match(/^[a-z0-9_.-]+(\[[a-z0-9_,.-]+\])?/)?.[0] ?? '')
+        .filter(Boolean)
+        .slice(0, 80);
+    const dep = (name: string) => new RegExp(`(^|[\\s"'\\[,])${name}([\\s=<>~!\\[;,"']|$)`, 'm').test(text);
+    let framework: string | null = null;
+    let entrypoint: string | null = null;
+    let startCommand: string | null = null;
+    const appModule = has(files, 'main.py') ? 'main' : has(files, 'app.py') ? 'app' : has(files, 'server.py') ? 'server' : null;
+
+    if (dep('django')) {
+        framework = 'Django';
+        // the WSGI module lives in the project package next to manage.py
+        for (const dir of files.filter((f) => f.endsWith('/')).slice(0, 12)) {
+            const name = dir.slice(0, -1);
+            if (await read(`${name}/wsgi.py`)) {
+                entrypoint = `${name}.wsgi:application`;
+                break;
+            }
+        }
+        startCommand = entrypoint ? `gunicorn ${entrypoint} --bind 0.0.0.0:8000` : null;
+    } else if (dep('fastapi')) {
+        framework = 'FastAPI';
+        entrypoint = appModule ? `${appModule}:app` : null;
+        startCommand = entrypoint ? `uvicorn ${entrypoint} --host 0.0.0.0 --port 8000` : null;
+    } else if (dep('flask')) {
+        framework = 'Flask';
+        entrypoint = appModule ? `${appModule}:app` : null;
+        startCommand = entrypoint ? `gunicorn ${entrypoint} --bind 0.0.0.0:8000` : null;
+    }
+
+    const databases = new Set<string>();
+    if (dep('psycopg') || dep('psycopg2') || dep('psycopg2-binary') || dep('asyncpg')) databases.add('postgresql');
+    if (dep('pymysql') || dep('mysqlclient')) databases.add('mysql');
+    if (dep('pymongo') || dep('motor')) databases.add('mongodb');
+    if (dep('redis')) databases.add('redis');
+
+    return {
+        runtime: 'python',
+        framework,
+        runtimeVersion,
+        packageManager,
+        port: 8000,
+        hasBuildScript: false,
+        startCommand,
+        entrypoint,
+        databases: [...databases],
+        dependencies,
+        monorepo: false,
+    };
+}
+
+async function detectGo(files: string[], read: (p: string) => Promise<string | null>, list: (dir: string) => Promise<string[]>): Promise<Detected> {
+    const mod = (await read('go.mod')) || '';
+    const runtimeVersion = /^go\s+(\d+\.\d+)/m.exec(mod)?.[1] ?? null;
+    const framework = /gin-gonic\/gin/.test(mod)
+        ? 'Gin'
+        : /gofiber\/fiber/.test(mod)
+          ? 'Fiber'
+          : /labstack\/echo/.test(mod)
+            ? 'Echo'
+            : /go-chi\/chi/.test(mod)
+              ? 'chi'
+              : null;
+    let entrypoint: string | null = has(files, 'main.go') ? '.' : null;
+    if (!entrypoint && hasDir(files, 'cmd')) {
+        const cmds = (await list('cmd')).filter((f) => f.endsWith('/'));
+        if (cmds.length === 1) entrypoint = `./cmd/${cmds[0].slice(0, -1)}`;
+    }
+    const databases = new Set<string>();
+    if (/jackc\/pgx|lib\/pq/.test(mod)) databases.add('postgresql');
+    if (/go-sql-driver\/mysql/.test(mod)) databases.add('mysql');
+    if (/mongo-driver/.test(mod)) databases.add('mongodb');
+    if (/go-redis|redis\/go-redis/.test(mod)) databases.add('redis');
+    return {
+        runtime: 'go',
+        framework,
+        runtimeVersion,
+        packageManager: 'go',
+        port: 8080,
+        hasBuildScript: true,
+        startCommand: null,
+        entrypoint,
+        databases: [...databases],
+        dependencies: [],
+        monorepo: false,
+    };
+}
+
+/** Pure detection from a root listing and a file reader; exported for tests. */
+export async function detectStack(
+    files: string[],
+    read: (p: string) => Promise<string | null>,
+    list: (dir: string) => Promise<string[]> = async () => [],
+): Promise<
+    Detected & { hasDockerfile: boolean; dockerfile: string | null; hasDockerignore: boolean; portSource: RepoAnalysis['portSource']; envKeys: string[] }
+> {
+    const hasDockerfile = has(files, 'Dockerfile');
+    const dockerfile = hasDockerfile ? await read('Dockerfile') : null;
+    const envExample = has(files, '.env.example') ? await read('.env.example') : null;
+
+    let d: Detected;
+    if (has(files, 'package.json')) d = await detectNode(files, read);
+    else if (has(files, 'requirements.txt') || has(files, 'pyproject.toml')) d = await detectPython(files, read);
+    else if (has(files, 'go.mod')) d = await detectGo(files, read, list);
+    else if (has(files, 'Cargo.toml'))
+        d = {
+            runtime: 'rust',
+            framework: null,
+            runtimeVersion: null,
+            packageManager: 'cargo',
+            port: 8080,
+            hasBuildScript: true,
+            startCommand: null,
+            entrypoint: null,
+            databases: [],
+            dependencies: [],
+            monorepo: false,
+        };
+    else if (has(files, 'pom.xml') || has(files, 'build.gradle') || has(files, 'build.gradle.kts'))
+        d = {
+            runtime: 'java',
+            framework: null,
+            runtimeVersion: null,
+            packageManager: has(files, 'pom.xml') ? 'maven' : 'gradle',
+            port: 8080,
+            hasBuildScript: true,
+            startCommand: null,
+            entrypoint: null,
+            databases: [],
+            dependencies: [],
+            monorepo: false,
+        };
+    else if (has(files, 'index.html'))
+        d = {
+            runtime: 'static',
+            framework: null,
+            runtimeVersion: null,
+            packageManager: null,
+            port: 8080,
+            hasBuildScript: false,
+            startCommand: null,
+            entrypoint: null,
+            databases: [],
+            dependencies: [],
+            monorepo: false,
+        };
+    else
+        d = {
+            runtime: 'unknown',
+            framework: null,
+            runtimeVersion: null,
+            packageManager: null,
+            port: 8080,
+            hasBuildScript: false,
+            startCommand: null,
+            entrypoint: null,
+            databases: [],
+            dependencies: [],
+            monorepo: false,
+        };
+
+    const exposed = dockerfilePort(dockerfile);
+    return {
+        ...d,
+        port: exposed ?? d.port,
+        portSource: exposed ? 'dockerfile' : 'framework-default',
+        hasDockerfile,
+        dockerfile,
+        hasDockerignore: has(files, '.dockerignore'),
+        envKeys: envKeys(envExample),
+    };
+}
+
+export async function analyzeRepository(input: string, opts: { ref?: string | null; token?: string | null; fetchImpl?: Fetch } = {}): Promise<RepoAnalysis> {
+    const ref = parseRepoRef(input);
+    if (!ref) throw new RepoAccessError(`"${input}" is not a repository reference (expected owner/name or a GitHub, GitLab or Bitbucket URL)`);
+    const reader = createRepoReader(ref, opts.token, opts.fetchImpl);
+    const meta = await reader.meta();
+    const branch = opts.ref && opts.ref !== 'upload' ? opts.ref : meta.defaultBranch;
+    const [rootFiles, commit] = await Promise.all([reader.list(branch), reader.commit(branch)]);
+    if (rootFiles.length === 0) throw new RepoAccessError(`Branch "${branch}" of ${ref.path} is empty or does not exist`);
+    const d = await detectStack(
+        rootFiles,
+        (p) => reader.read(branch, p),
+        (dir) => reader.list(branch, dir),
+    );
+    return {
+        host: ref.host,
+        repo: ref.path,
+        ref: branch,
+        commit,
+        description: meta.description,
+        rootFiles: rootFiles.slice(0, 60),
+        ...d,
+    };
+}

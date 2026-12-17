@@ -5,7 +5,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
 @Controller()
 @UseGuards(JwtAuthGuard)
 export class StatsController {
-    constructor(private statsService: StatsService) { }
+    constructor(private statsService: StatsService) {}
 
     @Get('stats')
     getStats(@Request() req: any) {
@@ -14,9 +14,6 @@ export class StatsController {
 
     @Get('activities')
     getActivities(@Request() req: any, @Query('limit') limit?: string) {
-        return this.statsService.getActivities(
-            req.user.userId,
-            limit ? parseInt(limit) : 30,
-        );
+        return this.statsService.getActivities(req.user.userId, limit ? parseInt(limit) : 30);
     }
 }

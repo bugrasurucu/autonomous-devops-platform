@@ -1,25 +1,15 @@
-import {
-    Injectable,
-    ConflictException,
-    UnauthorizedException,
-    NotFoundException,
-    ForbiddenException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, ConflictException, UnauthorizedException, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
+import { isAdminEmail, PLANS } from '../common/plans';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { signOAuthState, verifyOAuthState, encryptSecret, decryptSecret } from '../common/crypto.util';
 
 /** Fields that must never leave the API boundary. */
-const SENSITIVE_USER_FIELDS = [
-    'passwordHash',
-    'githubToken',
-    'twoFactorSecret',
-    'twoFactorLastStep',
-    'twoFactorRecoveryHashes',
-] as const;
+const SENSITIVE_USER_FIELDS = ['passwordHash', 'githubToken', 'twoFactorSecret', 'twoFactorLastStep', 'twoFactorRecoveryHashes'] as const;
 
 function oauthStateSecret(): string {
     return process.env.JWT_SECRET || 'orbitron-local-dev-jwt-secret-only';
@@ -27,20 +17,14 @@ function oauthStateSecret(): string {
 
 const SALT_ROUNDS = 10;
 
-const PLAN_LIMITS: Record<string, { agents: number; deploysPerMonth: number; models: string[] }> = {
-    free: { agents: 2, deploysPerMonth: 5, models: ['gpt-4o-mini', 'gemini-2.0-flash', 'gemini-2.5-flash'] },
-    starter: { agents: 4, deploysPerMonth: 20, models: ['gpt-4o', 'gpt-4o-mini', 'gemini-2.0-flash', 'gemini-2.5-flash'] },
-    pro: { agents: 5, deploysPerMonth: 100, models: ['gpt-4o', 'gpt-4o-mini', 'claude-3.5-sonnet', 'gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.0-pro'] },
-    enterprise: { agents: 10, deploysPerMonth: -1, models: ['all'] },
-};
-
 @Injectable()
 export class AuthService {
     constructor(
         private prisma: PrismaService,
         private jwt: JwtService,
         private email: EmailService,
-    ) { }
+        @Optional() private events?: EventEmitter2,
+    ) {}
 
     async register(email: string, password: string, name: string) {
         const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -79,9 +63,11 @@ export class AuthService {
                 throw new UnauthorizedException({ statusCode: 401, message: '2FA_REQUIRED', twoFactorRequired: true });
             }
             if (!(await this.consumeSecondFactor(user, totpCode))) {
-                await this.prisma.auditLog.create({
-                    data: { userId: user.id, action: 'auth.2fa_failed', resource: user.email, metadata: '{}' },
-                }).catch(() => {});
+                await this.prisma.auditLog
+                    .create({
+                        data: { userId: user.id, action: 'auth.2fa_failed', resource: user.email, metadata: '{}' },
+                    })
+                    .catch(() => {});
                 throw new UnauthorizedException({ statusCode: 401, message: 'Invalid 2FA code', twoFactorRequired: true });
             }
         }
@@ -117,11 +103,7 @@ export class AuthService {
     private async assertPlanChangeAllowed(userId: string, plan: string) {
         if (plan === 'free') return; // downgrades are always allowed
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
-        const adminEmails = (process.env.ADMIN_EMAILS || '')
-            .split(',')
-            .map((e) => e.trim().toLowerCase())
-            .filter(Boolean);
-        if (user && adminEmails.includes(user.email.toLowerCase())) return;
+        if (user && isAdminEmail(user.email)) return;
 
         const stripeConfigured = !!process.env.STRIPE_SECRET_KEY;
         const selfServiceAllowed =
@@ -133,26 +115,17 @@ export class AuthService {
     }
 
     async upgradePlan(userId: string, plan: string) {
-        const validPlans = ['free', 'starter', 'pro', 'enterprise'];
-        if (!validPlans.includes(plan)) {
-            throw new ConflictException('Invalid plan: ' + plan);
-        }
+        if (!(plan in PLANS)) throw new ConflictException('Invalid plan: ' + plan);
         await this.assertPlanChangeAllowed(userId, plan);
-        const deployLimit = PLAN_LIMITS[plan]?.deploysPerMonth ?? 5;
+        const limits = PLANS[plan as keyof typeof PLANS];
         const user = await this.prisma.user.update({
             where: { id: userId },
-            data: { plan: plan as any, deployLimit: deployLimit === -1 ? 999999 : deployLimit },
+            data: { plan: plan as any, deployLimit: limits.deploysPerMonth === -1 ? 999999 : limits.deploysPerMonth },
         });
-        // Sync user's owned organization plan as well
-        const tokenBudgets: Record<string, number> = {
-            free: 50_000,
-            starter: 200_000,
-            pro: 500_000,
-            enterprise: 5_000_000,
-        };
-        await this.prisma.organization?.updateMany({
+        // the organizations the user owns follow the plan, including its agent token budget
+        await this.prisma.organization.updateMany({
             where: { members: { some: { userId, role: 'owner' } } },
-            data: { plan: plan as any, monthlyTokenBudget: tokenBudgets[plan] ?? 50_000 },
+            data: { plan: plan as any, monthlyTokenBudget: limits.tokenBudget },
         });
         const token = this.generateToken(user);
         return { token, user: this.sanitizeUser(user) };
@@ -167,11 +140,11 @@ export class AuthService {
 
         if (user.passwordHash) {
             if (!currentPassword) {
-                throw new UnauthorizedException('Current password is required');
+                throw new BadRequestException('Current password is required');
             }
             const valid = bcrypt.compareSync(currentPassword, user.passwordHash);
             if (!valid) {
-                throw new UnauthorizedException('Current password is incorrect');
+                throw new BadRequestException('Current password is incorrect');
             }
         }
 
@@ -208,6 +181,8 @@ export class AuthService {
     async deleteAccount(userId: string) {
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
         if (!user) throw new NotFoundException('User not found');
+        // stop and remove the user's releases first: the rows that name the containers go with the user
+        await this.events?.emitAsync('account.deleting', { userId });
         await this.prisma.user.delete({ where: { id: userId } });
         return { deleted: true };
     }
@@ -221,50 +196,7 @@ export class AuthService {
     }
 
     /**
-     * Faz 7 (H2): Enterprise SSO (OIDC / SAML 2.0) Provider Catalog & Status
-     */
-    getSsoProviders() {
-        const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
-        return {
-            protocolSupport: ['OIDC 1.0 (PKCE + RS256)', 'SAML 2.0 (SP-Initiated)', 'OAuth 2.0 + HMAC State'],
-            providers: [
-                {
-                    id: 'github-oauth',
-                    name: 'GitHub OAuth / GitHub Enterprise',
-                    protocol: 'OAuth 2.0 + Signed CSRF State',
-                    configured: Boolean(process.env.GITHUB_CLIENT_ID),
-                    loginUrl: `${baseUrl}/auth/github`,
-                    callbackUrl: `${baseUrl}/auth/github/callback`,
-                },
-                {
-                    id: 'okta-oidc',
-                    name: 'Okta Workforce Identity (OIDC)',
-                    protocol: 'OIDC 1.0 + PKCE',
-                    configured: Boolean(process.env.OKTA_CLIENT_ID && process.env.OKTA_ISSUER),
-                    issuer: process.env.OKTA_ISSUER || 'https://your-org.okta.com/oauth2/default',
-                    callbackUrl: `${baseUrl}/auth/sso/okta/callback`,
-                },
-                {
-                    id: 'azure-entra-saml',
-                    name: 'Microsoft Entra ID (Azure AD SAML 2.0 / OIDC)',
-                    protocol: 'SAML 2.0 / OIDC',
-                    configured: Boolean(process.env.AZURE_AD_TENANT_ID && process.env.AZURE_AD_CLIENT_ID),
-                    acsUrl: `${baseUrl}/auth/sso/entra/acs`,
-                    entityId: 'urn:orbitron:enterprise:sp',
-                },
-                {
-                    id: 'google-workspace-oidc',
-                    name: 'Google Workspace Enterprise OIDC',
-                    protocol: 'OIDC 1.0',
-                    configured: Boolean(process.env.GOOGLE_CLIENT_ID),
-                    callbackUrl: `${baseUrl}/auth/sso/google/callback`,
-                },
-            ],
-        };
-    }
-
-    /**
-     * Faz 7 (H2): RFC 6238 TOTP 2FA — per-user random secret, AES-256-GCM encrypted at rest,
+     * RFC 6238 TOTP 2FA — per-user random secret, AES-256-GCM encrypted at rest,
      * replay-protected (last used time-step persisted), single-use hashed recovery codes,
      * and enforced on password login once enabled.
      */
@@ -296,11 +228,7 @@ export class AuthService {
         buf.writeBigUInt64BE(BigInt(counter), 0);
         const hmac = crypto.createHmac('sha1', secret).update(buf).digest();
         const offset = hmac[hmac.length - 1] & 0x0f;
-        const binary =
-            ((hmac[offset] & 0x7f) << 24) |
-            ((hmac[offset + 1] & 0xff) << 16) |
-            ((hmac[offset + 2] & 0xff) << 8) |
-            (hmac[offset + 3] & 0xff);
+        const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
         return String(binary % 1_000_000).padStart(6, '0');
     }
 
@@ -368,20 +296,22 @@ export class AuthService {
 
         const secretB64 = decryptSecret(user.twoFactorSecret, this.encKey());
         const step = this.matchTotpStep(secretB64, code, user.twoFactorLastStep);
-        if (step === null) throw new UnauthorizedException('Invalid or already-used 2FA code');
+        if (step === null) throw new BadRequestException('Invalid or already-used 2FA code');
 
         await this.prisma.user.update({
             where: { id: userId },
             data: { twoFactorEnabled: true, twoFactorLastStep: step } as any,
         });
-        await this.prisma.auditLog.create({
-            data: {
-                userId,
-                action: user.twoFactorEnabled ? 'auth.2fa_verified' : 'auth.2fa_enabled',
-                resource: user.email,
-                metadata: JSON.stringify({ method: 'TOTP-RFC6238' }),
-            },
-        }).catch(() => {});
+        await this.prisma.auditLog
+            .create({
+                data: {
+                    userId,
+                    action: user.twoFactorEnabled ? 'auth.2fa_verified' : 'auth.2fa_enabled',
+                    resource: user.email,
+                    metadata: JSON.stringify({ method: 'TOTP-RFC6238' }),
+                },
+            })
+            .catch(() => {});
 
         return { verified: true, enabled: true, method: 'TOTP-RFC6238-SHA1' };
     }
@@ -391,7 +321,7 @@ export class AuthService {
         if (!user) throw new NotFoundException('User not found');
         if (!user.twoFactorEnabled) return { enabled: false };
         if (!(await this.consumeSecondFactor(user, code))) {
-            throw new UnauthorizedException('Invalid 2FA or recovery code');
+            throw new BadRequestException('Invalid 2FA or recovery code');
         }
         await this.prisma.user.update({
             where: { id: userId },
@@ -402,9 +332,11 @@ export class AuthService {
                 twoFactorRecoveryHashes: null,
             } as any,
         });
-        await this.prisma.auditLog.create({
-            data: { userId, action: 'auth.2fa_disabled', resource: user.email, metadata: '{}' },
-        }).catch(() => {});
+        await this.prisma.auditLog
+            .create({
+                data: { userId, action: 'auth.2fa_disabled', resource: user.email, metadata: '{}' },
+            })
+            .catch(() => {});
         return { enabled: false };
     }
 
@@ -433,9 +365,16 @@ export class AuthService {
                 where: { id: user.id },
                 data: { twoFactorRecoveryHashes: JSON.stringify(hashes) } as any,
             });
-            await this.prisma.auditLog.create({
-                data: { userId: user.id, action: 'auth.2fa_recovery_code_used', resource: user.email, metadata: JSON.stringify({ remaining: hashes.length }) },
-            }).catch(() => {});
+            await this.prisma.auditLog
+                .create({
+                    data: {
+                        userId: user.id,
+                        action: 'auth.2fa_recovery_code_used',
+                        resource: user.email,
+                        metadata: JSON.stringify({ remaining: hashes.length }),
+                    },
+                })
+                .catch(() => {});
             return true;
         }
         return false;
@@ -453,7 +392,7 @@ export class AuthService {
         // 1. Get Access Token
         const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
             body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri }),
         });
         const tokenData: any = await tokenRes.json();
@@ -507,19 +446,17 @@ export class AuthService {
         });
     }
 
-    private sanitizeUser(
-        user: any,
-    ): Record<string, any> & {
+    private sanitizeUser(user: any): Record<string, any> & {
         id: string;
         email: string;
         name?: string | null;
         plan: string;
         githubConnected: boolean;
-        planLimits: { agents: number; deploysPerMonth: number; models: string[] };
+        planLimits: { deploysPerMonth: number; tokenBudget: number; priceUsd: number };
     } {
         const rest: Record<string, any> = { ...user };
         for (const f of SENSITIVE_USER_FIELDS) delete rest[f];
-        const planLimits = PLAN_LIMITS[user.plan] || PLAN_LIMITS.free;
+        const planLimits = PLANS[user.plan as keyof typeof PLANS] ?? PLANS.free;
         return { ...rest, githubConnected: !!user.githubToken || !!user.githubUsername, planLimits } as any;
     }
 }

@@ -1,19 +1,10 @@
-import { execFile as nodeExecFile } from 'child_process';
 import * as http from 'http';
 import * as https from 'https';
-import { promises as fs } from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { promisify } from 'util';
 
 /**
- * Where "live" containers (`orbitron-live-*`) are run.
- *
- *  - remote-runner (RUNNER_URL set): the API talks to the small `runner` service over HTTP. Only the runner
- *    has the Docker socket; the API container has neither the socket nor a docker CLI, and the runner only
- *    accepts a fixed image, `orbitron-live-*` names, ports 4500-4899 and hard resource ceilings.
- *  - local-docker (default): the docker CLI on the machine the API runs on. For `npm run start:dev` on a
- *    developer machine; inside a container without the CLI it fails with a clear message instead of working.
+ * Client for the runner service, the only component with the Docker socket. Releases (build a repository and run
+ * it as `orbitron-live-<id>`), probes, restarts, rollbacks, scans and LocalStack jobs all go through it. Without
+ * RUNNER_URL the runtime is "none": every action says so instead of pretending to work.
  */
 export interface ContainerInfo {
     id: string;
@@ -22,34 +13,66 @@ export interface ContainerInfo {
     status: string;
     memBytes: number;
     nanoCpus: number;
+    image?: string;
+    restartCount?: number;
+    exitCode?: number;
+    oomKilled?: boolean;
+}
+
+export interface ReleaseRequest {
+    name: string;
+    host: 'github' | 'gitlab' | 'bitbucket';
+    repo: string;
+    ref: string;
+    tag: string;
+    port: number;
+    containerPort: number;
+    token?: string;
+    dockerfile?: string;
+    dockerignore?: string;
+    memoryMb?: number;
+    cpus?: number;
+}
+export interface ReleaseResult {
+    ok: boolean;
+    stage: 'build' | 'run';
+    image: string;
+    dockerfile: 'repository' | 'generated';
+    buildSeconds: number;
+    log: string;
+    timedOut?: boolean;
+}
+export interface ProbeResult {
+    reachable: boolean;
+    status: number | null;
+    ms: number;
+    error?: string;
 }
 
 export interface ContainerRuntime {
-    readonly kind: 'local-docker' | 'remote-runner';
-    start(opts: { name: string; port: number; html: string }): Promise<void>;
-    remove(name: string): Promise<void>;
+    readonly kind: 'runner' | 'none';
+    release(o: ReleaseRequest): Promise<ReleaseResult>;
+    run(o: { name: string; image: string; port: number; containerPort: number; memoryMb?: number; cpus?: number }): Promise<void>;
+    probe(port: number, path?: string): Promise<ProbeResult>;
+    remove(name: string, images?: boolean): Promise<void>;
     inspect(name: string): Promise<ContainerInfo | null>;
     logs(name: string, tail?: number): Promise<string[]>;
     restart(name: string): Promise<void>;
     update(name: string, limits: { memoryMb?: number; cpus?: number }): Promise<void>;
 }
 
-export const LIVE_IMAGE = 'nginx:alpine';
 export const PORT_MIN = 4500;
 export const PORT_MAX = 4899;
 export const MAX_MEMORY_MB = 2048;
 export const MAX_CPUS = 4;
-export const MAX_HTML_BYTES = 512 * 1024;
 
 const NAME_RE = /^orbitron-live-[a-z0-9]{1,64}$/;
 
 export function assertName(name: string): void {
     if (!NAME_RE.test(String(name))) throw new Error('Invalid container name');
 }
-export function assertStart(o: { name: string; port: number; html: string }): void {
-    assertName(o.name);
-    if (!Number.isInteger(o.port) || o.port < PORT_MIN || o.port > PORT_MAX) throw new Error(`Port must be ${PORT_MIN}-${PORT_MAX}`);
-    if (typeof o.html !== 'string' || Buffer.byteLength(o.html) > MAX_HTML_BYTES) throw new Error('Invalid or oversized html');
+export function assertPort(port: number): void {
+    if (!Number.isInteger(port) || port < PORT_MIN || port > PORT_MAX) throw new Error(`Port must be ${PORT_MIN}-${PORT_MAX}`);
 }
 export function assertLimits(l: { memoryMb?: number; cpus?: number }): void {
     if (l.memoryMb === undefined && l.cpus === undefined) throw new Error('Nothing to update');
@@ -72,76 +95,50 @@ export interface ScanOutcome {
 }
 export const SCAN_TIMEOUT_MS = 200_000;
 export const PROVISION_TIMEOUT_MS = 620_000;
+export const RELEASE_TIMEOUT_MS = 960_000;
 export type ProvisionAction = 'plan' | 'apply' | 'destroy';
 
-export type ExecFn = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
-const defaultExec: ExecFn = promisify(nodeExecFile) as unknown as ExecFn;
+export const NO_RUNNER = 'No runner is configured (set RUNNER_URL and RUNNER_TOKEN), so nothing can be built or run.';
 
-export class LocalDockerRuntime implements ContainerRuntime {
-    readonly kind = 'local-docker' as const;
-    constructor(private readonly exec: ExecFn = defaultExec) {}
-
-    async start(o: { name: string; port: number; html: string }): Promise<void> {
-        assertStart(o);
-        const tmp = path.join(os.tmpdir(), `orbitron-index-${o.name}-${Date.now()}.html`);
-        await fs.writeFile(tmp, o.html);
-        try {
-            await this.exec('docker', ['rm', '-f', o.name]).catch(() => undefined);
-            await this.exec('docker', ['run', '-d', '--name', o.name, '-p', `${o.port}:80`, LIVE_IMAGE]);
-            await this.exec('docker', ['cp', tmp, `${o.name}:/usr/share/nginx/html/index.html`]);
-        } finally {
-            await fs.unlink(tmp).catch(() => undefined);
-        }
+/** The runtime when no runner is configured: reads return nothing, actions fail with a clear message. */
+export class NoRuntime implements ContainerRuntime {
+    readonly kind = 'none' as const;
+    private fail(): never {
+        throw new Error(NO_RUNNER);
     }
-
-    async remove(name: string): Promise<void> {
-        assertName(name);
-        await this.exec('docker', ['rm', '-f', name]).catch(() => undefined);
+    async release(): Promise<ReleaseResult> {
+        this.fail();
     }
-
-    async inspect(name: string): Promise<ContainerInfo | null> {
-        assertName(name);
-        try {
-            const { stdout } = await this.exec('docker', [
-                'inspect', '--format',
-                '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}',
-                name,
-            ]);
-            if (!stdout.trim()) return null;
-            const [id, running, startedAt, status, mem, nano] = stdout.trim().split('|');
-            return { id, running: running === 'true', startedAt, status, memBytes: Number(mem) || 0, nanoCpus: Number(nano) || 0 };
-        } catch {
-            return null;
-        }
+    async run(): Promise<void> {
+        this.fail();
     }
-
-    async logs(name: string, tail = 35): Promise<string[]> {
-        assertName(name);
-        try {
-            const { stdout, stderr } = await this.exec('docker', ['logs', '--tail', String(Math.min(Math.max(1, Math.floor(tail)), 200)), name]);
-            return `${stdout || ''}\n${stderr || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
-        } catch {
-            return [];
-        }
+    async probe(): Promise<ProbeResult> {
+        return { reachable: false, status: null, ms: 0, error: 'no runner' };
     }
-
-    async restart(name: string): Promise<void> {
-        assertName(name);
-        await this.exec('docker', ['restart', '-t', '10', name]);
+    async remove(): Promise<void> {
+        /* nothing to remove */
     }
-
-    async update(name: string, limits: { memoryMb?: number; cpus?: number }): Promise<void> {
-        assertName(name);
-        assertLimits(limits);
-        const args = ['update'];
-        if (limits.memoryMb !== undefined) args.push(`--memory=${limits.memoryMb}m`, `--memory-swap=${limits.memoryMb}m`);
-        if (limits.cpus !== undefined) args.push(`--cpus=${limits.cpus}`);
-        await this.exec('docker', [...args, name]);
+    async inspect(): Promise<ContainerInfo | null> {
+        return null;
+    }
+    async logs(): Promise<string[]> {
+        return [];
+    }
+    async restart(): Promise<void> {
+        this.fail();
+    }
+    async update(): Promise<void> {
+        this.fail();
     }
 }
 
-type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
-    ok: boolean; status: number; json(): Promise<any>;
+type FetchFn = (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+) => Promise<{
+    ok: boolean;
+    status: number;
+    json(): Promise<any>;
 }>;
 
 /**
@@ -164,15 +161,18 @@ export const nodeHttpFetch: FetchFn = (url, init) =>
         });
         req.on('error', reject);
         if (init.signal) {
-            const onAbort = () => { req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
-            if (init.signal.aborted) onAbort(); else init.signal.addEventListener('abort', onAbort, { once: true });
+            const onAbort = () => {
+                req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            };
+            if (init.signal.aborted) onAbort();
+            else init.signal.addEventListener('abort', onAbort, { once: true });
         }
         if (init.body) req.write(init.body);
         req.end();
     });
 
 export class RemoteRunnerRuntime implements ContainerRuntime {
-    readonly kind = 'remote-runner' as const;
+    readonly kind = 'runner' as const;
     constructor(
         private readonly baseUrl: string,
         private readonly token: string,
@@ -194,28 +194,64 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
             });
             if (res.status === 404 && allow404) return null;
             const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(`runner ${route} failed (${res.status}): ${String(data?.error ?? 'unknown error').slice(0, 160)}`);
+            if (!res.ok) throw new Error(`runner ${route.split('?')[0]} failed (${res.status}): ${String(data?.error ?? 'unknown error').slice(0, 200)}`);
             return data;
         } catch (e: any) {
-            if (e?.name === 'AbortError') throw new Error(`runner ${route} timed out`);
+            if (e?.name === 'AbortError') throw new Error(`runner ${route.split('?')[0]} timed out`);
             throw e;
         } finally {
             clearTimeout(timer);
         }
     }
 
-    async start(o: { name: string; port: number; html: string }) { assertStart(o); await this.call('POST', '/v1/start', o); }
-    async remove(name: string) { assertName(name); await this.call('POST', '/v1/remove', { name }).catch(() => undefined); }
+    async release(o: ReleaseRequest): Promise<ReleaseResult> {
+        assertName(o.name);
+        assertPort(o.port);
+        const r = await this.call('POST', '/v1/release', o, false, RELEASE_TIMEOUT_MS);
+        return {
+            ok: r.ok === true,
+            stage: r.stage === 'run' ? 'run' : 'build',
+            image: String(r.image ?? ''),
+            dockerfile: r.dockerfile === 'repository' ? 'repository' : 'generated',
+            buildSeconds: Number(r.buildSeconds ?? 0),
+            log: String(r.log ?? ''),
+            timedOut: Boolean(r.timedOut),
+        };
+    }
+    async run(o: { name: string; image: string; port: number; containerPort: number; memoryMb?: number; cpus?: number }) {
+        assertName(o.name);
+        assertPort(o.port);
+        await this.call('POST', '/v1/run', o);
+    }
+    async probe(port: number, path = '/'): Promise<ProbeResult> {
+        assertPort(port);
+        try {
+            const r = await this.call('GET', `/v1/probe?port=${port}&path=${encodeURIComponent(path)}`, undefined, false, 15_000);
+            return { reachable: r.reachable === true, status: typeof r.status === 'number' ? r.status : null, ms: Number(r.ms ?? 0), error: r.error };
+        } catch (e: any) {
+            return { reachable: false, status: null, ms: 0, error: String(e?.message ?? e).slice(0, 160) };
+        }
+    }
+    async remove(name: string, images = false) {
+        assertName(name);
+        await this.call('POST', '/v1/remove', { name, images }).catch(() => undefined);
+    }
     async inspect(name: string): Promise<ContainerInfo | null> {
         assertName(name);
-        try { return await this.call('GET', `/v1/inspect?name=${encodeURIComponent(name)}`, undefined, true); } catch { return null; }
+        try {
+            return await this.call('GET', `/v1/inspect?name=${encodeURIComponent(name)}`, undefined, true);
+        } catch {
+            return null;
+        }
     }
     async logs(name: string, tail = 35): Promise<string[]> {
         assertName(name);
         try {
             const r = await this.call('GET', `/v1/logs?name=${encodeURIComponent(name)}&tail=${Math.floor(tail)}`, undefined, true);
             return Array.isArray(r?.logs) ? r.logs : [];
-        } catch { return []; }
+        } catch {
+            return [];
+        }
     }
     /** Runs one scanner tool in an ephemeral, network-restricted job on the runner. */
     async scan(tool: ScanTool, files: Array<{ name: string; content: string }>): Promise<ScanOutcome> {
@@ -239,12 +275,21 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
     ): Promise<ScanOutcome> {
         try {
             const r = await this.call('POST', '/v1/provision', { action, ...body }, false, PROVISION_TIMEOUT_MS);
-            return { available: r.available !== false, code: Number(r.code ?? 1), stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), timedOut: Boolean(r.timedOut) };
+            return {
+                available: r.available !== false,
+                code: Number(r.code ?? 1),
+                stdout: String(r.stdout ?? ''),
+                stderr: String(r.stderr ?? ''),
+                timedOut: Boolean(r.timedOut),
+            };
         } catch (e: any) {
             return { available: false, code: 1, stdout: '', stderr: String(e?.message ?? e), timedOut: false };
         }
     }
-    async restart(name: string) { assertName(name); await this.call('POST', '/v1/restart', { name }); }
+    async restart(name: string) {
+        assertName(name);
+        await this.call('POST', '/v1/restart', { name });
+    }
     async update(name: string, limits: { memoryMb?: number; cpus?: number }) {
         assertName(name);
         assertLimits(limits);
@@ -256,7 +301,7 @@ let current: ContainerRuntime | null = null;
 
 export function createContainerRuntime(env: NodeJS.ProcessEnv = process.env): ContainerRuntime {
     if (env.RUNNER_URL) return new RemoteRunnerRuntime(env.RUNNER_URL, env.RUNNER_TOKEN ?? '');
-    return new LocalDockerRuntime();
+    return new NoRuntime();
 }
 
 export function getContainerRuntime(): ContainerRuntime {

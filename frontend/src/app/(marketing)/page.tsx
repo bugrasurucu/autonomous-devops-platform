@@ -23,7 +23,7 @@ const LEDGER: Row[] = [
     { glyph: 'scan', what: 'Checkov', how: 'IaC security scan in a job with no network.', stamp: 'real', label: 'REAL' },
     { glyph: 'lint', what: 'Hadolint', how: 'Dockerfile lint in a job with no network.', stamp: 'real', label: 'REAL' },
     { icon: 'docker', what: 'Deploy and self-heal containers', how: 'Through the runner. Needs Docker on the host.', stamp: 'held', label: 'IF INSTALLED' },
-    { icon: 'prometheus', what: 'Incident signals', how: 'Reads Prometheus alerts and metrics you already collect.', stamp: 'held', label: 'IF INSTALLED' },
+    { icon: 'prometheus', what: 'Incident signals', how: 'Alertmanager posts to your private webhook; with PROMETHEUS_URL set, your metrics are checked too.', stamp: 'held', label: 'IF INSTALLED' },
     { glyph: 'cost', what: 'AWS and Azure prices', how: 'Public price lists, cached for 24 hours. Opt in with LIVE_PRICING.', stamp: 'real', label: 'REAL' },
     { glyph: 'model', what: 'GCP prices, security score, budget gate', how: 'A fixed rule and price model. Useful for comparison, not a quote.', stamp: 'notrun', label: 'MODEL' },
     { glyph: 'deploy', what: 'Apply to AWS, Azure or GCP accounts', how: 'Not built yet. Needs scoped credentials injected into the job.', stamp: 'notrun', label: 'PLANNED' },
@@ -37,10 +37,10 @@ const PRICES: { cloud: string; lines: string; total: string; stamp: Stamp; label
 ];
 
 const PLANS = [
-    { name: 'Free', price: '$0', items: ['3 deployments a month', '50,000 agent tokens'] },
-    { name: 'Starter', price: '$9', items: ['20 deployments a month', '200,000 agent tokens'] },
-    { name: 'Pro', price: '$29', items: ['Unlimited deployments', '500,000 agent tokens'] },
-    { name: 'Enterprise', price: 'Custom', items: ['Unlimited deployments', '5,000,000 agent tokens'] },
+    { name: 'Free', price: '$0', items: ['10 deployments a month', '250,000 agent tokens'] },
+    { name: 'Starter', price: '$9', items: ['50 deployments a month', '1,000,000 agent tokens'] },
+    { name: 'Pro', price: '$29', items: ['Unlimited deployments', '3,000,000 agent tokens'] },
+    { name: 'Enterprise', price: 'Custom', items: ['Unlimited deployments', '20,000,000 agent tokens'] },
 ];
 
 export default function Landing() {
@@ -133,7 +133,7 @@ export default function Landing() {
                 <div className="ln-wrap">
                     <h2>Prices from the price list, not from a guess.</h2>
                     <p className="intro">
-                        AWS and Azure lines are read from each cloud's public price list, no account or key needed. The rest are
+                        AWS and Azure lines are read from each cloud&apos;s public price list, no account or key needed. The rest are
                         marked ESTIMATE so you never mistake a model for a quote. Production workload, monthly, USD.
                     </p>
                     <div className="body ln-white">

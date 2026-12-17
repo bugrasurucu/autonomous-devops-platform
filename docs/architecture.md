@@ -1,96 +1,146 @@
-# Orbitron Mimari Tasarım Raporu — Multi-Cloud Otonom DevOps Altyapısı
+# Architecture
 
-> **Kapsamlı A'dan Z'ye Teknik Yol Haritası ve Eksiklik Analizi için:** [`ORBITRON_MASTER_PLAN.md`](../ORBITRON_MASTER_PLAN.md)
+How Orbitron is put together, what each part may do, and where the boundaries are. The [README](../README.md) covers setup and the feature list.
 
-## 1. Genel Vizyon ve Tasarım Prensipleri
-
-Orbitron, **"Drop & Deploy" (Sürükle-Bırak ve Dağıt)** prensibi ile çalışan; GitHub depolarını semantik olarak analiz ederek **Multi-Cloud (AWS, Google Cloud, Microsoft Azure, Kubernetes ve Local Docker)** altyapısı kuran, CI/CD süreçlerini yöneten, FinOps maliyet filtreleri uygulayan ve üretim ortamındaki hataları otonom olarak düzelten (**SAAV Self-Healing**) bir otonom DevOps kontrol düzlemidir (Control Plane).
-
----
-
-## 2. Çekirdek Sistem Mimarisi
+## Components
 
 ```mermaid
 flowchart TB
-    subgraph UI["Frontend — Next.js App Router (:3000)"]
-        D["Dashboard & Multi-Cloud Deploy Modal"]
-        P["5-Stage Pipeline & IaC Bundle Explorer"]
-        R["GitHub Repository Connector (OAuth / PAT / Username)"]
-        F["FinOps Multi-Cloud Cost Optimizer"]
-        S["SAAV Self-Healing Incident Console"]
-        V["Live Preview & K8s Topology Inspector"]
+    subgraph browser["Browser"]
+        WEB["Web console<br/>Next.js 16, React 19"]
     end
-
-    subgraph API["Control Plane — NestJS API (:3001)"]
-        GW["WebSocket Gateway (/ws)"]
-        DEP["DeploymentsService & Multi-Cloud Artifact Generator"]
-        GH["GithubService (REST API Tree Scanner)"]
-        FIN["FinopsService (Cost Breakdown & One-Click Optimize)"]
-        INC["IncidentsService (Autonomous SAAV Loop)"]
-        KB["KagentBridgeService (@google/genai + MCP)"]
+    subgraph core["API process (NestJS 11, Node.js 24)"]
+        HTTP["REST controllers"]
+        PIPE["Pipeline service"]
+        AG["Agent runtime"]
+        WATCH["Release watcher"]
+        SIG["Signal poller"]
+        NOTE["Notifications"]
+        GW["Socket.IO gateway"]
     end
-
-    subgraph CloudProviders["Cloud Provider Adapter Katmanı"]
-        AWS["AWS Provider (ECS Fargate, RDS, ALB, CloudWatch)"]
-        GCP["GCP Provider (Cloud Run v2, Cloud SQL, Artifact Registry)"]
-        AZ["Azure Provider (Container Apps, Flexible Server, ACR)"]
-        K8S["Kubernetes Provider (EKS/GKE/AKS/k3s, Helm, HPA)"]
-        DOCKER["Local Docker via runner service (:4500-4899)"]
-    end
-
-    UI <-->|REST + Socket.IO| API
-    DEP --> AWS
-    DEP --> GCP
-    DEP --> AZ
-    DEP --> K8S
-    DEP --> DOCKER
+    DB[("PostgreSQL 16")]
+    RD[("Redis, optional")]
+    RUN["Runner"]
+    DOCKER["Docker engine"]
+    WEB -->|"/api, /socket.io"| HTTP
+    WEB <-->|"live events"| GW
+    HTTP --> PIPE --> AG
+    PIPE --> RUN
+    WATCH --> RUN
+    RUN --> DOCKER
+    core --> DB
+    HTTP -.->|"rate limits"| RD
+    AG -.-> LLM["Model providers"]
+    PIPE --> GIT["Git hosts"]
+    NOTE --> OUT["Slack, webhooks, SMTP, PagerDuty"]
+    SIG --> PROM["Prometheus"]
 ```
 
-### 2.1 Web UI (`frontend/`)
-*   **Teknoloji:** Next.js App Router, TypeScript, Socket.IO Client, Recharts, Lucide Icons.
-*   **İşlev:** Multi-Cloud hedef seçimi (AWS / GCP / Azure / Kubernetes), 5 aşamalı canlı pipeline izleme, üretilen 6'lı DevOps IaC paketini görüntüleme/indirme, K8s cluster topoloji simülasyonu ve pod ölçeklendirme, FinOps tek tıkla maliyet optimizasyonu ve SAAV otonom olay iyileştirme konsolu.
+| Component | Responsibility | Must not |
+|-----------|----------------|----------|
+| Web console | Shows runs, incidents, costs and settings; sends user actions | Hold secrets. It only has the user's session token |
+| API | Auth, tenancy, the pipeline, agents, incidents, billing, notifications | Touch Docker. It has no socket and no Docker CLI |
+| Runner | Builds and runs released apps, runs scan and provisioning jobs, fills the provider mirror | Accept images, mounts or flags from callers |
+| Job containers | One tool run each, then removed | Keep state, see environment variables, or reach the network (except providers from the mirror) |
+| PostgreSQL | All state | |
+| Redis | Shared rate-limit counters across API replicas | Be required. The API falls back to memory |
 
-### 2.2 Control Plane API Server (`backend/`)
-*   **Teknoloji:** NestJS 11, Prisma ORM, PostgreSQL 16, Redis 7, Multi-LLM Bridge (`Gemini`, `OpenAI`, `Anthropic`, `Ollama`), Deterministic Tool Guardrail Registry (`agent-tools.registry.ts`).
-*   **İşlev:** JWT kimlik doğrulama, takım ve kota yönetimi, GitHub OAuth / PAT / Username entegrasyonu, gerçek zamanlı GitHub API ağaç taraması (`inspectGitHubRepository`), Multi-Cloud Terraform/CI-CD üretimi ve yerel Docker daemon orkestrasyonu.
+The pipeline and the watcher run inside the API process. That is why the Helm chart runs one API replica with the `Recreate` strategy: two replicas would both pick up the same run.
 
-### 2.3 5 Uzman Otonom Ajan Filosu (`orchestrator/` & `.agent/skills/`)
-Platform, 5 uzman otonom ajanın sıralı orkestrasyonuyla çalışır:
+## A deployment, step by step
 
-1.  **Auto-Bootstrap Agent:** GitHub API üzerinden depodaki `package.json`, `Dockerfile`, `requirements.txt`, `go.mod`, `prisma/schema.prisma` dosyalarını tarayarak dil, framework, veritabanı ve port gereksinimlerini çıkarır.
-2.  **Infra Agent (Multi-Cloud):** Seçilen bulut sağlayıcısına (`aws`, `gcp`, `azure`, `kubernetes`) özgü Terraform/OpenTofu HCL, Kubernetes manifestleri ve `Dockerfile` şablonlarını üretir; güvenlik politikalarını denetler.
-3.  **FinOps Agent:** Hedef bulut sağlayıcısının (AWS ECS+RDS, GCP Cloud Run+Cloud SQL, Azure Container Apps+Flexible Server) aylık maliyet kırılımını hesaplar, bütçe korumasını işletir ve tek tıkla mimari maliyet optimizasyonu (`POST /api/finops/optimize/:id`) uygular.
-4.  **Pipeline Agent:** Bulut sağlayıcısına özel GitHub Actions CI/CD iş akışı (`.github/workflows/orbitron-ci-cd.yml`) oluşturur, duman testlerini (smoke tests) ve görsel doğrulamayı yürütür.
-5.  **SRE Agent:** Olay algılama ve **SAAV (`Sense → Analyze → Act → Verify`)** döngüsüyle konteyner sağlığını izler, anomali durumunda otonom iyileştirme (`POST /api/incidents/:id/auto-heal`) veya sürüm geri alma (`POST /api/deployments/:id/rollback`) gerçekleştirir.
+```mermaid
+sequenceDiagram
+    participant U as Person
+    participant A as API
+    participant G as Git host
+    participant R as Runner
+    participant M as Model
+    U->>A: POST /api/deployments
+    A->>G: read manifests and files at the default branch
+    A->>A: generate and store the bundle
+    A->>R: /v1/scan (validate, checkov, hadolint)
+    A->>A: price the architecture, compare with the budget
+    A-->>M: optional review of each stage's results
+    A-->>U: production: waiting for approval
+    U->>A: POST /api/deployments/:id/approve
+    A->>R: /v1/provision (LocalStack, when enabled)
+    A->>R: /v1/release (build at the analyzed commit, run, probe)
+    A-->>U: running at http://host:port
+```
 
----
+- **The bundle is written once** and stored on the deployment. Scans, the plan, the pull request and the console read the same files.
+- **Each stage records its checks**: whether the tool ran, whether it passed, a summary, findings and the tool's raw output. A stage's verdict comes from those checks, never from text.
+- **Blocking failures stop the run**: invalid IaC, Hadolint errors, a cost above the budget, a failed build or probe. Checkov findings are shown to the approver.
+- **One run per deployment at a time.** A restart of the API marks runs that were in progress as interrupted, so nothing stays "running" forever.
+- **Events** (`deploy.*`, `incident.*`, `activity.new`) go to an in-process event bus. The gateway forwards them to the user's room, and notification channels subscribe to the ones they asked for.
 
-## 3. Multi-Cloud Provider Matrisi
+## Agents
 
-Orbitron, dağıtım sırasında seçilen hedef bulut veya bölgeye göre sağlayıcıya özgü IaC ve CI/CD artefaktları üretir:
+Five agents own the stages. They are definitions, not separate services:
 
-| Bulut Sağlayıcı | Bölge Örnekleri | Üretilen Terraform Kaynakları | Üretilen CI/CD Hedefi |
-| :--- | :--- | :--- | :--- |
-| **AWS** | `aws:us-east-1`, `aws:eu-west-1`, `aws:eu-central-1` | `aws_vpc`, `aws_ecs_cluster`, `aws_ecs_service` (Fargate), `aws_db_instance` (PostgreSQL), `aws_lb` | Amazon ECR + ECS UpdateService |
-| **Google Cloud (GCP)** | `gcp:us-central1`, `gcp:europe-west1` | `google_cloud_run_v2_service`, `google_sql_database_instance`, `google_artifact_registry_repository` | Google Artifact Registry + Cloud Run Deploy |
-| **Microsoft Azure** | `azure:eastus`, `azure:westeurope` | `azurerm_container_app_environment`, `azurerm_container_app`, `azurerm_postgresql_flexible_server`, `azurerm_container_registry` | Azure Container Registry + Container Apps Deploy |
-| **Kubernetes (Cloud-Agnostic)** | `k8s:cluster-default` | `kubernetes_deployment`, `kubernetes_service`, `kubernetes_ingress_v1`, `kubernetes_horizontal_pod_autoscaler_v2` | GHCR + `kubectl set image` & Rollout Status |
+| Agent | Stages | Tools in a run |
+|-------|--------|----------------|
+| Analyst | Analyze | `repo.analyze`, `bundle.show` |
+| Infrastructure | Generate, Provision | `bundle.show`, `scan.validate`, `iac.plan` |
+| Delivery | Validate and scan | `bundle.show`, `scan.validate`, `scan.checkov`, `scan.hadolint` |
+| Cost | Cost and budget | `cost.estimate`, `cost.compare`, `bundle.show` |
+| Reliability | Build, run and probe; incidents | `release.status`, `release.logs`, `release.restart`, `incidents.list` |
 
----
+The checks in each stage run whether or not a model is configured. With a model, the stage's agent reads the real results and writes a short review (little reasoning, 45-second limit). A run started from the Agents page is a tool loop: the model asks for a tool, the tool runs, the model sees the output, up to eight steps. Tools are scoped to the user's own deployments; an agent cannot see another account's data.
 
-## 4. Host Mode Docker Entegrasyonu
+`backend/src/llm/llm.ts` is one client for Gemini, Claude, OpenAI and Ollama over plain HTTPS. It sends only the settings each model accepts: current Claude and OpenAI models get no sampling temperature, Gemini 3 gets a thinking level instead of a temperature, and reasoning depth is set with an effort level where the provider has one. An empty answer or a refusal is an error, never an empty review. Token use is taken from the provider's response.
 
-Kullanıcı yerel ortamda gerçek bir konteyner önizlemesi başlattığında (`POST /api/deployments/:id/live-container` veya `spinUpRealContainer`):
+## Self-healing
 
-1.  API Server, `4500-4900` aralığında benzersiz bir yerel port tahsis eder.
-2.  Projenin bilgilerini, canlı durumunu ve interaktif test konsolunu içeren özel önizleme arayüzünü oluşturur.
-3.  `docker run -d --name orbitron-live-[id] -p [PORT]:80 nginx:alpine` komutuyla gerçek bir Docker konteyneri başlatır ve içeriği konteynere kopyalar.
-4.  Kullanıcı `GET /api/deployments/:id/container-status` ile konteynerin gerçek `docker inspect` durumunu ve `docker logs` çıktılarını izleyebilir veya `POST /api/deployments/:id/stop-container` ile durdurabilir.
+```mermaid
+stateDiagram-v2
+    [*] --> Healthy
+    Healthy --> Suspect: probe fails
+    Suspect --> Healthy: probe passes
+    Suspect --> Incident: second failure in a row
+    Incident --> Restarted: restart
+    Incident --> MoreMemory: killed for memory
+    Restarted --> Resolved: probe passes
+    MoreMemory --> Resolved: probe passes
+    Restarted --> RolledBack: still failing
+    MoreMemory --> RolledBack: still failing
+    RolledBack --> Resolved: probe passes
+    RolledBack --> Open: still failing
+    Resolved --> Healthy
+```
 
----
+Every action and its result is written to the incident's remediation log, including the ones that did not help. Incidents from Alertmanager and from the Prometheus signal rules are not acted on automatically. They close when the source reports them resolved or a person resolves them; when one is linked to a deployment, a person can restart or roll it back from the incident.
 
-## 5. Güvenlik, Yönetişim ve Dayanıklılık Modeli
+## Trust boundaries
 
-1.  **En Az Yetki Prensibi (Least-Privilege IAM & OIDC):** Bulut dağıtımlarında statik anahtarlar yerine GitHub Actions OIDC (`aws-actions/configure-aws-credentials`, `google-github-actions/auth`, `azure/login`) şablonları üretilir.
-2.  **FinOps Devre Kesici (Budget Circuit Breaker):** Tahmini maliyet bütçe limitini aştığında uyarı üretilir ve tek tıkla Graviton / Spot / Scale-to-Zero optimizasyonu uygulanabilir.
-3.  **SAAV Otonom İyileştirme:** Açık incident kayıtları 4 aşamalı `Sense → Analyze → Act → Verify` döngüsüyle otomatik veya manuel tetiklemeyle (`POST /api/incidents/:id/auto-heal`) çözümlenir.
+| Boundary | Control |
+|----------|---------|
+| Browser to API | JWT on every route except health, metrics (optional token), auth, the Stripe webhook and the Alertmanager webhook (HMAC token in the path). Strict CORS and socket origin lists |
+| API to runner | Bearer token, a fixed list of operations, input validated on both sides |
+| Runner to Docker | Fixed images and flags; jobs without capabilities, privileges, environment or network |
+| API to the internet | User-supplied addresses must be public `https`, checked after DNS resolution; redirects are not followed |
+| Data at rest | Model keys, Git tokens and 2FA secrets encrypted with AES-256-GCM. Audit metadata redacts secret-looking fields |
+| Tenancy | Every query filters by the signed-in user; integration tests check it against a real database |
+
+## Data model
+
+| Table | Holds |
+|-------|-------|
+| `users`, `organizations`, `organization_members` | Accounts, plan, encrypted credentials |
+| `deployments` | Target, status, stage results, the stored bundle, cost report, release address |
+| `incidents` | Source, severity, the linked deployment, the remediation log |
+| `agent_configs`, `agent_executions`, `token_usage` | Per-user agent settings, agent runs with every step, token accounting |
+| `api_keys` | Encrypted model keys a user added |
+| `notification_channels` | Encrypted channel settings and the events each channel wants |
+| `activities`, `audit_logs` | The activity feed and the audit trail |
+
+Migrations live in `backend/prisma/migrations` and are applied with `prisma migrate deploy`. CI fails when the schema and the migrations disagree.
+
+## Deliberate limits
+
+- **No apply to real cloud accounts from Orbitron yet.** The generated GitHub Actions workflow does it from your repository with OIDC. Doing it from the runner needs short-lived credentials injected per job, behind the same approval.
+- **Releases run on Docker**, not Kubernetes, even though the bundle includes manifests.
+- **One API replica.** Moving runs to a queue would allow more; at the current scale one process is simpler and correct.
+
+Why the design ended up this way, and what was removed, is in [plan.md](plan.md).

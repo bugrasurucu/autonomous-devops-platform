@@ -1,4 +1,4 @@
-name: CI — Lint, Build & Test
+name: CI
 
 on:
   push:
@@ -6,8 +6,15 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  NODE_VERSION: "20"
+  NODE_VERSION: "24"
 
 jobs:
   # ─── Backend ──────────────────────────────────────────────────────
@@ -38,11 +45,12 @@ jobs:
       JWT_SECRET: ci-test-secret
       JWT_EXPIRES_IN: 1d
       ENCRYPTION_KEY: ci-test-encryption-key-32chars
+      NODE_ENV: test
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -62,6 +70,11 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Lint and format
+        run: |
+          npm run lint
+          npx prettier --check "src/**/*.ts" "test/**/*.ts"
+
       - name: Unit tests (all suites)
         run: npx jest --ci --runInBand --forceExit
 
@@ -69,7 +82,7 @@ jobs:
         working-directory: runner
         run: node --test
 
-      - name: Integration tests (real PostgreSQL - tenant isolation, auth, Stripe webhook)
+      - name: Integration tests (real PostgreSQL - pipeline, approval, watcher recovery, tenant isolation, auth, billing)
         run: npm run test:integration
 
       - name: Build
@@ -84,9 +97,9 @@ jobs:
         working-directory: frontend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -98,19 +111,36 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Lint
+        run: npm run lint
+
       - name: Build
         run: npm run build
         env:
           BACKEND_URL: http://localhost:3001
           NEXT_TELEMETRY_DISABLED: 1
 
+  # ─── Helm chart: lint, render and validate against the Kubernetes schemas ─
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - name: Lint and render
+        run: |
+          helm lint --strict charts/orbitron
+          helm template orbitron charts/orbitron --set ingress.enabled=true --set api.env.RUNNER_URL=http://runner:4600 > rendered.yaml
+      - name: Validate against the Kubernetes schemas
+        run: docker run --rm -v "$PWD:/w:ro" ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary /w/rendered.yaml
+
   # ─── Runner + scanner images against real Docker ─────────────────
   runner-e2e:
     name: Runner E2E (real Docker, no cloud)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -126,13 +156,17 @@ jobs:
           echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
           docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
             -e RUNNER_TOKEN="$T" -e MIRROR_PROVIDERS='hashicorp/random=~> 3.0' -e MIRROR_VOLUME=orbitron-tf-mirror-e2e -e MIRROR_AUTO=off \
+            -e RUNNER_RELEASE=on -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
             -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
-          for i in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
+          for _ in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
 
-      - name: End-to-end - scans, validation, provider mirror (offline init), live container, rejections, no leftovers
+      - name: End-to-end - scans, validation, provider mirror (offline init), release build/run/probe/rollback, rejections, no leftovers
         run: node runner/e2e.js
         env:
           MIRROR_VOLUME: orbitron-tf-mirror-e2e
+          E2E_REPO: ${{ github.repository }}
+          E2E_REF: ${{ github.sha }}
+          E2E_GITHUB_TOKEN: ${{ github.token }}
 
       - name: Runner logs on failure
         if: failure()

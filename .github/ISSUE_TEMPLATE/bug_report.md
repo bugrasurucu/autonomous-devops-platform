@@ -27,7 +27,7 @@ What actually happened. Include error messages, logs, or screenshots where relev
 ## Environment
 
 - OS: [e.g. Ubuntu 22.04]
-- Node/Python version: [e.g. Node 20]
+- Node.js version: [e.g. 24]
 - Docker version (if applicable): [e.g. 24.0]
 - Branch / commit: [e.g. main @ abc1234]
 

@@ -1,0 +1,124 @@
+import type { RepoAnalysis } from '../repo-analyzer';
+import { generateBundle, infraFilesForJobs, resolveTarget, toSlug } from './index';
+import { ACTIONS } from './workflow';
+
+const base: RepoAnalysis = {
+    host: 'github',
+    repo: 'acme/Shop-API',
+    ref: 'main',
+    commit: '0123456789abcdef',
+    description: '',
+    rootFiles: ['package.json', 'package-lock.json', 'src/'],
+    runtime: 'node',
+    framework: 'Express',
+    runtimeVersion: null,
+    packageManager: 'npm',
+    port: 3000,
+    portSource: 'framework-default',
+    hasDockerfile: false,
+    dockerfile: null,
+    hasDockerignore: false,
+    hasBuildScript: true,
+    startCommand: 'npm start',
+    entrypoint: null,
+    databases: [],
+    dependencies: ['express'],
+    envKeys: [],
+    monorepo: false,
+};
+const target = { projectName: 'Shop API', provider: 'aws' as const, region: 'us-east-1', environment: 'production' };
+const file = (b: ReturnType<typeof generateBundle>, path: string) => b.files.find((f) => f.path === path)?.content ?? '';
+
+describe('resolveTarget', () => {
+    it.each([
+        ['us-east-1', undefined, { provider: 'aws', region: 'us-east-1' }],
+        ['gcp:europe-west1', undefined, { provider: 'gcp', region: 'europe-west1' }],
+        ['gcp-europe-west1', undefined, { provider: 'gcp', region: 'europe-west1' }],
+        ['azure-westeurope', undefined, { provider: 'azure', region: 'westeurope' }],
+        ['k8s-default', undefined, { provider: 'kubernetes', region: 'default' }],
+        ['eu-central-1', 'aws', { provider: 'aws', region: 'eu-central-1' }],
+        ['nonsense', 'gcp', { provider: 'gcp', region: 'europe-west1' }],
+    ])('%s (%s)', (region, provider, expected) => {
+        expect(resolveTarget(region, provider)).toEqual(expected);
+    });
+});
+
+describe('toSlug', () => {
+    it('makes names that every cloud accepts', () => {
+        expect(toSlug('Shop API')).toBe('shop-api');
+        expect(toSlug('123 Go!')).toBe('app-123-go');
+        const long = toSlug('a-very-long-project-name-for-testing');
+        expect(long.length).toBeLessThanOrEqual(20);
+        expect(long).toMatch(/^[a-z][a-z0-9-]*[a-z0-9]$/);
+    });
+});
+
+describe('generateBundle', () => {
+    it('generates a Dockerfile only when the repository has none, and keeps the user one untouched otherwise', () => {
+        const generated = generateBundle(base, target);
+        expect(generated.dockerfile.origin).toBe('generated');
+        expect(file(generated, 'Dockerfile')).toMatch(/FROM node:22-alpine AS build[\s\S]*RUN npm ci[\s\S]*USER 1000[\s\S]*HEALTHCHECK/);
+
+        const own = generateBundle({ ...base, hasDockerfile: true, dockerfile: 'FROM scratch\n', hasDockerignore: true }, target);
+        expect(own.files.find((f) => f.path === 'Dockerfile')).toMatchObject({ origin: 'repository', content: 'FROM scratch\n' });
+        expect(own.files.some((f) => f.path === '.dockerignore')).toBe(false);
+    });
+
+    it('explains why it cannot build a stack instead of writing a guess', () => {
+        const b = generateBundle({ ...base, runtime: 'rust', framework: null, packageManager: 'cargo' }, target);
+        expect(b.dockerfile).toEqual({ origin: 'missing', reason: expect.stringMatching(/Add a Dockerfile/) });
+        expect(b.files.some((f) => f.path === 'Dockerfile')).toBe(false);
+    });
+
+    it('writes AWS infrastructure with remote state kept out of runner jobs', () => {
+        const b = generateBundle({ ...base, databases: ['postgresql', 'redis'] }, target);
+        expect(b.files.map((f) => f.path)).toEqual(
+            expect.arrayContaining([
+                'infra/versions.tf',
+                'infra/backend.tf',
+                'infra/main.tf',
+                'infra/service.tf',
+                'infra/database.tf',
+                '.github/workflows/deploy.yml',
+            ]),
+        );
+        expect(file(b, 'infra/database.tf')).toContain('manage_master_user_password           = true');
+        expect(b.notes.join(' ')).toMatch(/redis/);
+        const jobs = infraFilesForJobs(b);
+        expect(jobs.map((f) => f.name)).not.toContain('backend.tf');
+        expect(jobs.every((f) => !f.name.includes('/'))).toBe(true);
+    });
+
+    it('protects production resources and relaxes the others', () => {
+        expect(file(generateBundle(base, target), 'infra/service.tf')).toContain('enable_deletion_protection = true');
+        expect(file(generateBundle(base, { ...target, environment: 'development' }), 'infra/service.tf')).toContain('enable_deletion_protection = false');
+    });
+
+    it.each(['gcp', 'azure'] as const)('writes %s infrastructure', (provider) => {
+        const b = generateBundle(base, { ...target, provider, region: provider === 'gcp' ? 'europe-west1' : 'westeurope' });
+        expect(file(b, 'infra/versions.tf')).toContain(provider === 'gcp' ? 'hashicorp/google' : 'hashicorp/azurerm');
+        expect(b.infraDir).toBe('infra');
+    });
+
+    it('writes restricted Kubernetes manifests for the Kubernetes target', () => {
+        const b = generateBundle(base, { ...target, provider: 'kubernetes', region: 'default' });
+        expect(b.infraDir).toBeNull();
+        expect(infraFilesForJobs(b)).toEqual([]);
+        const dep = file(b, 'k8s/deployment.yaml');
+        expect(dep).toContain('image: ghcr.io/acme/shop-api:0123456789ab');
+        expect(dep).toContain('readOnlyRootFilesystem: true');
+        expect(dep).toContain('runAsNonRoot: true');
+    });
+
+    it('pins every action in the workflow to a commit and uses OIDC', () => {
+        for (const provider of ['aws', 'gcp', 'azure', 'kubernetes'] as const) {
+            const wf = file(generateBundle(base, { ...target, provider }), '.github/workflows/deploy.yml');
+            const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+            expect(uses.length).toBeGreaterThan(3);
+            for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
+            expect(wf).toContain('id-token: write');
+            expect(wf).toContain('environment: production');
+        }
+        expect(Object.values(ACTIONS).every((a) => /@[0-9a-f]{40} # v/.test(a))).toBe(true);
+    });
+});

@@ -1,26 +1,13 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { AGENTS } from '../agents/definitions';
+import { assertPublicUrl } from '../common/safe-url';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { encryptSecret, decryptSecret } from '../common/crypto.util';
+import { isAdminEmail, monthStart, PLANS } from '../common/plans';
+import { MODEL_CATALOG, providerOf } from '../llm/llm';
 
-const SUPPORTED_MODELS = [
-    { id: 'gpt-4o', name: 'GPT-4o', provider: 'openai', tier: 'pro', desc: 'Most capable OpenAI model' },
-    { id: 'gpt-4o-mini', name: 'GPT-4o Mini', provider: 'openai', tier: 'free', desc: 'Fast and economical' },
-    { id: 'claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', provider: 'anthropic', tier: 'pro', desc: 'Best for code and analysis' },
-    { id: 'claude-3-haiku', name: 'Claude 3 Haiku', provider: 'anthropic', tier: 'free', desc: 'Lightning fast' },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'google', tier: 'free', desc: 'Fastest next-gen multimodal reasoning' },
-    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', provider: 'google', tier: 'free', desc: 'Ultra fast multimodal' },
-    { id: 'gemini-2.0-pro', name: 'Gemini 2.0 Pro', provider: 'google', tier: 'pro', desc: 'Advanced reasoning' },
-    { id: 'deepseek-r1', name: 'DeepSeek R1', provider: 'deepseek', tier: 'pro', desc: 'Open-source reasoning' },
-    { id: 'mistral-large', name: 'Mistral Large', provider: 'mistral', tier: 'enterprise', desc: 'European AI' },
-];
-
-const PLAN_LIMITS: Record<string, { agents: number; deploysPerMonth: number; models: string[] }> = {
-    free: { agents: 2, deploysPerMonth: 5, models: ['gpt-4o-mini', 'gemini-2.5-flash', 'gemini-2.0-flash', 'claude-3-haiku'] },
-    starter: { agents: 4, deploysPerMonth: 20, models: ['gpt-4o', 'gpt-4o-mini', 'gemini-2.5-flash', 'gemini-2.0-flash', 'claude-3-haiku'] },
-    pro: { agents: 5, deploysPerMonth: 100, models: ['gpt-4o', 'gpt-4o-mini', 'claude-3.5-sonnet', 'claude-3-haiku', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.0-pro', 'deepseek-r1'] },
-    enterprise: { agents: 10, deploysPerMonth: -1, models: ['all'] },
-};
+const KEY_PROVIDERS = ['gemini', 'anthropic', 'openai', 'ollama'];
 
 @Injectable()
 export class SettingsService {
@@ -33,12 +20,9 @@ export class SettingsService {
         this.encryptionKey = this.config.get('ENCRYPTION_KEY', 'devops-platform-encryption-key-2026');
     }
 
-    getModels(userPlan: string) {
-        const limits = PLAN_LIMITS[userPlan] || PLAN_LIMITS.free;
-        return SUPPORTED_MODELS.map((m) => ({
-            ...m,
-            available: limits.models.includes('all') || limits.models.includes(m.id),
-        }));
+    /** Suggested models; any id of a supported provider can be set on an agent. */
+    getModels() {
+        return MODEL_CATALOG;
     }
 
     async getAgentModels(userId: string) {
@@ -48,15 +32,22 @@ export class SettingsService {
         return configs;
     }
 
-    async updateAgentModel(
-        userId: string,
-        agentId: string,
-        data: { model?: string; temperature?: number; maxTokens?: number; customPrompt?: string; enabled?: boolean },
-    ) {
+    async updateAgentModel(userId: string, agentId: string, data: { model?: unknown; customPrompt?: unknown; enabled?: unknown }) {
+        if (!AGENTS.some((a) => a.id === agentId)) throw new NotFoundException(`No agent named ${agentId}`);
+        if (data.model !== undefined && typeof data.model !== 'string') throw new BadRequestException('model must be a string');
+        const model = data.model as string | undefined;
+        if (model && !providerOf(model)) throw new BadRequestException(`Unknown model "${model}"; use a Gemini, Claude, GPT or ollama:<name> id`);
+        const clean = {
+            ...(model !== undefined ? { model } : {}),
+            ...(data.customPrompt !== undefined
+                ? { customPrompt: typeof data.customPrompt === 'string' ? data.customPrompt.trim().slice(0, 2000) || null : null }
+                : {}),
+            ...(data.enabled !== undefined ? { enabled: Boolean(data.enabled) } : {}),
+        };
         return this.prisma.agentConfig.upsert({
             where: { userId_agentId: { userId, agentId } },
-            update: data,
-            create: { userId, agentId, ...data },
+            update: clean,
+            create: { userId, agentId, ...clean },
         });
     }
 
@@ -73,15 +64,27 @@ export class SettingsService {
     }
 
     async createApiKey(userId: string, provider: string, key: string, label?: string) {
-        const encrypted = this.encrypt(key);
-        return this.prisma.apiKey.create({
+        provider = String(provider || '').toLowerCase();
+        if (!KEY_PROVIDERS.includes(provider)) throw new BadRequestException(`Provider must be one of ${KEY_PROVIDERS.join(', ')}`);
+        if (!key || key.length < 8 || key.length > 512) throw new BadRequestException('The key looks invalid');
+        if (provider === 'ollama') {
+            // the API calls this address itself, so it gets the same check as webhook addresses
+            try {
+                key = (await assertPublicUrl(key, { allowHttp: true })).toString().replace(/\/$/, '');
+            } catch (e: any) {
+                throw new BadRequestException(`${e.message}. Ollama on a private network needs ALLOW_PRIVATE_URLS=true on the server, or OLLAMA_BASE_URL`);
+            }
+        }
+        const created = await this.prisma.apiKey.create({
             data: {
                 userId,
                 provider,
-                encryptedKey: encrypted,
+                encryptedKey: this.encrypt(key),
                 label: label || '',
             },
         });
+        // never send the stored ciphertext back
+        return { id: created.id, provider: created.provider, label: created.label, maskedKey: this.maskKey(key), createdAt: created.createdAt };
     }
 
     async deleteApiKey(userId: string, keyId: string) {
@@ -95,27 +98,15 @@ export class SettingsService {
     }
 
     async getUsage(userId: string) {
-        const user = await this.prisma.user.findUnique({
-            where: { id: userId },
-            include: { orgMemberships: true },
-        });
+        const user = await this.prisma.user.findUnique({ where: { id: userId } });
         if (!user) throw new NotFoundException('User not found');
-
-        const adminEmails = (this.config.get<string>('ADMIN_EMAILS', '') || '')
-            .split(',')
-            .map((e) => e.trim().toLowerCase())
-            .filter(Boolean);
-        const isOwnerOrAdmin =
-            user.plan === 'enterprise' ||
-            adminEmails.includes(user.email.toLowerCase()) ||
-            user.orgMemberships?.some((m) => m.role === 'owner' || m.role === 'admin');
-        const limits = PLAN_LIMITS[user.plan] || PLAN_LIMITS.free;
-
+        const limits = PLANS[user.plan] ?? PLANS.free;
+        const deploysThisMonth = await this.prisma.deployment.count({ where: { userId, createdAt: { gte: monthStart() } } });
         return {
             plan: user.plan,
-            deploysThisMonth: user.deployCount,
-            deployLimit: isOwnerOrAdmin ? -1 : user.deployLimit,
-            agentLimit: limits.agents,
+            deploysThisMonth,
+            deployLimit: isAdminEmail(user.email) ? -1 : limits.deploysPerMonth,
+            tokenBudget: limits.tokenBudget,
         };
     }
 

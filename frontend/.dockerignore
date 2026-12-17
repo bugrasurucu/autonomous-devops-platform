@@ -1,6 +1,6 @@
 node_modules
 .next
-.env
 coverage
-out
-
+.env*
+*.tsbuildinfo
+AGENTS.md

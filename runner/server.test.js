@@ -19,7 +19,7 @@ echo "$@" >> "${log}"
 case "$1" in
   run) case " $* " in *" -i "*) cat > "${dir}/last.tar"; [ "$FAKE_SLOW" = 1 ] && sleep 5 ;; esac ;;
   volume) [ "$2" = inspect ] && [ "$FAKE_NOVOL" = 1 ] && exit 1 ;;
-  inspect) [ "$FAKE_MISSING" = 1 ] && { echo "Error: No such object" >&2; exit 1; }; echo "abc123def456|true|2026-01-01T00:00:00Z|running|268435456|500000000" ;;
+  inspect) [ "$FAKE_MISSING" = 1 ] && { echo "Error: No such object" >&2; exit 1; }; echo "abc123def456|true|2026-01-01T00:00:00Z|running|268435456|500000000|orbitron-app-dep1:v1|0|0|false" ;;
   logs) echo "line one"; echo "line two" >&2 ;;
 esac
 exit 0
@@ -53,22 +53,135 @@ test('healthz is open; everything else needs the bearer token', async () => {
     t.close();
 });
 
-test('start uses only the fixed image and the validated name/port', async () => {
-    const t = await setup();
-    const r = await t.call('POST', '/v1/start', { name: NAME, port: 4510, html: '<h1>x</h1>' });
-    assert.strictEqual(r.status, 200);
+// A fake source host: serves a gzip tarball with a top-level directory, like GitHub's tarball endpoint.
+function fakeSource({ withDockerfile = true, status = 200 } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-src-'));
+    const top = path.join(dir, 'acme-api-abc123');
+    fs.mkdirSync(top);
+    fs.writeFileSync(path.join(top, 'index.js'), 'console.log(1)');
+    if (withDockerfile) fs.writeFileSync(path.join(top, 'Dockerfile'), 'FROM node:24-alpine\n');
+    require('child_process').execFileSync('tar', ['-czf', path.join(dir, 'src.tgz'), '-C', dir, 'acme-api-abc123']);
+    const body = fs.readFileSync(path.join(dir, 'src.tgz'));
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+        seen.push({ url: String(url), headers: init.headers });
+        if (String(url).startsWith('http://127.0.0.1:')) return new Response('ok', { status: 200 });
+        return new Response(status === 200 ? body : 'nope', { status });
+    };
+    return { fetchImpl, seen };
+}
+const REL = { name: NAME, host: 'github', repo: 'acme/api', ref: 'abc123', tag: 'abc123', port: 4510, containerPort: 3000 };
+
+test('release builds the repository at the ref from the fixed host and runs it locked down', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const r = await t.call('POST', '/v1/release', { ...REL, token: 'ghp_secret', image: 'evil/img', privileged: true });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.strictEqual(r.body.ok, true);
+    assert.strictEqual(r.body.image, 'orbitron-app-dep1:abc123');
+    assert.strictEqual(r.body.dockerfile, 'repository');
+    assert.strictEqual(src.seen[0].url, 'https://api.github.com/repos/acme/api/tarball/abc123');
+    assert.strictEqual(src.seen[0].headers.Authorization, 'Bearer ghp_secret');
     const c = t.calls();
-    assert.strictEqual(c[1], `run -d --name ${NAME} -p 4510:80 nginx:alpine`);
-    assert.ok(c[2].startsWith('cp ') && c[2].endsWith(`${NAME}:/usr/share/nginx/html/index.html`));
+    assert.ok(c[0].startsWith(`build --label orbitron.release=${NAME} -t orbitron-app-dep1:abc123 `));
+    const run = c.find((x) => x.startsWith('run -d'));
+    assert.ok(run.includes('-p 0.0.0.0:4510:3000') && run.includes('--memory 512m') && run.includes('--security-opt no-new-privileges') && run.includes('--cap-drop NET_RAW'));
+    assert.ok(run.endsWith(' orbitron-app-dep1:abc123'));
+    const joined = c.join('\n');
+    assert.ok(!joined.includes('evil/img') && !joined.includes('privileged') && !joined.includes('ghp_secret'));
+    t.close();
+});
+
+test('RELEASE_BIND publishes released apps on that host address only', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, releaseBind: '127.0.0.1', fetchImpl: src.fetchImpl });
+    try {
+        const r = await t.call('POST', '/v1/release', REL);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.ok(t.calls().some((c) => c.startsWith('run -d') && c.includes('-p 127.0.0.1:4510:3000')));
+    } finally {
+        t.close();
+    }
+});
+
+test('release writes the supplied Dockerfile only when the repository has none', async () => {
+    const src = fakeSource({ withDockerfile: false });
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const missing = await t.call('POST', '/v1/release', REL);
+    assert.strictEqual(missing.status, 422);
+    const r = await t.call('POST', '/v1/release', { ...REL, dockerfile: 'FROM node:24-alpine\nCMD ["node","index.js"]\n' });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.dockerfile, 'generated');
+    t.close();
+});
+
+test('release is off unless the runner enables it, and validates every field before any download', async () => {
+    const off = await setup();
+    assert.strictEqual((await off.call('POST', '/v1/release', REL)).status, 403);
+    off.close();
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const bad = [
+        { ...REL, host: 'evil.example.com' },
+        { ...REL, repo: '../../etc' },
+        { ...REL, repo: 'acme/..' },
+        { ...REL, ref: '--upload-pack=x;' },
+        { ...REL, ref: 'a/../b' },
+        { ...REL, tag: 'UPPER' },
+        { ...REL, port: 22 },
+        { ...REL, containerPort: 0 },
+        { ...REL, memoryMb: 99999 },
+        { ...REL, name: 'nginx' },
+        { ...REL, token: 'has space' },
+    ];
+    for (const b of bad) assert.strictEqual((await t.call('POST', '/v1/release', b)).status, 400, JSON.stringify(b));
+    assert.deepStrictEqual(src.seen, []);
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('a missing or private source archive is explained', async () => {
+    const src = fakeSource({ status: 404 });
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const r = await t.call('POST', '/v1/release', REL);
+    assert.strictEqual(r.status, 422);
+    assert.match(r.body.error, /token/);
+    t.close();
+});
+
+test('run only accepts images built for the same deployment', async () => {
+    const t = await setup({ release: true });
+    assert.strictEqual((await t.call('POST', '/v1/run', { name: NAME, image: 'nginx:alpine', port: 4510, containerPort: 80 })).status, 400);
+    assert.strictEqual((await t.call('POST', '/v1/run', { name: NAME, image: 'orbitron-app-other:v1', port: 4510, containerPort: 80 })).status, 400);
+    const r = await t.call('POST', '/v1/run', { name: NAME, image: 'orbitron-app-dep1:v1', port: 4510, containerPort: 8080 });
+    assert.strictEqual(r.status, 200);
+    assert.ok(t.calls().some((c) => c.startsWith('run -d') && c.endsWith(' orbitron-app-dep1:v1') && c.includes('-p 0.0.0.0:4510:8080')));
+    t.close();
+});
+
+test('probe only reaches the published port range on the configured host', async () => {
+    const src = fakeSource();
+    const t = await setup({ fetchImpl: src.fetchImpl, probeHost: '127.0.0.1' });
+    assert.strictEqual((await t.call('GET', '/v1/probe?port=22')).status, 400);
+    assert.strictEqual((await t.call('GET', '/v1/probe?port=4510&path=http://evil')).status, 400);
+    const r = await t.call('GET', '/v1/probe?port=4510&path=/health');
+    assert.strictEqual(r.body.reachable, true);
+    assert.strictEqual(r.body.status, 200);
+    assert.strictEqual(src.seen[0].url, 'http://127.0.0.1:4510/health');
+    t.close();
+});
+
+test('remove can also delete the images of a deployment', async () => {
+    const t = await setup();
+    const r = await t.call('POST', '/v1/remove', { name: NAME, images: true });
+    assert.strictEqual(r.status, 200);
+    assert.ok(t.calls().includes(`image ls -q --filter label=orbitron.release=${NAME}`));
     t.close();
 });
 
 test('rejects anything outside the allow-list without invoking docker', async () => {
     const t = await setup();
     const bad = [
-        ['POST', '/v1/start', { name: 'evil', port: 4510, html: '' }],
-        ['POST', '/v1/start', { name: NAME, port: 80, html: '' }],
-        ['POST', '/v1/start', { name: NAME, port: 4510, html: 'x'.repeat(520 * 1024) }],
         ['POST', '/v1/remove', { name: '../../etc' }],
         ['POST', '/v1/restart', { name: 'orbitron-live-X; rm -rf /' }],
         ['POST', '/v1/update', { name: NAME, memoryMb: 4096 }],
@@ -86,14 +199,6 @@ test('rejects anything outside the allow-list without invoking docker', async ()
     t.close();
 });
 
-test('extra caller fields (image, privileged, mounts) never reach docker', async () => {
-    const t = await setup();
-    await t.call('POST', '/v1/start', { name: NAME, port: 4511, html: 'x', image: 'evil/img', privileged: true, mounts: ['/:/host'] });
-    const joined = t.calls().join('\n');
-    assert.ok(!joined.includes('evil/img') && !joined.includes('privileged') && !joined.includes('/host'));
-    t.close();
-});
-
 test('update builds memory/cpu flags within the ceilings', async () => {
     const t = await setup();
     assert.strictEqual((await t.call('POST', '/v1/update', { name: NAME, memoryMb: 1024, cpus: 2 })).status, 200);
@@ -104,7 +209,7 @@ test('update builds memory/cpu flags within the ceilings', async () => {
 test('inspect and logs return parsed data', async () => {
     const t = await setup();
     const i = await t.call('GET', `/v1/inspect?name=${NAME}`);
-    assert.deepStrictEqual(i.body, { id: 'abc123def456', running: true, startedAt: '2026-01-01T00:00:00Z', status: 'running', memBytes: 268435456, nanoCpus: 500000000 });
+    assert.deepStrictEqual(i.body, { id: 'abc123def456', running: true, startedAt: '2026-01-01T00:00:00Z', status: 'running', memBytes: 268435456, nanoCpus: 500000000, image: 'orbitron-app-dep1:v1', restartCount: 0, exitCode: 0, oomKilled: false });
     const l = await t.call('GET', `/v1/logs?name=${NAME}&tail=999`);
     assert.deepStrictEqual(l.body.logs, ['line one', 'line two']);
     assert.ok(t.calls().includes(`logs --tail 200 ${NAME}`)); // tail is clamped

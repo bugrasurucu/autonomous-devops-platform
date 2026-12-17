@@ -1,16 +1,14 @@
 apiVersion: v2
 name: orbitron
-description: Orbitron Multi-Cloud Autonomous DevOps Platform (Control Plane API, Web Console & kagent Runtime)
+description: Orbitron's API and web console on Kubernetes. Bring your own PostgreSQL; releases and scans use a runner on a Docker host.
 type: application
-version: 2.0.0
-appVersion: "2.0.0"
+version: 4.0.0
+appVersion: "4.0.0"
+home: https://github.com/bugrasurucu/autonomous-devops-platform
+sources:
+  - https://github.com/bugrasurucu/autonomous-devops-platform
 keywords:
   - devops
   - opentofu
-  - multi-cloud
   - finops
-  - self-healing
-  - kagent
-maintainers:
-  - name: Orbitron Platform Engineering
-
+  - incident-response

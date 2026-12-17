@@ -46,3 +46,6 @@ logs/
 # Database
 *.db
 *.sqlite
+
+# TypeScript incremental build info
+*.tsbuildinfo

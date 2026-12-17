@@ -1,28 +1,37 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { assertPublicHttpsUrl, UnsafeUrlError } from '../common/safe-url';
+import { EmailService, paragraphs } from '../email/email.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { EmailService } from '../email/email.service';
 
-// ── Event payloads ───────────────────────────────────────────────
+export const CHANNEL_TYPES = ['slack', 'webhook', 'email', 'pagerduty'] as const;
+export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
-interface IncidentEvent {
-    userId: string;
-    incidentId: string;
+/** Events a channel can subscribe to; each is emitted by the pipeline or the release watcher. */
+export const CHANNEL_EVENTS = ['incident.created', 'incident.resolved', 'deploy.failed', 'deploy.success', 'deploy.approval'] as const;
+
+interface Message {
+    event: string;
     title: string;
-    severity: string;
-    status?: string;
-    resolution?: string;
+    text: string;
+    severity?: string;
+    deployId?: string;
+    incidentId?: string;
+    resolved?: boolean;
 }
 
-interface DeployEvent {
+interface Channel {
+    id: string;
     userId: string;
-    deployId: string;
-    projectName: string;
-    status: string;
-    region?: string;
+    name: string;
+    type: ChannelType;
+    config: Record<string, string>;
+    enabledOn: string[];
+    enabled: boolean;
 }
 
-// ── Service ─────────────────────────────────────────────────────
+const TIMEOUT_MS = 10_000;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Injectable()
 export class NotificationsService {
@@ -31,213 +40,251 @@ export class NotificationsService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly email: EmailService,
-    ) { }
-
-    // ── CRUD ────────────────────────────────────────────────────
+    ) {}
 
     async listChannels(userId: string) {
-        const channels = await this.prisma.notificationChannel.findMany({
-            where: { userId },
-            orderBy: { createdAt: 'desc' },
+        const rows = await this.prisma.notificationChannel.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } });
+        return rows.map((r) => this.redact(this.parse(r)));
+    }
+
+    async createChannel(userId: string, body: { name?: string; type?: string; config?: Record<string, unknown>; enabledOn?: unknown }) {
+        const type = String(body?.type ?? '') as ChannelType;
+        if (!CHANNEL_TYPES.includes(type)) throw new BadRequestException(`Type must be one of ${CHANNEL_TYPES.join(', ')}`);
+        const name =
+            String(body?.name ?? '')
+                .trim()
+                .slice(0, 80) || type;
+        const config = await this.validConfig(type, body?.config ?? {});
+        const enabledOn = this.validEvents(body?.enabledOn ?? ['incident.created', 'incident.resolved', 'deploy.failed', 'deploy.approval']);
+        const row = await this.prisma.notificationChannel.create({
+            data: { userId, name, type, config: JSON.stringify(config), enabledOn: JSON.stringify(enabledOn), enabled: true },
         });
-        return channels.map(this.deserializeChannel);
+        return this.redact(this.parse(row));
     }
 
-    async createChannel(
-        userId: string,
-        body: {
-            name: string;
-            type: 'slack' | 'webhook' | 'email' | 'pagerduty';
-            config: Record<string, string>;
-            enabledOn?: string[];
-        },
-    ) {
-        const enabledOn = body.enabledOn ?? ['incident.created', 'incident.resolved', 'deploy.failed'];
-        const channel = await this.prisma.notificationChannel.create({
-            data: {
-                userId,
-                name: body.name,
-                type: body.type,
-                config: JSON.stringify(body.config),
-                enabledOn: JSON.stringify(enabledOn),
-                enabled: true,
-            },
-        });
-        this.logger.log(`[${userId}] Created ${channel.type} channel: ${channel.name}`);
-        return this.deserializeChannel(channel);
+    /** Only the name, the events and the on/off switch can change; to change the destination, add a new channel. */
+    async updateChannel(userId: string, id: string, patch: { name?: unknown; enabled?: unknown; enabledOn?: unknown }) {
+        await this.own(userId, id);
+        const data: Record<string, unknown> = {};
+        if (patch?.name !== undefined) data.name = (typeof patch.name === 'string' ? patch.name : '').trim().slice(0, 80) || 'channel';
+        if (patch?.enabled !== undefined) data.enabled = Boolean(patch.enabled);
+        if (patch?.enabledOn !== undefined) data.enabledOn = JSON.stringify(this.validEvents(patch.enabledOn));
+        const row = await this.prisma.notificationChannel.update({ where: { id }, data });
+        return this.redact(this.parse(row));
     }
 
-    async updateChannel(userId: string, id: string, patch: any) {
-        const dataToUpdate: any = { ...patch };
-        if (patch.config) dataToUpdate.config = JSON.stringify(patch.config);
-        if (patch.enabledOn) dataToUpdate.enabledOn = JSON.stringify(patch.enabledOn);
-
-        try {
-            const channel = await this.prisma.notificationChannel.update({
-                where: { id, userId },
-                data: dataToUpdate,
-            });
-            return this.deserializeChannel(channel);
-        } catch (error) {
-            throw new NotFoundException('Channel not found');
-        }
+    async deleteChannel(userId: string, id: string) {
+        await this.own(userId, id);
+        await this.prisma.notificationChannel.delete({ where: { id } });
+        return { ok: true };
     }
-
-    async deleteChannel(userId: string, id: string): Promise<{ ok: boolean }> {
-        try {
-            await this.prisma.notificationChannel.delete({
-                where: { id, userId },
-            });
-            return { ok: true };
-        } catch (error) {
-            throw new NotFoundException('Channel not found');
-        }
-    }
-
-    // ── Test ─────────────────────────────────────────────────────
 
     async testChannel(userId: string, id: string): Promise<{ ok: boolean; message: string }> {
-        const channel = await this.prisma.notificationChannel.findFirst({
-            where: { id, userId },
-        });
-        if (!channel) throw new NotFoundException('Channel not found');
-
-        const testPayload = {
-            event: 'test',
-            text: `🧪 This is a test notification from Orbitron — channel "${channel.name}" is working!`,
-            timestamp: new Date().toISOString(),
-        };
-
+        const ch = this.parse(await this.own(userId, id));
         try {
-            await this.dispatch(this.deserializeChannel(channel), 'test', testPayload);
-            return { ok: true, message: 'Test notification sent successfully' };
-        } catch (err: any) {
-            return { ok: false, message: err.message };
+            await this.dispatch(ch, { event: 'test', title: 'Test from Orbitron', text: `Channel "${ch.name}" can receive Orbitron notifications.` });
+            return { ok: true, message: 'Sent' };
+        } catch (e: any) {
+            return { ok: false, message: e?.message ?? 'Sending failed' };
         }
     }
 
-    // ── Event listeners ──────────────────────────────────────────
-
     @OnEvent('incident.created')
-    async onIncidentCreated(payload: IncidentEvent) {
-        const channels = await this.getChannelsFor(payload.userId, 'incident.created');
-        const text = `🚨 *New ${payload.severity.toUpperCase()} Incident*: ${payload.title}`;
-        await this.fanOut(channels, 'incident.created', { ...payload, text });
+    onIncidentCreated(p: { userId: string; incidentId: string; title: string; severity: string; deployId?: string }) {
+        return this.fanOut(p.userId, {
+            event: 'incident.created',
+            title: p.title,
+            text: `Incident opened (${p.severity}): ${p.title}`,
+            severity: p.severity,
+            incidentId: p.incidentId,
+            deployId: p.deployId,
+        });
     }
 
     @OnEvent('incident.resolved')
-    async onIncidentResolved(payload: IncidentEvent) {
-        const channels = await this.getChannelsFor(payload.userId, 'incident.resolved');
-        const resolutionText = payload.resolution ? `\n> ${payload.resolution}` : '';
-        const text = `✅ *Incident Resolved*: ${payload.title}${resolutionText}`;
-        await this.fanOut(channels, 'incident.resolved', { ...payload, text });
+    onIncidentResolved(p: { userId: string; incidentId: string; title: string; severity: string; resolution?: string; deployId?: string }) {
+        return this.fanOut(p.userId, {
+            event: 'incident.resolved',
+            title: p.title,
+            text: `Incident resolved: ${p.title}${p.resolution ? `. ${p.resolution}` : ''}`,
+            severity: p.severity,
+            incidentId: p.incidentId,
+            deployId: p.deployId,
+            resolved: true,
+        });
     }
 
     @OnEvent('deploy.failed')
-    async onDeployFailed(payload: DeployEvent) {
-        const channels = await this.getChannelsFor(payload.userId, 'deploy.failed');
-        const text = `❌ *Deployment Failed*: ${payload.projectName} on ${payload.region ?? 'us-east-1'}`;
-        await this.fanOut(channels, 'deploy.failed', { ...payload, text });
+    onDeployFailed(p: { userId: string; deployId: string; projectName: string; stage?: string; reason?: string }) {
+        return this.fanOut(p.userId, {
+            event: 'deploy.failed',
+            title: `${p.projectName} failed`,
+            text: `Deployment ${p.deployId} of ${p.projectName} failed${p.stage ? ` at ${p.stage}` : ''}${p.reason ? `: ${p.reason}` : ''}`,
+            deployId: p.deployId,
+            severity: 'high',
+        });
     }
 
     @OnEvent('deploy.success')
-    async onDeploySuccess(payload: DeployEvent) {
-        const channels = await this.getChannelsFor(payload.userId, 'deploy.success');
-        const text = `🚀 *Deployment Successful*: ${payload.projectName} is live on ${payload.region ?? 'us-east-1'}`;
-        await this.fanOut(channels, 'deploy.success', { ...payload, text });
-    }
-
-    // ── Internal helpers ─────────────────────────────────────────
-
-    private deserializeChannel(channel: any) {
-        return {
-            ...channel,
-            config: JSON.parse(channel.config || '{}'),
-            enabledOn: JSON.parse(channel.enabledOn || '[]'),
-        };
-    }
-
-    private async getChannelsFor(userId: string, event: string) {
-        const channels = await this.prisma.notificationChannel.findMany({
-            where: { userId, enabled: true },
+    onDeploySuccess(p: { userId: string; deployId: string; projectName: string }) {
+        return this.fanOut(p.userId, {
+            event: 'deploy.success',
+            title: `${p.projectName} deployed`,
+            text: `Deployment ${p.deployId} of ${p.projectName} finished and the release answers.`,
+            deployId: p.deployId,
         });
-        return channels.map(this.deserializeChannel).filter(c => c.enabledOn.includes(event));
     }
 
-    private async fanOut(channels: any[], event: string, data: any) {
-        for (const ch of channels) {
+    @OnEvent('deploy.approval')
+    onDeployApproval(p: { userId: string; deployId: string; projectName: string; monthlyUsd?: number }) {
+        return this.fanOut(p.userId, {
+            event: 'deploy.approval',
+            title: `${p.projectName} waits for approval`,
+            text: `Production deployment ${p.deployId} of ${p.projectName} passed its scans${p.monthlyUsd ? ` and is priced at $${p.monthlyUsd.toFixed(2)} a month` : ''}. It waits for approval.`,
+            deployId: p.deployId,
+        });
+    }
+
+    private async fanOut(userId: string, m: Message) {
+        const rows = await this.prisma.notificationChannel.findMany({ where: { userId, enabled: true } });
+        for (const ch of rows.map((r) => this.parse(r)).filter((c) => c.enabledOn.includes(m.event))) {
             try {
-                await this.dispatch(ch, event, data);
-                this.logger.log(`[${ch.userId}] Sent ${event} via ${ch.type}:${ch.name}`);
-            } catch (err: any) {
-                this.logger.error(`[${ch.userId}] Failed ${ch.type}:${ch.name} — ${err.message}`);
+                await this.dispatch(ch, m);
+            } catch (e: any) {
+                this.logger.warn(`notification ${m.event} via ${ch.type} channel ${ch.id} failed: ${e?.message ?? e}`);
             }
         }
     }
 
-    private async dispatch(channel: any, event: string, data: any): Promise<void> {
-        switch (channel.type) {
+    private async dispatch(ch: Channel, m: Message) {
+        switch (ch.type) {
             case 'slack':
-                await this.sendSlack(channel.config.webhookUrl, data.text ?? JSON.stringify(data));
-                break;
+                return this.post(ch.config.webhookUrl, { text: m.text });
             case 'webhook':
-                await this.sendWebhook(channel.config.webhookUrl, { event, ...data });
-                break;
+                return this.post(ch.config.webhookUrl, {
+                    event: m.event,
+                    title: m.title,
+                    text: m.text,
+                    severity: m.severity ?? null,
+                    deployId: m.deployId ?? null,
+                    incidentId: m.incidentId ?? null,
+                    at: new Date().toISOString(),
+                });
             case 'pagerduty':
-                await this.sendPagerDuty(channel.config.routingKey, data);
-                break;
+                return this.post('https://events.pagerduty.com/v2/enqueue', {
+                    routing_key: ch.config.routingKey,
+                    event_action: m.resolved ? 'resolve' : 'trigger',
+                    // the same key on trigger and resolve lets PagerDuty close the alert it opened
+                    dedup_key: m.incidentId ? `orbitron-${m.incidentId}` : m.deployId ? `orbitron-${m.deployId}-${m.event}` : undefined,
+                    payload: {
+                        summary: m.text.slice(0, 1000),
+                        severity: pagerdutySeverity(m.severity),
+                        source: 'orbitron',
+                        timestamp: new Date().toISOString(),
+                    },
+                });
             case 'email':
-                await this.sendEmail(channel.config.email, event, data);
-                break;
+                await this.email.send(ch.config.email, `[Orbitron] ${m.title}`, paragraphs([m.text]));
+                return;
         }
     }
 
-    private async sendSlack(webhookUrl: string, text: string): Promise<void> {
-        const res = await fetch(webhookUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                text,
-                username: 'Orbitron',
-                icon_emoji: ':robot_face:',
-            }),
-        });
-        if (!res.ok) throw new Error(`Slack returned ${res.status}`);
-    }
-
-    private async sendWebhook(url: string, payload: object): Promise<void> {
+    private async post(url: string, body: unknown) {
+        try {
+            await assertPublicHttpsUrl(url);
+        } catch (e: any) {
+            throw new Error(`refused to send: ${e.message}`);
+        }
         const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Orbitron-Event': 'true' },
-            body: JSON.stringify(payload),
+            headers: { 'Content-Type': 'application/json', 'User-Agent': 'Orbitron-Notifications' },
+            body: JSON.stringify(body),
+            redirect: 'manual',
+            signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        if (!res.ok) throw new Error(`Webhook returned ${res.status}`);
+        if (!res.ok) throw new Error(`${new URL(url).hostname} answered ${res.status}`);
     }
 
-    private async sendPagerDuty(routingKey: string, data: any): Promise<void> {
-        const res = await fetch('https://events.pagerduty.com/v2/enqueue', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                routing_key: routingKey,
-                event_action: data.status === 'resolved' ? 'resolve' : 'trigger',
-                payload: {
-                    summary: data.title ?? data.text ?? 'Orbitron Alert',
-                    severity: data.severity ?? 'warning',
-                    source: 'orbitron',
-                    timestamp: new Date().toISOString(),
-                },
-            }),
-        });
-        if (!res.ok) throw new Error(`PagerDuty returned ${res.status}`);
+    private async validConfig(type: ChannelType, raw: Record<string, unknown>): Promise<Record<string, string>> {
+        const check = async (url: unknown) => {
+            if (typeof url !== 'string' || !url.trim()) throw new BadRequestException('Enter the webhook address');
+            try {
+                return (await assertPublicHttpsUrl(url.trim())).toString();
+            } catch (e) {
+                throw new BadRequestException(e instanceof UnsafeUrlError ? e.message : 'Invalid address');
+            }
+        };
+        if (type === 'slack') {
+            const given = typeof raw.webhookUrl === 'string' ? raw.webhookUrl.trim() : '';
+            if (!/^https:\/\/hooks\.slack\.com\//.test(given)) throw new BadRequestException('A Slack incoming webhook starts with https://hooks.slack.com/');
+            return { webhookUrl: await check(given) };
+        }
+        if (type === 'webhook') return { webhookUrl: await check(raw.webhookUrl) };
+        if (type === 'pagerduty') {
+            const key = (typeof raw.routingKey === 'string' ? raw.routingKey : '').trim();
+            if (!/^[A-Za-z0-9]{20,64}$/.test(key)) throw new BadRequestException('A PagerDuty integration key is 32 letters and digits');
+            return { routingKey: key };
+        }
+        const email = (typeof raw.email === 'string' ? raw.email : '').trim();
+        if (!EMAIL.test(email) || email.length > 254) throw new BadRequestException('Enter a valid email address');
+        return { email };
     }
 
-    private async sendEmail(to: string, event: string, data: any): Promise<void> {
-        // Uses existing EmailService — fire-and-forget
-        await (this.email as any).send?.(
-            to,
-            `[Orbitron] ${event.replace('.', ' ')} — ${data.title ?? data.projectName ?? ''}`,
-            `<p>${data.text ?? JSON.stringify(data)}</p>`,
-        );
+    private validEvents(raw: unknown): string[] {
+        const list = Array.isArray(raw) ? raw.map(String) : [];
+        const bad = list.filter((e) => !(CHANNEL_EVENTS as readonly string[]).includes(e));
+        if (bad.length) throw new BadRequestException(`Unknown events: ${bad.join(', ')}. Use ${CHANNEL_EVENTS.join(', ')}`);
+        return [...new Set(list)];
     }
+
+    private async own(userId: string, id: string) {
+        const row = await this.prisma.notificationChannel.findFirst({ where: { id, userId } });
+        if (!row) throw new NotFoundException('Channel not found');
+        return row;
+    }
+
+    private parse(row: {
+        id: string;
+        userId: string;
+        name: string;
+        type: string;
+        config: string;
+        enabledOn: string;
+        enabled: boolean;
+        createdAt?: Date;
+    }): Channel & { createdAt?: Date } {
+        const json = (s: string, fallback: any) => {
+            try {
+                return JSON.parse(s);
+            } catch {
+                return fallback;
+            }
+        };
+        return { ...row, type: row.type as ChannelType, config: json(row.config || '{}', {}), enabledOn: json(row.enabledOn || '[]', []) };
+    }
+
+    /** The destination is shown masked: a webhook URL or routing key is a secret of its own. */
+    private redact(ch: Channel & { createdAt?: Date }) {
+        const c = ch.config;
+        const target =
+            ch.type === 'email'
+                ? c.email
+                : ch.type === 'pagerduty'
+                  ? `key ending ${String(c.routingKey ?? '').slice(-4)}`
+                  : (() => {
+                        try {
+                            return `${new URL(c.webhookUrl).hostname}/…`;
+                        } catch {
+                            return 'invalid address';
+                        }
+                    })();
+        return { id: ch.id, name: ch.name, type: ch.type, target, enabledOn: ch.enabledOn, enabled: ch.enabled, createdAt: ch.createdAt };
+    }
+}
+
+function pagerdutySeverity(s?: string): 'critical' | 'error' | 'warning' | 'info' {
+    if (s === 'critical') return 'critical';
+    if (s === 'high') return 'error';
+    if (s === 'low') return 'info';
+    return 'warning';
 }

@@ -21,9 +21,7 @@ export function validateRuntimeEnv(env: Record<string, any>): Record<string, any
 
     if (!jwtSecret || INSECURE_DEFAULTS.has(jwtSecret)) {
         if (isProd) {
-            throw new Error(
-                'FATAL SECURITY ERROR: JWT_SECRET must be set to a strong, non-default value in production.',
-            );
+            throw new Error('FATAL SECURITY ERROR: JWT_SECRET must be set to a strong, non-default value in production.');
         }
         logger.warn('JWT_SECRET is using a local development fallback. Set a strong JWT_SECRET before deploying.');
         env.JWT_SECRET = jwtSecret || 'orbitron-local-dev-jwt-secret-only';
@@ -31,9 +29,7 @@ export function validateRuntimeEnv(env: Record<string, any>): Record<string, any
 
     if (!encryptionKey || INSECURE_DEFAULTS.has(encryptionKey)) {
         if (isProd) {
-            throw new Error(
-                'FATAL SECURITY ERROR: ENCRYPTION_KEY must be set to a strong, non-default value in production.',
-            );
+            throw new Error('FATAL SECURITY ERROR: ENCRYPTION_KEY must be set to a strong, non-default value in production.');
         }
         logger.warn('ENCRYPTION_KEY is using a local development fallback. Set ENCRYPTION_KEY before deploying.');
         env.ENCRYPTION_KEY = encryptionKey || 'devops-platform-encryption-key-2026';
@@ -48,4 +44,3 @@ export function validateRuntimeEnv(env: Record<string, any>): Record<string, any
 
     return env;
 }
-

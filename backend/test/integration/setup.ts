@@ -1,6 +1,3 @@
-// The Kubernetes client ships ESM only; integration tests never touch a cluster.
-jest.mock('@kubernetes/client-node', () => ({}));
-
 if (!process.env.DATABASE_URL) {
     throw new Error(
         'Integration tests need DATABASE_URL pointing at a THROW-AWAY PostgreSQL database (all tables are wiped).\n' +

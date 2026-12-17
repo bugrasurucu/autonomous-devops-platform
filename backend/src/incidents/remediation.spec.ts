@@ -1,20 +1,7 @@
 import { ContainerRuntime } from '../runtime/container-runtime';
-import { chooseAction, containerNameFor, MAX_CPUS, MAX_MEMORY_MB, parseDeployTag, remediateContainer } from './remediation';
+import { containerNameFor, MAX_CPUS, MAX_MEMORY_MB, remediateContainer } from './remediation';
 
 describe('remediation helpers', () => {
-    it('chooses the action from incident keywords', () => {
-        expect(chooseAction('High CPU utilization')).toBe('raise_cpu');
-        expect(chooseAction('Memory leak in worker')).toBe('raise_memory');
-        expect(chooseAction('502 error rate spike')).toBe('restart');
-    });
-
-    it('parses only well-formed deploy tags', () => {
-        expect(parseDeployTag('boom [deploy:DEP-1797513]')).toBe('DEP-1797513');
-        expect(parseDeployTag('[deploy:../etc]')).toBeNull();
-        expect(parseDeployTag('[deploy:]')).toBeNull();
-        expect(parseDeployTag(null)).toBeNull();
-    });
-
     it('derives a sanitized container name and rejects empty ids', () => {
         expect(containerNameFor('DEP-123_a')).toBe('orbitron-live-dep123a');
         expect(containerNameFor('../x; rm -rf /')).toBe('orbitron-live-xrmrf');
@@ -23,22 +10,40 @@ describe('remediation helpers', () => {
 });
 
 describe('remediateContainer (fake runtime)', () => {
-    const fakeRuntime = (state: { running: boolean; mem: number; nano: number; exists?: boolean }, opts: { failOn?: string; downAfterRestart?: boolean } = {}) => {
+    const fakeRuntime = (
+        state: { running: boolean; mem: number; nano: number; exists?: boolean },
+        opts: { failOn?: string; downAfterRestart?: boolean } = {},
+    ) => {
         const calls: Array<[string, ...unknown[]]> = [];
         const rt: ContainerRuntime = {
-            kind: 'local-docker',
-            start: async () => undefined,
+            kind: 'runner',
+            release: async () => {
+                throw new Error('not used');
+            },
+            run: async () => undefined,
+            probe: async () => ({ reachable: true, status: 200, ms: 1 }),
             remove: async () => undefined,
             logs: async () => [],
             inspect: async (name) => {
                 calls.push(['inspect', name]);
                 if (state.exists === false) return null;
-                return { id: 'abc', running: state.running, startedAt: '', status: 'running', memBytes: state.mem, nanoCpus: state.nano };
+                return {
+                    id: 'abc',
+                    running: state.running,
+                    startedAt: '',
+                    status: state.running ? 'running' : 'exited',
+                    memBytes: state.mem,
+                    nanoCpus: state.nano,
+                    image: 'img',
+                    restartCount: 0,
+                    exitCode: state.running ? 0 : 137,
+                    oomKilled: !state.running,
+                };
             },
             restart: async (name) => {
                 calls.push(['restart', name]);
                 if (opts.failOn === 'restart') throw new Error('restart blew up\nstack');
-                if (opts.downAfterRestart) state.running = false;
+                state.running = !opts.downAfterRestart;
             },
             update: async (name, l) => {
                 calls.push(['update', name, l]);
@@ -57,6 +62,13 @@ describe('remediateContainer (fake runtime)', () => {
         expect(calls.find((c) => c[0] === 'update')).toEqual(['update', 'orbitron-live-dep1', { memoryMb: 512 }]);
     });
 
+    it('starts an out-of-memory killed container again after raising its limit', async () => {
+        const { rt, calls } = fakeRuntime({ running: false, mem: 512 * 1048576, nano: 0 });
+        const r = await remediateContainer('DEP-2', 'raise_memory', rt);
+        expect(r).toMatchObject({ executed: true, ok: true });
+        expect(calls.map((c) => c[0])).toEqual(['inspect', 'update', 'restart', 'inspect']);
+    });
+
     it('never exceeds the memory and cpu ceilings', async () => {
         const mem = fakeRuntime({ running: true, mem: MAX_MEMORY_MB * 1048576, nano: 0 });
         expect(await remediateContainer('d', 'raise_memory', mem.rt)).toMatchObject({ executed: false });
@@ -67,7 +79,7 @@ describe('remediateContainer (fake runtime)', () => {
 
         const clamp = fakeRuntime({ running: true, mem: 1500 * 1048576, nano: 0 });
         await remediateContainer('d', 'raise_memory', clamp.rt);
-        expect(clamp.calls.find((c) => c[0] === 'update')![2]).toEqual({ memoryMb: MAX_MEMORY_MB });
+        expect(clamp.calls.find((c) => c[0] === 'update')[2]).toEqual({ memoryMb: MAX_MEMORY_MB });
     });
 
     it('does nothing when the container does not exist', async () => {

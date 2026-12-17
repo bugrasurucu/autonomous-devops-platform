@@ -1,28 +1,14 @@
-## Summary
+## What changes
 
-<!-- Briefly describe the architectural, multi-cloud IaC, agent, or UI changes in this PR. -->
+<!-- One or two sentences: what this pull request does and why. -->
 
-## Related Issue / ADR
+## How it was checked
 
-<!-- Optional: Link to a GitHub Issue or ADR in `docs/adr/` (do not leave placeholder numbers). -->
+<!-- Commands you ran and what they printed, or screenshots for UI changes. -->
 
-## Scope of Change
-
-- [ ] **Multi-Cloud IaC & Providers** (`AWS`, `GCP`, `Azure`, `Kubernetes`, OpenTofu Plan Diff)
-- [ ] **Autonomous Agents & Guardrails** (`bootstrap`, `infra`, `pipeline`, `finops`, `sre`, BYOA)
-- [ ] **Security & Identity** (`AES-256-GCM`, `Checkov`, `Hadolint`, `Trivy`, `OIDC/SAML`, `RFC 6238 TOTP 2FA`)
-- [ ] **FinOps & Policy Engine** (`OPA/Rego`, multi-cloud cost gate, right-sizing patches)
-- [ ] **Observability & Self-Healing (SAAV)** (`OpenTelemetry`, cloud alarm webhooks, YAML runbooks)
-- [ ] **Frontend Control Plane / OpenAPI 3.1 / Documentation**
-
-## Pre-Merge Verification Checklist
-
-- [ ] Backend compiles cleanly (`npm --prefix backend run build`)
-- [ ] DevOps Engine & 10-Stack Benchmark unit suite passes (`npm --prefix backend test -- src/deployments/devops-engine.spec.ts --runInBand`)
-- [ ] Frontend TypeScript check passes (`./frontend/node_modules/.bin/tsc -p frontend/tsconfig.json --noEmit`)
-- [ ] No secrets, tokens, or unencrypted credentials are exposed in API responses or logs
-- [ ] Documentation (`ORBITRON_MASTER_PLAN.md` / `ORBITRON_PRODUCTION_PLAN.md`) updated
-
-## Verification Output / Screenshots
-
-<!-- Paste test output, Plan Diff summary, or UI screenshots if applicable. -->
+- [ ] `npm --prefix backend run lint` and `npx --prefix backend tsc --noEmit`
+- [ ] `npm test` (backend unit tests and runner tests)
+- [ ] Integration tests if the change touches the database, the pipeline or the watcher (see CONTRIBUTING.md)
+- [ ] `npm --prefix frontend run lint` and `npm --prefix frontend run build` for UI changes
+- [ ] README or `docs/` updated when behaviour, settings or routes change
+- [ ] No secret, token or key appears in a response, a log line or the audit log

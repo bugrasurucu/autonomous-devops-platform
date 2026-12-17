@@ -1,69 +1,101 @@
-import { DeploymentsService } from '../../src/deployments/deployments.service';
-import { TokenBudgetService } from '../../src/token-budget/token-budget.service';
+import { PipelineService } from '../../src/pipeline/pipeline.service';
+import type { StageRecord } from '../../src/pipeline/types';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { createPrisma, resetDatabase, uniq } from './helpers';
 
-const STAGES = ['bootstrap-agent', 'infra-agent', 'finops-agent', 'pipeline-agent', 'sre-agent'];
+// Reading the repository and running the scanners are the only replaced parts: they reach GitHub and the runner.
+jest.mock('../../src/pipeline/repo-analyzer', () => {
+    const real = jest.requireActual('../../src/pipeline/repo-analyzer');
+    return {
+        ...real,
+        analyzeRepository: jest.fn(async () => ({
+            host: 'github',
+            repo: 'acme/api',
+            ref: 'main',
+            commit: 'abcdef1234567890',
+            description: '',
+            rootFiles: ['package.json', 'package-lock.json'],
+            runtime: 'node',
+            framework: 'Express',
+            runtimeVersion: null,
+            packageManager: 'npm',
+            port: 3000,
+            portSource: 'framework-default',
+            hasDockerfile: false,
+            dockerfile: null,
+            hasDockerignore: false,
+            hasBuildScript: false,
+            startCommand: 'npm start',
+            entrypoint: null,
+            databases: ['postgresql'],
+            dependencies: ['express', 'pg'],
+            envKeys: [],
+            monorepo: false,
+        })),
+    };
+});
+const mockVerify = jest.fn();
+jest.mock('../../src/pipeline/checks', () => {
+    const real = jest.requireActual('../../src/pipeline/checks');
+    return { ...real, verifyBundle: (...a: unknown[]) => mockVerify(...a) };
+});
 
-/**
- * The orchestrator's run loop against a real PostgreSQL database.
- * Only the LLM/agent execution (AgentsService) is stubbed; persistence, stage state,
- * cancellation, FinOps gating and failure handling are the real code paths.
- */
-describe('deployment orchestrator run loop (real PostgreSQL)', () => {
+const passing = [
+    { id: 'validate', tool: 'tofu validate', executed: true, ok: true, blocking: true, summary: 'valid (0 warnings)' },
+    { id: 'checkov', tool: 'checkov', executed: true, ok: true, blocking: false, summary: '120 passed, 0 failed' },
+    { id: 'hadolint', tool: 'hadolint', executed: true, ok: true, blocking: true, summary: '0 finding(s)' },
+];
+
+describe('pipeline (real PostgreSQL)', () => {
     let prisma: PrismaService;
-    let svc: DeploymentsService;
+    let svc: PipelineService;
     let userId: string;
     let events: Array<{ name: string; payload: any }>;
-    let executeAgent: jest.Mock;
-    let setAgentStatus: jest.Mock;
+    let release: jest.Mock;
+    let review: jest.Mock;
 
-    const okResult = (agentId: string, extra: Record<string, unknown> = {}) => ({
-        executionId: `exec-${agentId}`,
-        model: 'gemini-2.5-flash',
-        status: 'completed',
-        result: `${agentId} finished`,
-        toolCalls: [],
-        usage: { model: 'gemini-2.5-flash', inputTokens: 100, outputTokens: 50 },
-        ...extra,
-    });
-
-    async function startDeployment(config: Record<string, unknown> = {}) {
-        const deployId = uniq('DEP');
-        const nodes = STAGES.map((id) => ({ id, label: id, status: 'pending' }));
-        await prisma.deployment.create({
-            data: { userId, deployId, projectName: 'orch-app', status: 'running', stages: JSON.stringify(nodes) },
+    const create = (data: Record<string, unknown> = {}) =>
+        prisma.deployment.create({
+            data: {
+                userId,
+                deployId: uniq('dep'),
+                projectName: 'api',
+                githubRepo: 'acme/api',
+                provider: 'aws',
+                region: 'us-east-1',
+                environment: 'staging',
+                budget: 500,
+                ...data,
+            },
         });
-        await (svc as any).runOrchestration(userId, deployId, nodes, {
-            projectName: 'orch-app',
-            region: 'us-east-1',
-            environment: 'production',
-            budget: 500,
-            ...config,
-        });
-        return { deployId, row: await prisma.deployment.findUniqueOrThrow({ where: { deployId } }) };
-    }
-
-    const stageStatuses = (row: { stages: any }) =>
-        (JSON.parse(row.stages as string) as Array<{ id: string; status: string }>).map((n) => n.status);
+    const load = async (id: string) => {
+        const row = await prisma.deployment.findUniqueOrThrow({ where: { id } });
+        return { row, stages: Object.fromEntries((row.pipeline as unknown as StageRecord[]).map((s) => [s.id, s.status])) };
+    };
 
     beforeAll(async () => {
         prisma = await createPrisma();
         await resetDatabase(prisma);
-        userId = (await prisma.user.create({ data: { email: `${uniq('orch')}@t.test`, passwordHash: 'x', name: 'Orch' } })).id;
+        userId = (await prisma.user.create({ data: { email: `${uniq('p')}@t.test`, passwordHash: 'x' } })).id;
+        delete process.env.PROVISION_MODE;
     });
 
     beforeEach(() => {
         events = [];
-        executeAgent = jest.fn(async (_u: string, agentId: string) => okResult(agentId));
-        setAgentStatus = jest.fn();
-        svc = new DeploymentsService(
+        mockVerify.mockResolvedValue(passing);
+        release = jest.fn(async () => ({
+            status: 'passed',
+            summary: 'running at http://localhost:4510',
+            checks: [],
+            release: { url: 'http://localhost:4510' },
+        }));
+        review = jest.fn(async (_u: string, agentId: string) => ({ agentId, model: null, text: null, skipped: 'no model' }));
+        svc = new PipelineService(
             prisma,
-            { executeAgent, setAgentStatus } as any,
-            {} as any,
-            new TokenBudgetService(prisma),
-            {} as any,
             { emit: (name: string, payload: any) => events.push({ name, payload }) } as any,
+            { review } as any,
+            { getRepoToken: async () => null } as any,
+            { release } as any,
         );
     });
 
@@ -72,84 +104,104 @@ describe('deployment orchestrator run loop (real PostgreSQL)', () => {
         await prisma.$disconnect();
     });
 
-    it('runs all five stages in order and persists a successful deployment', async () => {
-        const { row } = await startDeployment();
-        expect(executeAgent.mock.calls.map((c) => c[1])).toEqual(STAGES);
+    it('runs every stage for staging and stores analysis, bundle and cost', async () => {
+        const d = await create();
+        await svc.execute(d.id, 'analyze');
+        const { row, stages } = await load(d.id);
         expect(row.status).toBe('success');
-        expect(stageStatuses(row)).toEqual(Array(5).fill('completed'));
-        expect(row.completedAt).not.toBeNull();
-        expect(row.cost).toBeGreaterThan(0);
+        expect(stages).toEqual({
+            analyze: 'passed',
+            generate: 'passed',
+            verify: 'passed',
+            cost: 'passed',
+            approval: 'passed',
+            provision: 'skipped',
+            release: 'passed',
+        });
+        expect(row.commit).toBe('abcdef1234567890');
+        expect((row.bundle as any).files.map((f: any) => f.path)).toEqual(
+            expect.arrayContaining(['Dockerfile', 'infra/main.tf', 'infra/database.tf', '.github/workflows/deploy.yml']),
+        );
+        expect((row.costReport as any).monthlyUsd).toBeGreaterThan(0);
+        expect(row.cost).toBe((row.costReport as any).monthlyUsd);
+        expect(release).toHaveBeenCalledTimes(1);
         expect(events.some((e) => e.name === 'deploy.success')).toBe(true);
+        expect(events.filter((e) => e.name === 'deployment.updated').length).toBeGreaterThan(7);
     });
 
-    it('passes completed-stage output to the next stage', async () => {
-        await startDeployment();
-        const infraTask: string = executeAgent.mock.calls[1][2].task;
-        expect(infraTask).toContain('Previous stages context');
-        expect(infraTask).toContain('bootstrap-agent finished');
+    it('waits for approval in production and continues after it', async () => {
+        const d = await create({ environment: 'production' });
+        await svc.execute(d.id, 'analyze');
+        let s = await load(d.id);
+        expect(s.row.status).toBe('awaiting_approval');
+        expect(s.stages.approval).toBe('waiting');
+        expect(s.stages.release).toBe('pending');
+        expect(release).not.toHaveBeenCalled();
+
+        await prisma.deployment.update({ where: { id: d.id }, data: { approvedAt: new Date(), approvedBy: 'lead@t.test' } });
+        await svc.execute(d.id, 'approval');
+        s = await load(d.id);
+        expect(s.row.status).toBe('success');
+        expect((s.row.pipeline as any[]).find((x) => x.id === 'approval').summary).toContain('lead@t.test');
+        expect(release).toHaveBeenCalledTimes(1);
     });
 
-    it('marks the deployment failed, blocks later stages and reports the failure when a stage throws', async () => {
-        executeAgent.mockImplementation(async (_u: string, agentId: string) => {
-            if (agentId === 'infra-agent') throw new Error('terraform exploded');
-            return okResult(agentId);
-        });
-        const { row } = await startDeployment();
+    it('stops at verify when tofu validate fails, and never releases', async () => {
+        mockVerify.mockResolvedValue([{ ...passing[0], ok: false, summary: '2 error(s), 0 warning(s)' }, passing[1], passing[2]]);
+        const d = await create();
+        await svc.execute(d.id, 'analyze');
+        const { row, stages } = await load(d.id);
         expect(row.status).toBe('failed');
-        expect(stageStatuses(row)).toEqual(['completed', 'failed', 'blocked', 'blocked', 'blocked']);
-        expect(row.cost).toBe(0); // a failed deployment never reports infra cost
-        expect(executeAgent).toHaveBeenCalledTimes(2);
-        expect(setAgentStatus).toHaveBeenCalledWith(userId, 'infra-agent', 'error');
-        expect(events.some((e) => e.name === 'deploy.failed')).toBe(true);
-        expect(events.some((e) => e.name === 'deploy.success')).toBe(false);
+        expect(row.error).toContain('Validate and scan');
+        expect(stages.verify).toBe('failed');
+        expect(stages.cost).toBe('pending');
+        expect(release).not.toHaveBeenCalled();
+        expect(review).toHaveBeenCalledWith(userId, 'pipeline-agent', expect.any(String), expect.any(String), d.deployId);
     });
 
-    it('stops at the FinOps gate when the budget is below the provider baseline', async () => {
-        const { row } = await startDeployment({ budget: 10 });
-        expect(row.status).toBe('failed');
-        expect(stageStatuses(row)).toEqual(['completed', 'completed', 'failed', 'blocked', 'blocked']);
-        expect(executeAgent.mock.calls.map((c) => c[1])).toEqual(['bootstrap-agent', 'infra-agent', 'finops-agent']);
-    });
-
-    it('stops at the FinOps gate when the agent output says BLOCKED', async () => {
-        executeAgent.mockImplementation(async (_u: string, agentId: string) =>
-            okResult(agentId, agentId === 'finops-agent' ? { result: 'Decision: BLOCKED — over budget' } : {}),
-        );
-        const { row } = await startDeployment();
-        expect(row.status).toBe('failed');
-        expect(stageStatuses(row)).toEqual(['completed', 'completed', 'failed', 'blocked', 'blocked']);
-    });
-
-    it('honours a cancellation made while a stage is running and does not overwrite it with success', async () => {
-        executeAgent.mockImplementation(async (_u: string, agentId: string) => {
-            if (agentId === 'infra-agent') {
-                const dep = await prisma.deployment.findFirstOrThrow({ where: { userId, status: 'running' } });
-                await prisma.deployment.update({ where: { id: dep.id }, data: { status: 'cancelled' } });
-            }
-            return okResult(agentId);
-        });
-        const { row } = await startDeployment();
-        expect(row.status).toBe('cancelled');
-        expect(executeAgent.mock.calls.map((c) => c[1])).toEqual(['bootstrap-agent', 'infra-agent']);
-        expect(stageStatuses(row).slice(2)).toEqual(['blocked', 'blocked', 'blocked']);
-        expect(events.some((e) => e.name === 'deploy.success')).toBe(false);
-    });
-
-    it('treats a skipped agent as completed without running the FinOps gate on it', async () => {
-        executeAgent.mockImplementation(async (_u: string, agentId: string) =>
-            okResult(agentId, agentId === 'sre-agent' ? { status: 'skipped', result: 'no tools needed' } : {}),
-        );
-        const { row } = await startDeployment();
+    it('lets Checkov findings through as a warning for the approver', async () => {
+        mockVerify.mockResolvedValue([passing[0], { ...passing[1], ok: false, summary: '118 passed, 2 failed' }, passing[2]]);
+        const d = await create();
+        await svc.execute(d.id, 'analyze');
+        const { row, stages } = await load(d.id);
+        expect(stages.verify).toBe('warning');
         expect(row.status).toBe('success');
-        expect(stageStatuses(row)[4]).toBe('completed');
     });
 
-    it('stops the loop when the deployment row disappears mid-run', async () => {
-        executeAgent.mockImplementation(async (_u: string, agentId: string) => {
-            if (agentId === 'bootstrap-agent') await prisma.deployment.deleteMany({ where: { userId } });
-            return okResult(agentId);
+    it('blocks a deployment whose cost is over its budget', async () => {
+        const d = await create({ budget: 5 });
+        await svc.execute(d.id, 'analyze');
+        const { row, stages } = await load(d.id);
+        expect(stages.cost).toBe('failed');
+        expect(row.status).toBe('failed');
+        expect(row.error).toMatch(/over the \$5\.00 budget/);
+        expect(release).not.toHaveBeenCalled();
+    });
+
+    it('records a failed release and asks the reliability agent to diagnose it', async () => {
+        release.mockResolvedValue({
+            status: 'failed',
+            summary: 'build failed after 12s',
+            checks: [],
+            release: null,
+            evidence: 'npm ERR! missing script: start',
         });
-        await expect(startDeployment()).rejects.toThrow(); // thrown by the helper's final lookup; the orchestrator itself resolved
-        expect(executeAgent).toHaveBeenCalledTimes(1); // loop stopped at the missing row
+        const d = await create();
+        await svc.execute(d.id, 'analyze');
+        const { row, stages } = await load(d.id);
+        expect(stages.release).toBe('failed');
+        expect(row.status).toBe('failed');
+        expect(review).toHaveBeenCalledWith(userId, 'sre-agent', expect.any(String), expect.stringContaining('missing script'), d.deployId);
+    });
+
+    it('marks runs interrupted by a restart as failed', async () => {
+        const d = await create({
+            status: 'running',
+            pipeline: [{ id: 'analyze', title: 'Analyze repository', agentId: 'bootstrap-agent', status: 'running', summary: '', checks: [] }],
+        });
+        await svc.onModuleInit();
+        const row = await prisma.deployment.findUniqueOrThrow({ where: { id: d.id } });
+        expect(row.status).toBe('failed');
+        expect((row.pipeline as any[])[0].status).toBe('failed');
     });
 });

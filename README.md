@@ -6,357 +6,305 @@
 
 Infrastructure agents that show their work.
 
-Orbitron reads a Git repository and produces infrastructure code, a Dockerfile and CI/CD for AWS, GCP, Azure or Kubernetes. It then scans, plans and prices that code with real tools, holds anything destructive until a person approves it, and watches the result.
+Point Orbitron at a Git repository. It reads the code, writes a Dockerfile, OpenTofu for AWS, Google Cloud or Azure (or Kubernetes manifests) and a GitHub Actions workflow, scans and prices them with real tools, waits for a person before production, then builds and runs the app and keeps it answering.
 
-Every result is labelled. `REAL` means a tool ran and this is its output. `NOT RUN` means it did not, and nothing was filled in.
+Every result says whether it ran. `REAL` is a tool's own output. `NOT RUN` means the tool was not available and nothing was filled in. `HELD` waits for a person. Prices are `LIVE` from a public price list or an `ESTIMATE`.
+
+## The pipeline
+
+Each deployment runs these stages in order. Each stage belongs to one agent; the checks run whether or not a model is configured, and with a model the agent also reviews the results.
+
+| Stage | Agent | What runs | Stops the run when |
+|-------|-------|-----------|--------------------|
+| Analyze | Analyst | Reads the repository through the GitHub, GitLab or Bitbucket API: runtime, framework, port, package manager, databases, existing Dockerfile | The repository cannot be read. No stack is invented |
+| Generate | Infrastructure | Writes the bundle once and stores it with the deployment: Dockerfile (only if the repo has none), `.dockerignore`, OpenTofu or manifests, a GitHub Actions workflow | |
+| Validate and scan | Delivery | `tofu validate`, Checkov and Hadolint as throw-away container jobs on the runner | IaC is invalid or Hadolint reports an error. Checkov findings are listed for the approver |
+| Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled) | The monthly estimate is above the budget |
+| Approval | a person | Production waits here. Staging and development go straight through | Someone rejects it |
+| Provision | Infrastructure | `tofu apply` against LocalStack when enabled, otherwise `NOT RUN` | Apply fails |
+| Build, run and probe | Reliability | The runner downloads the repository at the analyzed commit, builds the image, runs it with limits and probes it over HTTP | The build fails or the app does not answer |
+
+Scans, the plan, the pull request and the dashboard all read the same stored bundle. A failed stage is recorded as failed, and a server restart marks an interrupted run as such.
+
+**After the release** a watcher probes every running app (every 30 seconds by default). Two failed checks in a row open an incident; it restarts the container, raises the memory limit after an out-of-memory kill, then rolls back to the last healthy image. The incident closes only when the app answers again, and every attempt is recorded as it happened.
 
 ## What is real
 
-| Level | Meaning |
-|-------|---------|
-| Real | Runs against real systems or data and is covered by tests |
-| If installed | Runs the real tool when its binary, runner or credentials are present, and reports `NOT RUN` otherwise |
-| Model | A fixed rule or price model. Useful for comparing and gating, not a substitute for the real tool |
-| Planned | Not built yet, or mocked |
-
-| Capability | Level | Notes |
-|------------|-------|-------|
-| Auth, JWT, roles, quotas, audit log, rate limiting | Real | bcrypt, TOTP 2FA with replay protection, signed OAuth `state`, per-IP brute-force limits |
-| Organizations, members, roles | Real | Data is scoped per user and organization |
-| Stripe billing and plan limits | If installed | With Stripe configured, paid plans are granted only through checkout and webhook |
-| Repository analysis (GitHub, GitLab, Bitbucket) | Real | Reads manifests, Dockerfile and compose files through provider APIs |
-| LLM agent reasoning (Gemini, optional kagent) | If installed | Needs `GEMINI_API_KEY` or a kagent controller. Without either, the run is labelled simulated |
-| `tofu validate`, Checkov, Hadolint | Real | Ephemeral container jobs on the runner. Local binaries work in development. See [Real tool execution](#real-tool-execution) |
-| `tofu plan`, `apply`, `destroy` against LocalStack | If installed | Real OpenTofu against a free AWS emulator. `apply` and `destroy` need approval. See [Provisioning](#provisioning-with-localstack) |
-| Apply to a real AWS, Azure or GCP account | Planned | Needs scoped OIDC credentials in the job. Today, bundles can be delivered as a GitHub pull request and applied by your own pipeline |
-| AWS and Azure prices | If installed | From each cloud's public price list when `LIVE_PRICING` is set. See [Pricing](#pricing) |
-| GCP and Kubernetes prices, security score, budget gate | Model | Fixed rule and price model |
-| Plan diff (`+add ~change -destroy`) | Model | Derived from the generated bundle, not from a plan against an account |
-| Container deploy for previews | Real | Through the runner. Fixed image, ports 4500 to 4899 |
-| Incidents from Prometheus metrics | If installed | `SIGNALS_ENABLED=true`. See [Incident signals](#incident-signals) |
-| Auto-heal of Orbitron-run containers | Real | Restart, or raise memory or CPU, then verify. See [Auto-heal](#auto-heal) |
-| Auto-heal of cloud resources | Planned | Such incidents stay open with a "manual action required" note and are never reported as healed |
-| Demo incidents (`POST /incidents/simulate`) | Planned | Labelled `[SIMULATED]` |
-| Natural-language infrastructure changes | Model | Dry run by default, needs confirmation |
-
-## How it works
-
-```mermaid
-flowchart LR
-    A["Connect repo and cloud"] --> B["Analyze"]
-    B --> C["Generate IaC, Dockerfile, CI/CD"]
-    C --> D["Security and cost gates"]
-    D --> E["Human approval"]
-    E --> F["Deploy"]
-    F --> G["Verify and roll back"]
-    G --> H["Observe and heal"]
-```
-
-Five agents run the pipeline in order. Every tool call passes a guardrail: unknown destructive tools are blocked, and destructive tools in `production` need explicit approval.
-
-| Agent | Job |
-|-------|-----|
-| Bootstrap | Reads the repo: language, framework, port, Dockerfile, database needs |
-| Infra | Writes OpenTofu or Terraform for the chosen cloud, then validates and scans it |
-| FinOps | Prices the plan and blocks deployments over budget |
-| Pipeline | Writes the Dockerfile, compose file, GitHub Actions workflow and Kubernetes manifests |
-| SRE | Detects incidents and runs the sense, analyze, act, verify loop |
-
-You can register your own agents with `POST /api/agents/custom`. They get read-only tools by default.
+| Capability | Status | Notes |
+|------------|--------|-------|
+| Accounts, JWT, TOTP 2FA, rate limits, audit log | Real | bcrypt, 2FA with recovery codes, signed OAuth `state`. Audit entries never contain passwords, tokens or keys |
+| Repository analysis | Real | GitHub, GitLab and Bitbucket, private repos through your GitHub connection |
+| `tofu validate`, Checkov, Hadolint | Real with the runner | Jobs with no network (validate uses a read-only provider mirror), dropped capabilities, read-only root |
+| Build, run, probe, restart, rollback | Real with the runner | Needs a Docker host. Apps get ports 4500 to 4899 |
+| Release watcher and incidents | Real | Plus an Alertmanager webhook and optional Prometheus rules |
+| `tofu plan` and `apply` | Real against LocalStack | Opt in on the API and on the runner. `apply` and `destroy` need approval on both |
+| AWS and Azure prices | Real when `LIVE_PRICING` is set | Public price lists, no account. Cached for 24 hours |
+| Google Cloud and Kubernetes prices | Estimate | A fixed price model, labelled as such |
+| Agent reviews and tool runs | Real with a model key | Gemini, Claude, OpenAI or a local Ollama model. Token use comes from the provider's response |
+| Notifications | Real | Slack, webhook, email and PagerDuty (with matching resolve) |
+| Plans and billing | Real with Stripe | Without Stripe, plan changes are local and allowed outside production |
+| Apply to real cloud accounts | Planned | The generated workflow does this from your own repository with OIDC; Orbitron itself does not yet |
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    UI["Next.js dashboard :3000"] -->|REST, WebSocket, SSE| API["NestJS API :3001"]
+flowchart LR
+    UI["Web console<br/>Next.js 16"] -->|"REST, Socket.IO"| API["API<br/>NestJS 11"]
     API --> DB[("PostgreSQL")]
-    API --> R[("Redis")]
-    API --> AG["Agent runtime"]
-    AG --> GR{"Tool guardrails"}
-    GR --> T1["Rule and price models"]
-    GR --> RUN["Runner"]
-    RUN --> JOB["Ephemeral jobs: tofu, checkov, hadolint"]
-    AG --> LLM["Gemini or kagent, optional"]
-    API --> GH["GitHub, GitLab, Bitbucket"]
-    API --> PM["/api/metrics"] --> GF["Prometheus and Grafana"]
+    API -.-> RD[("Redis, optional")]
+    API -->|"token, short list of calls"| RUN["Runner<br/>only holder of the Docker socket"]
+    RUN --> JOB["Throw-away jobs<br/>tofu, checkov, hadolint"]
+    RUN --> APP["Your app<br/>orbitron-live-*"]
+    API --> GIT["GitHub, GitLab, Bitbucket"]
+    API -.-> LLM["Gemini, Claude, OpenAI, Ollama"]
+    AM["Alertmanager"] -->|webhook| API
+    PROM["Prometheus"] -->|"/api/metrics"| API
 ```
 
-- **Backend:** NestJS 11, Prisma, PostgreSQL 16, Redis, Socket.IO
-- **Frontend:** Next.js 16 (App Router), React, Recharts
-- **Agents:** `backend/src/agents` (registry, guardrails, tools) and `backend/src/kagent-bridge`
-- **Deployments:** `backend/src/deployments` (orchestration, bundles, pricing) and `backend/src/providers`
-- **Runner and jobs:** `runner/` and `scanner/`
-- **Packaging:** Dockerfiles, `docker-compose*.yml`, Helm chart in `charts/orbitron`, reference Terraform in `infrastructure/terraform`
+| Part | Where | Notes |
+|------|-------|-------|
+| API | `backend/` | NestJS 11, Prisma 6, PostgreSQL 16, Socket.IO, Node.js 24 |
+| Pipeline | `backend/src/pipeline` | Stages, bundle generators (`bundle/`), release service and watcher |
+| Agents | `backend/src/agents`, `backend/src/llm` | Five agents with their own tools, a tool loop with a step limit, and one client for four model providers |
+| Web console | `frontend/` | Next.js 16 App Router, React 19, live updates over one socket |
+| Runner | `runner/` | A small HTTP service with an allow-list of Docker operations. No dependencies |
+| Job image | `scanner/` | OpenTofu, Checkov and Hadolint |
+| Packaging | `docker-compose*.yml`, `charts/orbitron`, `nginx/` | Images are published to GHCR by `cd.yml` |
 
-More in [docs/architecture.md](docs/architecture.md) and [docs/adr](docs/adr).
+More detail: [docs/architecture.md](docs/architecture.md).
 
 ## Quick start
 
-You need Node.js 20 or newer and Docker.
+You need Docker. Node.js 24 is needed only for development outside containers.
 
 ```bash
-cp .env.example .env     # set JWT_SECRET and ENCRYPTION_KEY, see Configuration
+cp .env.example .env
+# set JWT_SECRET and ENCRYPTION_KEY: openssl rand -hex 32
 docker compose up --build -d
 ```
 
-| Service | URL |
-|---------|-----|
-| Dashboard | http://localhost:3000 |
+Open http://localhost:3000, create an account and choose **New deployment**. Without the runner the pipeline analyzes, generates and prices, and marks the scans and the release `NOT RUN`.
+
+To build, scan and run for real, start the runner too:
+
+```bash
+export RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600
+docker compose --profile live up -d --build
+```
+
+| Service | Address |
+|---------|---------|
+| Web console | http://localhost:3000 |
 | API | http://localhost:3001/api |
 | Prometheus | http://localhost:9090 |
 | Grafana | http://localhost:3002 |
 
-To develop with hot reload:
+Released apps appear at `http://RELEASE_PUBLIC_HOST:<port>`. A step-by-step walk-through is in [docs/getting-started.md](docs/getting-started.md).
+
+### Development
 
 ```bash
-docker compose up postgres redis -d
-
-cd backend && npm install && npx prisma generate && npx prisma migrate deploy
-npm run start:dev                                # http://localhost:3001
-
-cd ../frontend && npm install && npm run dev     # http://localhost:3000
+npm install && npm install --prefix backend && npm install --prefix frontend
+docker compose up -d postgres redis
+cp .env.example backend/.env
+npm run db:migrate
+npm run dev            # API on :3001 with reload, web console on :3000
 ```
-
-Then:
-
-1. Register in the dashboard. Passwords need at least 8 characters.
-2. Open **Repositories**, connect GitHub, pick a repo and choose **Deploy**.
-3. Open **Pipeline** and expand a stage to see which tools ran for real and which reported `NOT RUN`.
-4. Open **Deployments** to read the generated bundle, plan diff, security gate and cost report.
-
-### The runner
-
-The API container has no Docker socket and no Docker CLI. Containers and scan jobs go through the small [`runner`](runner/) service, the only component that mounts `/var/run/docker.sock`. It accepts a short list of calls protected by a token. A compromised API cannot ask it for arbitrary images, mounts or flags. The socket is still root-equivalent on the runner's host, so treat that host accordingly.
-
-```bash
-RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600 docker compose --profile live up -d
-```
-
-Without `RUNNER_URL` the API falls back to the local Docker CLI. That is meant only for `npm run start:dev` on your own machine.
 
 ## Configuration
 
-Copy [`.env.example`](.env.example) to `.env`. The important variables:
+Everything is in [`.env.example`](.env.example) with a comment per setting. The ones that matter first:
 
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
-| `JWT_SECRET` | In production | At least 32 random characters. The API refuses to start in production without it |
-| `ENCRYPTION_KEY` | In production | At least 32 random characters. Encrypts stored GitHub and cloud credentials and TOTP secrets |
-| `FRONTEND_URL` | Yes | Comma-separated allowed origins for CORS and WebSocket |
-| `ADMIN_EMAILS` | No | Comma-separated, exact email matches that get admin rights and unlimited quota |
-| `GEMINI_API_KEY` | No | Turns on LLM agent reasoning |
-| `KAGENT_API_URL` | No | Use kagent on Kubernetes instead of the local runtime |
-| `STRIPE_*` | No | Billing. When set, paid plans can only be activated through Stripe |
-| `REDIS_URL` | No | Shared rate limiting. Falls back to memory |
-| `LIVE_PRICING` | No | `aws`, `azure` or `aws,azure` for live prices |
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | At least 32 random characters each. The API refuses to start in production without them. `ENCRYPTION_KEY` encrypts stored model keys, GitHub tokens and 2FA secrets |
+| `FRONTEND_URL` | Allowed origins for CORS and the socket, comma-separated |
+| `RUNNER_URL`, `RUNNER_TOKEN` | The runner. Without it, builds and scans are `NOT RUN` |
+| `RELEASE_PUBLIC_HOST`, `RELEASE_BIND` | Where people open released apps, and which host address they are published on |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL` | Model providers. Users can add their own keys in Settings |
+| `LIVE_PRICING` | `aws`, `azure` or `aws,azure` |
+| `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
+| `METRICS_TOKEN` | Bearer token for `/api/metrics`. Leave empty only on a private network |
+| `ALLOW_PRIVATE_URLS` | Keep `false`. It stops webhooks and model URLs from pointing into your own network |
+| `STRIPE_*`, `SMTP_*`, `GITHUB_*` | Billing, email and GitHub sign-in, all optional |
 
-Generate secrets with `openssl rand -hex 32`. `docker-compose.prod.yml` fails fast if `JWT_SECRET` or `ENCRYPTION_KEY` is missing.
+## The runner
 
-## Real tool execution
+The API has no Docker socket and no Docker CLI. Only the runner mounts `/var/run/docker.sock`, and it accepts a short list of token-protected calls: release, restart, update limits, stop, remove, inspect, logs, scan, provision and mirror refresh. Callers cannot choose images, mounts or flags. The socket is still root-equivalent on that host, so treat the runner's host accordingly.
 
-When an agent calls `iac.plan` or `security.scan`, Orbitron runs the real tools. With `RUNNER_URL` set they run as ephemeral jobs on the runner (recommended). In development they can run as local child processes with `SCAN_MODE=local`.
+**Scan and provision jobs** run one tool in one container, with the files streamed in on stdin:
 
-| Tool | What runs |
-|------|-----------|
-| OpenTofu or Terraform | `init -backend=false` then `validate -json` on the generated `.tf` files |
-| Checkov | `checkov -d <dir> -o json` over IaC, Kubernetes and CI files |
-| Hadolint | `hadolint --format json` per Dockerfile |
+- non-root user (uid 10001), read-only root filesystem, memory-backed work directory
+- all capabilities dropped, `no-new-privileges`, at most 256 processes
+- 1 GB of memory (3 GB for `validate` and provisioning), 2 CPUs, a timeout, and a kill when the caller disconnects
+- no network for Checkov and Hadolint. `validate` and provisioning install providers from a read-only mirror that only the runner fills, from its own `MIRROR_PROVIDERS` list
+- inputs are checked twice: no absolute or `..` paths, at most 50 files, 256 KB each, 4 MB in total
 
-Build the job image once with `docker compose --profile live build scanner`. If it is missing, the result is `NOT RUN`, never a pass.
-
-**Inputs.** Files are validated in the API and again on the runner: absolute and `..` paths are dropped, with at most 50 files, 256 KB each and 4 MB in total ([`external-tools.ts`](backend/src/agents/external-tools.ts)).
-
-**Each job** (`scanner/` image with OpenTofu, Checkov and Hadolint):
-
-- is one tool in one container, with artifacts streamed in as a tar on stdin, removed when it ends
-- runs as a non-root user (uid 10001) on a read-only root filesystem with a memory-backed work directory
-- drops all capabilities, sets `no-new-privileges`, and limits processes to 256
-- gets 1 GB of memory and 2 CPUs. `validate` gets 3 GB and a 1.5 GB work directory because it unpacks provider binaries
-- sees no environment variables and pulls no images
-- has no network for Checkov and Hadolint. Only `tofu validate` has network, to fetch providers
-- is killed on timeout or when the caller disconnects
-
-Callers cannot influence any Docker flag. The local fallback uses `execFile` with a minimal environment, so tools never see `JWT_SECRET`, API keys or database URLs.
-
-Tool output is appended to the agent step as `REAL: … | NOT RUN: …`, and step metadata carries `realExecution: true|false`. A model estimate is never shown as a real scan.
-
-For local development without the runner:
-
-```bash
-brew install opentofu hadolint checkov     # macOS, all open source
-```
-
-### Provider mirror
-
-Jobs that run `tofu init` mount a read-only volume, `orbitron-tf-mirror`, that holds provider packages. `hashicorp/aws` then installs from disk in seconds instead of downloading about 140 MB for each job. Measured: filling the mirror takes 9 seconds once, then an offline `init` and `validate` take 4.
-
-- Only the runner fills it, in a trusted job, from its own `MIRROR_PROVIDERS` list. The default is `aws`, `random`, `null` and `archive`.
-- Callers cannot choose what is mirrored, and jobs cannot write to it, so one tenant cannot poison another's providers.
-- The runner fills it on first start. Set `MIRROR_AUTO=off` to skip that, or `RUNNER_MIRROR=off` to disable the mirror.
-- Refresh it with:
-
-  ```bash
-  docker compose exec runner sh -c 'wget -qO- --post-data "{}" --header "Authorization: Bearer $RUNNER_TOKEN" http://127.0.0.1:4600/v1/mirror/refresh'
-  ```
-
-Trade-offs. A mirrored provider resolves only to the mirrored version, so a config that pins another version fails with `no available releases match` until you refresh or turn the mirror off. Providers not in the list are still downloaded from the registry. Packages are verified when fetched, and `init` later reports them as `unauthenticated`.
+**Released apps** run as `orbitron-live-<id>` with a memory and CPU limit, 512 processes, `no-new-privileges`, several capabilities dropped and log rotation.
 
 ## Provisioning with LocalStack
 
-Orbitron can run real `tofu plan`, `apply` and `destroy` without a cloud account by targeting [LocalStack Community](https://github.com/localstack/localstack), a free AWS emulator.
-
 ```bash
-# Recommended: jobs on the runner. The API needs no tofu and no Docker access.
-export RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600
 export RUNNER_PROVISION=localstack PROVISION_MODE=localstack     # both are off by default
 docker compose --profile live --profile localstack up -d --build
-
-# Development without the runner: tofu on your machine against localhost:4566
-docker compose --profile localstack up -d localstack
-export PROVISION_MODE=localstack SCAN_MODE=local
 ```
 
-| Agent tool | Behavior |
-|------------|----------|
-| `iac.plan` | `tofu validate` and a real `tofu plan`, with resource counts from the plan JSON |
-| `iac.apply` | Plan and apply. Refused unless `approvedByHuman: true`, in every environment |
-| `cloud.destroy` | Real `tofu destroy` from the deployment's saved state. Same approval rule |
+The runner, not the API, fixes the endpoint, the network, the dummy credentials and a provider override, so a plan can only reach the emulator. State lives in one volume per deployment, `plan` reads it (real drift), and only one job per deployment runs at a time. LocalStack Community does not emulate every service; RDS and parts of ECS are paid features there.
 
-What keeps it safe ([`provision-runner.ts`](backend/src/agents/provision-runner.ts)):
+## Incidents
 
-- The endpoint is limited to local hosts, credentials are dummy values, and a generated override retargets the `aws` provider.
-- `PROVISION_MODE=aws` is deliberately not a valid mode.
-- On the runner, each of `plan`, `apply` and `destroy` is a fresh container with the same limits as a scan job (3 GB and 1.5 GB of work space). The runner, not the API, fixes the endpoint (`PROVISION_ENDPOINT`), the Docker network, the credentials and the image, and writes the provider override. Callers send only `.tf` files, a deployment id and a region.
-- Provisioning is a second opt-in on the runner (`RUNNER_PROVISION=localstack`), and `apply` and `destroy` need `approved=true` there as well.
-- State and the applied configuration live in one Docker volume per deployment (`orbitron-prov-<id>`). A later `destroy` finds what `apply` created and removes the volume. Only one job per deployment runs at a time.
-- `plan` reads existing state, so it reports real drift.
-- The rule model and the real plan can disagree. The model once counted 4 resources where tofu planned 3. The real number wins and both are shown.
+Incidents come from three places:
 
-LocalStack Community does not emulate every service. RDS and parts of ECS are paid features, so bundles that use them fail to plan there.
+- **The release watcher**, for apps Orbitron runs (see the pipeline above).
+- **Alertmanager.** The Incidents page shows a private webhook address for your account. A firing alert opens an incident named after its `alertname`; the matching resolved alert closes it. Put `deploy_id` in the alert labels to link it to a deployment.
+
+  ```yaml
+  receivers:
+    - name: orbitron
+      webhook_configs:
+        - url: https://orbitron.example.com/api/incidents/hooks/alertmanager/<your token>
+          send_resolved: true
+  ```
+
+- **Prometheus rules on the API itself** with `SIGNALS_ENABLED=true`: target down, CPU, memory and event-loop lag, each after `SIGNAL_CONSECUTIVE` checks in breach. Missing data never opens an incident.
+
+## Notifications
+
+Channels are set up in Settings and receive the events you pick: `incident.created`, `incident.resolved`, `deploy.failed`, `deploy.success`, `deploy.approval`.
+
+| Channel | Notes |
+|---------|-------|
+| Slack | An incoming webhook, which must start with `https://hooks.slack.com/` |
+| Webhook | A public `https` address. JSON with the event, title, text, severity and ids |
+| Email | Through SMTP. Without `SMTP_HOST` the message is only logged |
+| PagerDuty | Events API v2. A resolved incident resolves the alert it opened |
+
+Addresses are checked when saved and again before each send, private and link-local addresses are refused, and redirects are not followed. The destination is shown masked after it is saved.
+
+## Agents and models
+
+| Agent | Tools |
+|-------|-------|
+| Analyst | `repo.analyze`, `bundle.show` |
+| Infrastructure | `bundle.show`, `scan.validate`, `iac.plan` |
+| Delivery | `bundle.show`, `scan.validate`, `scan.checkov`, `scan.hadolint` |
+| Cost | `cost.estimate`, `cost.compare`, `bundle.show` |
+| Reliability | `release.status`, `release.logs`, `release.restart`, `incidents.list` |
+
+Each agent can be given a model, extra instructions, or be switched off on the Agents page. A review is short, asks the model for little reasoning and gives up after 45 seconds, so a slow provider never holds a deployment. Agent runs from the Agents page call real tools in a loop of at most eight steps, and every step is shown live.
+
+## What the generated bundle contains
+
+| Target | Infrastructure |
+|--------|----------------|
+| AWS | VPC with public and private subnets, NAT, Application Load Balancer, ECS Fargate, ECR with a lifecycle policy, RDS PostgreSQL when the app needs it, KMS, flow logs, CloudWatch logs |
+| Google Cloud | Cloud Run, Artifact Registry, Cloud SQL for PostgreSQL when needed, a dedicated service account |
+| Azure | Container Apps, Container Registry, PostgreSQL flexible server in a private network when needed, managed identity, Log Analytics |
+| Kubernetes | Namespace, ServiceAccount, Deployment, Service, HorizontalPodAutoscaler, PodDisruptionBudget, NetworkPolicy |
+
+The GitHub Actions workflow signs in to the cloud with OIDC (no stored keys), pins every action to a commit, builds with an SBOM, scans the image with Trivy and runs `tofu plan` and `apply` with state in your own bucket. Setting up the cloud side: [docs/cloud-setup/keyless-oidc-guide.md](docs/cloud-setup/keyless-oidc-guide.md).
 
 ## Pricing
 
-Cost reports price the generated architecture for production, staging and development.
+With `LIVE_PRICING=aws,azure` the AWS lines (Fargate ARM, RDS PostgreSQL with gp3, Application Load Balancer) and the Azure lines (Container Apps, PostgreSQL B1ms, Container Registry Basic) come from each cloud's public price list, region `PRICING_REGION` and `AZURE_PRICING_REGION`. Everything else uses a fixed model and says so. NAT, data transfer and public IPv4 are not included, so a real bill is higher.
 
-- **AWS and Azure can be live.** With `LIVE_PRICING=aws,azure` the lines come from each cloud's public price list. No account or key is needed. Prices are cached for 24 hours and fetched in the background.
-  - AWS: Fargate ARM, RDS PostgreSQL with gp3 storage, and the Application Load Balancer, from the AWS Price List (about 32 MB for RDS). Region from `PRICING_REGION`, default `us-east-1`.
-  - Azure: Container Apps, PostgreSQL Flexible Server B1ms and Container Registry Basic, from the Azure Retail Prices API. Region from `AZURE_PRICING_REGION`, default `eastus`.
-- **Everything else is an estimate.** GCP, Kubernetes, and any provider whose live prices are off or unreachable use a fixed model. Each line carries `source: live` or `source: estimate`, and the report has a `livePriced` flag.
-- **Not included:** NAT gateway, data transfer and public IPv4 on AWS, and Log Analytics and data transfer on Azure. Live totals are therefore lower than a real bill.
-- The Azure Container Apps line assumes replicas are always on and billed at the idle rate. Request time and the monthly free grant are not modelled.
-
-## Incident signals
-
-Set `SIGNALS_ENABLED=true` and Orbitron polls Prometheus, which is already in the compose stack, and opens an incident when a metric stays in breach. This was verified against a real Prometheus scraping a real `prom-client` endpoint.
-
-| Rule | PromQL (job `orbitron-backend`) | Default threshold | Severity |
-|------|---------------------------------|-------------------|----------|
-| `target-down` | `up` | `== 0` for 2 checks | critical |
-| `cpu` | `rate(process_cpu_seconds_total[1m]) * 100` | `> 85 %` | high |
-| `memory` | `process_resident_memory_bytes / 1024 / 1024` | `> 1024 MB` | high |
-| `event-loop` | `nodejs_eventloop_lag_p99_seconds` | `> 0.5 s` | medium |
-
-A breach must persist for `SIGNAL_CONSECUTIVE` checks (default 3). One sustained breach opens one incident, with a 15-minute cooldown, and a recovery resets it. Missing data or an unreachable Prometheus counts as no signal, never as an incident. Incidents belong to the first `ADMIN_EMAILS` user because these are platform-level signals. Tunables are in [`.env.example`](.env.example). Code: [`signals/`](backend/src/incidents/signals).
-
-## Auto-heal
-
-Auto-heal only claims what it did.
-
-| Incident | What happens |
-|----------|--------------|
-| Tagged with a deployment (`[deploy:DEP-…]`, or `deployId` in an alarm webhook) | A real action on that deployment's `orbitron-live-*` container. CPU doubles the CPUs (max 4), memory doubles memory (max 2048 MB), anything else restarts it. The incident resolves only if the container is verified running afterwards. Otherwise it stays active with the failure recorded |
-| Real incident with no target, such as a Prometheus platform signal | Stays active. The SRE agent records the recommended runbook and "manual action required" |
-| `[Simulated]` demo incident | Resolves with a `[SIMULATED]` label |
-
-Safeguards ([`remediation.ts`](backend/src/incidents/remediation.ts)): an action allow-list, a sanitized container name, `execFile` with no shell, hard ceilings, and no action when the container does not exist.
+| Plan | Price | Deployments a month | Agent tokens a month |
+|------|-------|---------------------|----------------------|
+| Free | $0 | 10 | 250,000 |
+| Starter | $9 | 50 | 1,000,000 |
+| Pro | $29 | Unlimited | 3,000,000 |
+| Enterprise | Custom | Unlimited | 20,000,000 |
 
 ## Security model
 
 | Area | Control |
 |------|---------|
-| Secrets | `JWT_SECRET` and `ENCRYPTION_KEY` are mandatory and at least 32 characters in production |
-| Authentication | bcrypt, TOTP 2FA with replay protection, signed OAuth `state`, validated DTOs on register and login |
-| Authorization | JWT guard on every non-public route. Data is scoped by user and organization. Admin quota only through `ADMIN_EMAILS` |
-| Plan changes | Downgrades are free. With Stripe configured, paid upgrades need checkout. In production they are blocked unless `ALLOW_SELF_SERVICE_PLAN_CHANGE=true`, which is for development only |
-| Transport | Helmet headers, strict CORS and WebSocket origin allow-list, JWT-authenticated SSE at `/api/logs/stream` |
-| Agents | Per-agent tool allow-lists, fail-closed on unknown destructive tools, human approval for production destroy |
-| Command execution | Docker and scanner commands use `execFile` with argument arrays, never a shell string |
-| Generated HTML | Deployment fields are HTML-escaped before they go into the live-container page |
-| Supply chain | CodeQL, Dependabot, and a clean `npm audit --omit=dev` for backend and frontend |
+| Secrets | Required and at least 32 characters in production. Stored keys and tokens are encrypted with AES-256-GCM and never returned |
+| Tenancy | Every query is scoped to the signed-in user; the integration tests check this against a real database |
+| Outbound calls | Webhook, Slack and Ollama addresses must be public `https` (Ollama may use `http`), checked against private, loopback, link-local and metadata ranges after DNS resolution |
+| Inbound webhooks | Alertmanager addresses carry an HMAC token per account; Stripe webhooks are verified against the raw body |
+| Audit log | Records who did what and whether it worked. Request bodies are redacted: anything that looks like a password, token, key or code is replaced |
+| Account deletion | Stops and removes the user's released containers and images, then deletes the data |
+| Transport | Helmet headers with a strict content policy, CORS and socket origin allow-lists |
+| Supply chain | CodeQL, Dependabot, SBOM and provenance on every published image, keyless Sigstore signatures |
 
-Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
-## Multi-cloud targets
+## Running Orbitron for others
 
-| Concept | AWS | GCP | Azure | Kubernetes |
-|---------|-----|-----|-------|------------|
-| Container | App Runner, ECS Fargate | Cloud Run | Container Apps | Deployment and Service |
-| Registry | ECR | Artifact Registry | ACR | GHCR, Harbor |
-| PostgreSQL | RDS, Aurora Serverless v2 | Cloud SQL | Flexible Server | CloudNativePG |
-| Secrets | Secrets Manager | Secret Manager | Key Vault | External Secrets |
-| Monitoring | CloudWatch | Cloud Monitoring | Azure Monitor | Prometheus |
-| Keyless identity | IAM OIDC role | Workload Identity Federation | Federated credential | ServiceAccount |
+**One host with Docker Compose.** `docker-compose.prod.yml` puts nginx in front of the web console and the API, keeps PostgreSQL and Redis off the host network, refuses to start without the required secrets, and hides `/api/metrics` from the public side. Put TLS in front of nginx.
 
-Keyless setup: [docs/cloud-setup/keyless-oidc-guide.md](docs/cloud-setup/keyless-oidc-guide.md).
+**Kubernetes with Helm.** The chart in [`charts/orbitron`](charts/orbitron) installs the API (one replica: the pipeline and the watcher run in that process) and the web console, with an optional ingress and network policies. Bring PostgreSQL and a Secret:
+
+```bash
+kubectl create secret generic orbitron \
+  --from-literal=DATABASE_URL=postgresql://... \
+  --from-literal=JWT_SECRET=$(openssl rand -hex 32) \
+  --from-literal=ENCRYPTION_KEY=$(openssl rand -hex 32)
+helm install orbitron charts/orbitron --set ingress.enabled=true --set ingress.host=orbitron.example.com
+```
+
+Releases and scans still need a runner on a Docker host; set `api.env.RUNNER_URL` to reach it.
+
+**Images.** Every push to `main` and every `v*` tag publishes `api`, `web`, `runner` and `scanner` to `ghcr.io/bugrasurucu/autonomous-devops-platform/`. Verify a signature with:
+
+```bash
+cosign verify ghcr.io/bugrasurucu/autonomous-devops-platform/api:main \
+  --certificate-identity-regexp 'https://github.com/bugrasurucu/autonomous-devops-platform/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## API
 
-Routes live under `/api` and need `Authorization: Bearer <JWT>` unless noted. The full, current list is served as OpenAPI 3.1 at `GET /api/openapi.json` and in the dashboard under **OpenAPI**.
+Routes are under `/api` and need `Authorization: Bearer <token>` unless marked public.
 
-| Area | Representative endpoints |
-|------|--------------------------|
-| Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `/auth/2fa/*`, `PUT /auth/plan` |
-| Agents | `GET /agents`, `POST /agents/custom`, `POST /agents/:id/trigger`, `GET /agents/tools`, `GET /agents/benchmark` |
-| Deployments | `POST /deploy`, `GET /deployments`, `…/artifacts`, `…/plan-diff`, `…/releases`, `…/github-pr`, `…/nl-mutate`, `…/promote`, `…/rollback`, `…/destroy`, `…/live-container` |
-| FinOps | `GET /finops`, `GET /finops/opa-evaluate`, `GET /cost/usage`, `GET /token-usage` |
-| SRE | `GET /incidents`, `POST /incidents/webhook/:provider`, `POST /incidents/:id/auto-heal`, `GET /incidents/runbooks` |
-| Tenancy | `GET /tenants/me`, `GET /tenants/audit-logs`, `POST /tenants/:id/members` |
-| Billing | `GET /billing/plans`, `POST /billing/checkout`, Stripe webhook |
-| Ops | `GET /health`, `GET /health/ready`, `GET /metrics`, `GET /logs/stream` (JWT in `?token=`) |
+| Area | Routes |
+|------|--------|
+| Auth | `POST /auth/register`, `POST /auth/login` (public), `GET /auth/me`, `PUT /auth/profile`, `POST /auth/change-password`, `/auth/2fa/*`, `GET /auth/export`, `DELETE /auth/account`, `GET /auth/github` |
+| Deployments | `GET /deployments/targets`, `POST /deployments`, `GET /deployments`, `GET /deployments/:id`, `…/status`, `…/logs`, `…/compare`, `…/approve`, `…/reject`, `…/rerun`, `…/rollback`, `…/restart`, `…/stop`, `…/pull-request`, `…/destroy`, `DELETE /deployments/:id` |
+| Incidents | `GET /incidents`, `GET /incidents/stats`, `POST /incidents`, `POST /incidents/check`, `GET /incidents/webhook`, `POST /incidents/:id/resolve`, `POST /incidents/:id/remediate`, `POST /incidents/hooks/alertmanager/:token` (public, token in the path) |
+| Agents | `GET /agents`, `GET /agents/tools`, `GET /agents/models`, `GET /agents/executions`, `POST /agents/:id/run` |
+| Costs | `GET /finops`, `GET /finops/compare`, `GET /token-usage` |
+| Settings | `/settings/api-keys`, `/settings/agent-models`, `GET /settings/usage`, `/notifications/channels` |
+| GitHub | `GET /github/oauth-url`, `GET /github/status`, `GET /github/repos`, `DELETE /github/disconnect` |
+| Account | `GET /tenants/me`, `GET /tenants/audit-logs`, `GET /tenants/audit-logs/export`, `GET /billing/plans`, `POST /billing/checkout`, `POST /billing/portal`, `POST /billing/webhook` (Stripe) |
+| Operations | `GET /health`, `GET /health/ready`, `GET /metrics` (public, or `METRICS_TOKEN`) |
 
-## Testing and CI
+Live updates arrive over Socket.IO at `/socket.io/` with the same token.
+
+## Tests and CI
 
 ```bash
-cd backend
-npm test                       # unit tests
-npx tsc --noEmit && npm run build
+npm run lint
+npm test                       # backend unit tests and runner tests
 ```
 
-**Integration tests** run against a real, throw-away PostgreSQL. They cover what mocks cannot: tenant isolation (deployments, incidents, API keys), the orchestrator's run loop (stage order and hand-off, failure and blocking, the FinOps gate, cancellation mid-run, with only the LLM call stubbed), honest auto-heal, auth against real rows, the paid-plan gate, and Stripe webhook signatures. Forged, wrong-secret and tampered payloads are rejected.
+Integration tests run against a throw-away PostgreSQL. They cover what mocks cannot: tenant isolation, the pipeline from start to approval and release, the watcher's recovery, auth against real rows, the paid-plan gate and Stripe signatures. The suite wipes every table, so it refuses to run unless `DATABASE_URL` points at a database whose name contains `test`.
 
 ```bash
 docker run -d --name orbitron-pg-test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
   -e POSTGRES_DB=orbitron_test -p 127.0.0.1:55432:5432 postgres:16-alpine
-cd backend
-export DATABASE_URL="postgresql://test:test@127.0.0.1:55432/orbitron_test?schema=public"
-npx prisma migrate deploy
-npm run test:integration
+export DATABASE_URL=postgresql://test:test@127.0.0.1:55432/orbitron_test
+npm --prefix backend exec prisma migrate deploy
+npm --prefix backend run test:integration
 ```
 
-The suite truncates every table, so it refuses to run unless `DATABASE_URL` points at a local database whose URL contains `test`. The tests were mutation-checked: removing the user scoping from `findOne` or `resolve`, or the paid-plan gate, makes them fail.
-
-**Migrations.** History is one generated baseline (`prisma/migrations/20260617000000_baseline`). CI applies it with `prisma migrate deploy` and fails on schema drift. The container entrypoint runs `migrate deploy`, never `db push`, and adopts a database created with `db push` as the baseline.
-
-**CI** (`.github/workflows/ci.yml`) type-checks, runs unit tests, runs the integration suite against a Postgres service, and builds backend and frontend. A `runner-e2e` job builds the runner and scanner images and runs `runner/e2e.js` against real Docker: real Checkov, Hadolint and `tofu validate` jobs, the provider mirror with an offline `init`, the live-container lifecycle, rejected requests, and a check that no containers are left behind. CD publishes images to GHCR and lints the Helm chart. CodeQL runs on every push.
+| Workflow | What it does |
+|----------|--------------|
+| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker |
+| `cd.yml` | Publishes the four images with SBOM, provenance and a keyless signature |
+| `codeql.yml` | Code scanning for TypeScript and the workflows |
 
 ## Roadmap
 
-In order of value:
+1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
+2. **Releases to Kubernetes** from the generated manifests, next to the Docker releases.
+3. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
+4. **Frontend tests** and a browser run of the main flow in CI.
 
-1. **Real cloud apply.** Run `plan` and `apply` against real accounts from the runner, with scoped OIDC credentials injected into the job, behind the approval gate.
-2. **GCP prices.** AWS and Azure are live. The GCP Cloud Billing Catalog needs a free API key that you create in your own project. After that, NAT and data-transfer lines.
-3. **Cloud-side incidents.** Prometheus signals and container auto-heal are real. Add CloudWatch and Cloud Monitoring ingestion, and remediation of cloud resources through the approval-gated runner.
-4. **Test depth.** Frontend tests and Cypress end-to-end runs in CI.
-
-Current status is in [ORBITRON_PRODUCTION_PLAN.md](ORBITRON_PRODUCTION_PLAN.md). The original audit and plan, in Turkish, is [ORBITRON_MASTER_PLAN.md](ORBITRON_MASTER_PLAN.md).
-
-## More documentation
-
-- [Architecture](docs/architecture.md), [getting started](docs/getting-started.md) and [ADRs](docs/adr)
-- [Keyless OIDC guide](docs/cloud-setup/keyless-oidc-guide.md)
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md) and [code of conduct](CODE_OF_CONDUCT.md)
+The reasoning behind the current design, and what was removed, is in [docs/plan.md](docs/plan.md).
 
 ## License
 
-See [LICENSE](LICENSE).
+[MIT](LICENSE)

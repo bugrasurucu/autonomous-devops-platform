@@ -8,8 +8,6 @@ import * as bcrypt from 'bcryptjs';
 
 describe('AuthService', () => {
     let service: AuthService;
-    let prisma: PrismaService;
-    let jwt: JwtService;
 
     const mockPrisma = {
         user: {
@@ -41,8 +39,6 @@ describe('AuthService', () => {
         }).compile();
 
         service = module.get<AuthService>(AuthService);
-        prisma = module.get<PrismaService>(PrismaService);
-        jwt = module.get<JwtService>(JwtService);
 
         jest.clearAllMocks();
     });
@@ -75,9 +71,7 @@ describe('AuthService', () => {
                 email: 'test@example.com',
             });
 
-            await expect(
-                service.register('test@example.com', 'password123', 'Test User'),
-            ).rejects.toThrow(ConflictException);
+            await expect(service.register('test@example.com', 'password123', 'Test User')).rejects.toThrow(ConflictException);
         });
     });
 
@@ -101,9 +95,7 @@ describe('AuthService', () => {
         it('should throw UnauthorizedException for wrong email', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(null);
 
-            await expect(
-                service.login('wrong@example.com', 'password123'),
-            ).rejects.toThrow(UnauthorizedException);
+            await expect(service.login('wrong@example.com', 'password123')).rejects.toThrow(UnauthorizedException);
         });
 
         it('should throw UnauthorizedException for wrong password', async () => {
@@ -114,9 +106,7 @@ describe('AuthService', () => {
                 passwordHash: hashedPassword,
             });
 
-            await expect(
-                service.login('test@example.com', 'wrong-password'),
-            ).rejects.toThrow(UnauthorizedException);
+            await expect(service.login('test@example.com', 'wrong-password')).rejects.toThrow(UnauthorizedException);
         });
     });
 
@@ -155,9 +145,7 @@ describe('AuthService', () => {
         });
 
         it('should reject invalid plan', async () => {
-            await expect(
-                service.upgradePlan('user-1', 'invalid-plan'),
-            ).rejects.toThrow(ConflictException);
+            await expect(service.upgradePlan('user-1', 'invalid-plan')).rejects.toThrow(ConflictException);
         });
     });
 });

@@ -1,82 +1,66 @@
-import {
-    Controller,
-    Get,
-    Post,
-    Param,
-    Body,
-    Query,
-    UseGuards,
-    Request,
-} from '@nestjs/common';
-import { IncidentsService } from './incidents.service';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { IncidentsService, NewIncident } from './incidents.service';
+import { userFromWebhookToken, webhookToken } from './webhook-token';
 
 @Controller('incidents')
 @UseGuards(JwtAuthGuard)
 export class IncidentsController {
-    constructor(private incidentsService: IncidentsService) { }
+    constructor(private readonly incidents: IncidentsService) {}
 
     @Get()
-    findAll(@Request() req: any, @Query('limit') limit?: string) {
-        return this.incidentsService.findAll(
-            req.user.userId,
-            limit ? parseInt(limit) : 20,
-        );
-    }
-
-    @Post()
-    create(
-        @Request() req: any,
-        @Body() body: { title: string; description?: string; severity?: string },
-    ) {
-        return this.incidentsService.create(
-            req.user.userId,
-            body.title,
-            body.description,
-            body.severity,
-        );
-    }
-
-    @Post('simulate')
-    simulate(@Request() req: any) {
-        return this.incidentsService.simulate(req.user.userId);
-    }
-
-    @Post(':id/resolve')
-    resolve(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Body() body: { resolution?: string },
-    ) {
-        return this.incidentsService.resolve(req.user.userId, id, body.resolution);
-    }
-
-    @Post(':id/auto-heal')
-    autoHeal(@Request() req: any, @Param('id') id: string) {
-        return this.incidentsService.autoHealNow(req.user.userId, id);
+    findAll(@Request() req: any, @Query('limit') limit?: string, @Query('status') status?: string) {
+        return this.incidents.findAll(req.user.userId, Number(limit) || 30, status);
     }
 
     @Get('stats')
-    getStats(@Request() req: any) {
-        return this.incidentsService.getStats(req.user.userId);
+    stats(@Request() req: any) {
+        return this.incidents.stats(req.user.userId);
     }
 
-    @Get('runbooks')
-    getRunbooks() {
-        return this.incidentsService.getRemediationRunbooks();
+    @Post()
+    create(@Request() req: any, @Body() body: NewIncident) {
+        return this.incidents.create(req.user.userId, { ...body, source: 'manual' });
     }
 
-    @Get(':id/saav-timeline')
-    getSaavTimeline(@Request() req: any, @Param('id') id: string) {
-        return this.incidentsService.getSaavTimeline(req.user.userId, id);
+    /** Runs the release watcher once now. */
+    @Post('check')
+    check(@Request() req: any) {
+        return this.incidents.checkNow(req.user.userId);
     }
 
-    @Post('webhook/:provider')
-    ingestWebhook(
-        @Request() req: any,
-        @Param('provider') provider: string,
-        @Body() payload: Record<string, any>,
-    ) {
-        return this.incidentsService.ingestCloudWebhook(req.user.userId, provider, payload || {});
+    /** The address to give Alertmanager (or anything that can POST JSON); it carries its own signed token. */
+    @Get('webhook')
+    webhook(@Request() req: any) {
+        return { path: `/api/incidents/hooks/alertmanager/${webhookToken(req.user.userId)}` };
+    }
+
+    @Get(':id')
+    get(@Request() req: any, @Param('id') id: string) {
+        return this.incidents.get(req.user.userId, id);
+    }
+
+    @Post(':id/resolve')
+    resolve(@Request() req: any, @Param('id') id: string, @Body() body: { resolution?: string }) {
+        return this.incidents.resolve(req.user.userId, id, body?.resolution);
+    }
+
+    @Post(':id/remediate')
+    remediate(@Request() req: any, @Param('id') id: string) {
+        return this.incidents.remediate(req.user.userId, id);
+    }
+}
+
+/** Alert senders post here without a login; the token in the path names and authenticates the account. */
+@Controller('incidents/hooks')
+export class IncidentHooksController {
+    constructor(private readonly incidents: IncidentsService) {}
+
+    @Post(':provider/:token')
+    @HttpCode(202)
+    async receive(@Param('provider') provider: string, @Param('token') token: string, @Body() payload: Record<string, any>) {
+        const userId = userFromWebhookToken(token);
+        if (!userId || !(await this.incidents.userExists(userId))) throw new NotFoundException();
+        return this.incidents.ingestWebhook(userId, provider, payload ?? {});
     }
 }

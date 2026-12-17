@@ -1,116 +1,94 @@
 import * as http from 'http';
-import { nodeHttpFetch, LocalDockerRuntime, RemoteRunnerRuntime, createContainerRuntime, ExecFn, MAX_CPUS, MAX_MEMORY_MB } from './container-runtime';
+import { createContainerRuntime, NoRuntime, NO_RUNNER, nodeHttpFetch, RemoteRunnerRuntime } from './container-runtime';
 
-const NAME = 'orbitron-live-dep1';
+type Call = { url: string; method: string; headers: Record<string, string>; body?: any };
 
-describe('LocalDockerRuntime', () => {
-    const recorder = (stdout = '') => {
-        const calls: string[][] = [];
-        const exec: ExecFn = async (_f, args) => { calls.push(args); return { stdout, stderr: '' }; };
-        return { exec, calls };
+function fakeFetch(reply: (c: Call) => { status?: number; body: unknown }) {
+    const calls: Call[] = [];
+    const fn = async (url: string, init: any) => {
+        const c: Call = { url, method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : undefined };
+        calls.push(c);
+        const r = reply(c);
+        const status = r.status ?? 200;
+        return { ok: status >= 200 && status < 300, status, json: async () => r.body };
     };
+    return { fn, calls };
+}
 
-    it('starts a fixed image on the requested port with argv only', async () => {
-        const { exec, calls } = recorder();
-        await new LocalDockerRuntime(exec).start({ name: NAME, port: 4510, html: '<h1>x</h1>' });
-        expect(calls.map((c) => c[0])).toEqual(['rm', 'run', 'cp']);
-        expect(calls[1]).toEqual(['run', '-d', '--name', NAME, '-p', '4510:80', 'nginx:alpine']);
+describe('createContainerRuntime', () => {
+    it('uses the runner when RUNNER_URL is set and refuses to run without its token', () => {
+        expect(createContainerRuntime({ RUNNER_URL: 'http://runner:4600', RUNNER_TOKEN: 'x'.repeat(20) }).kind).toBe('runner');
+        expect(() => createContainerRuntime({ RUNNER_URL: 'http://runner:4600' })).toThrow(/RUNNER_TOKEN/);
     });
 
-    it('rejects bad names, ports and limits before running anything', async () => {
-        const { exec, calls } = recorder();
-        const rt = new LocalDockerRuntime(exec);
-        await expect(rt.start({ name: 'evil; rm -rf /', port: 4510, html: '' })).rejects.toThrow('Invalid container name');
-        await expect(rt.start({ name: NAME, port: 80, html: '' })).rejects.toThrow('Port');
-        await expect(rt.update(NAME, { memoryMb: MAX_MEMORY_MB + 1 })).rejects.toThrow('memoryMb');
-        await expect(rt.update(NAME, { cpus: MAX_CPUS + 1 })).rejects.toThrow('cpus');
-        await expect(rt.remove('other-container')).rejects.toThrow('Invalid container name');
-        expect(calls).toEqual([]);
-    });
-
-    it('parses inspect output and returns null when the container is missing', async () => {
-        const ok = recorder('abc123|true|2026-01-01T00:00:00Z|running|268435456|500000000\n');
-        expect(await new LocalDockerRuntime(ok.exec).inspect(NAME)).toEqual({
-            id: 'abc123', running: true, startedAt: '2026-01-01T00:00:00Z', status: 'running', memBytes: 268435456, nanoCpus: 500000000,
-        });
-        const missing: ExecFn = async () => { throw new Error('No such object'); };
-        expect(await new LocalDockerRuntime(missing).inspect(NAME)).toBeNull();
+    it('without a runner, reads are empty and actions explain what is missing', async () => {
+        const rt = createContainerRuntime({});
+        expect(rt).toBeInstanceOf(NoRuntime);
+        expect(await rt.inspect('orbitron-live-a')).toBeNull();
+        expect(await rt.logs('orbitron-live-a')).toEqual([]);
+        await expect(rt.restart('orbitron-live-a')).rejects.toThrow(NO_RUNNER);
+        await expect(rt.release({} as any)).rejects.toThrow(/RUNNER_URL/);
     });
 });
 
 describe('RemoteRunnerRuntime', () => {
-    const fake = (responder: (url: string, init: any) => { status: number; body: any }) => {
-        const requests: Array<{ url: string; init: any }> = [];
-        const fetchFn = async (url: string, init: any) => {
-            requests.push({ url, init });
-            const r = responder(url, init);
-            return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body };
-        };
-        return { fetchFn, requests };
-    };
+    const rel = { name: 'orbitron-live-dep1', host: 'github' as const, repo: 'acme/api', ref: 'abc', tag: 'abc', port: 4510, containerPort: 3000 };
 
-    it('requires a token and sends it as a bearer header', async () => {
-        expect(() => new RemoteRunnerRuntime('http://runner:4600', '')).toThrow('RUNNER_TOKEN');
-        const { fetchFn, requests } = fake(() => ({ status: 200, body: {} }));
-        await new RemoteRunnerRuntime('http://runner:4600/', 'secret-token-123456', fetchFn as any).restart(NAME);
-        expect(requests[0].url).toBe('http://runner:4600/v1/restart');
-        expect(requests[0].init.headers.authorization).toBe('Bearer secret-token-123456');
-        expect(JSON.parse(requests[0].init.body)).toEqual({ name: NAME });
+    it('sends the bearer token and the release request, and maps the answer', async () => {
+        const f = fakeFetch(() => ({
+            body: { ok: true, stage: 'run', image: 'orbitron-app-dep1:abc', dockerfile: 'generated', buildSeconds: 41, log: 'done' },
+        }));
+        const rt = new RemoteRunnerRuntime('http://runner:4600/', 'token-0123456789abcdef', f.fn as any);
+        const r = await rt.release(rel);
+        expect(r).toEqual({ ok: true, stage: 'run', image: 'orbitron-app-dep1:abc', dockerfile: 'generated', buildSeconds: 41, log: 'done', timedOut: false });
+        expect(f.calls[0]).toMatchObject({ url: 'http://runner:4600/v1/release', method: 'POST', body: rel });
+        expect(f.calls[0].headers.authorization).toBe('Bearer token-0123456789abcdef');
     });
 
-    it('maps 404 to null on inspect and surfaces runner errors on mutations', async () => {
-        const rt404 = new RemoteRunnerRuntime('http://r', 'tok-tok-tok-tok-1', fake(() => ({ status: 404, body: { error: 'not found' } })).fetchFn as any);
-        expect(await rt404.inspect(NAME)).toBeNull();
-        expect(await rt404.logs(NAME)).toEqual([]);
-        const rt500 = new RemoteRunnerRuntime('http://r', 'tok-tok-tok-tok-1', fake(() => ({ status: 500, body: { error: 'docker exploded' } })).fetchFn as any);
-        await expect(rt500.restart(NAME)).rejects.toThrow('docker exploded');
+    it('validates names and ports before calling the runner', async () => {
+        const f = fakeFetch(() => ({ body: {} }));
+        const rt = new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', f.fn as any);
+        await expect(rt.release({ ...rel, name: 'nginx' })).rejects.toThrow(/name/);
+        await expect(rt.run({ name: 'orbitron-live-a', image: 'x', port: 80, containerPort: 80 })).rejects.toThrow(/Port/);
+        await expect(rt.update('orbitron-live-a', { memoryMb: 99999 })).rejects.toThrow(/memoryMb/);
+        expect(f.calls).toHaveLength(0);
     });
 
-    it('validates locally so the runner is never sent an invalid request', async () => {
-        const { fetchFn, requests } = fake(() => ({ status: 200, body: {} }));
-        const rt = new RemoteRunnerRuntime('http://r', 'tok-tok-tok-tok-1', fetchFn as any);
-        await expect(rt.update(NAME, { cpus: 99 })).rejects.toThrow('cpus');
-        await expect(rt.restart('../../etc')).rejects.toThrow('Invalid container name');
-        expect(requests).toEqual([]);
+    it('turns runner errors into messages and a 404 inspect into null', async () => {
+        const f = fakeFetch((c) =>
+            c.url.includes('inspect') ? { status: 404, body: { error: 'not found' } } : { status: 409, body: { error: 'a release is already running' } },
+        );
+        const rt = new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', f.fn as any);
+        expect(await rt.inspect('orbitron-live-a')).toBeNull();
+        await expect(rt.restart('orbitron-live-a')).rejects.toThrow(/409.*already running/);
     });
-});
 
-describe('createContainerRuntime', () => {
-    it('uses the runner when RUNNER_URL is set, the local docker CLI otherwise', () => {
-        expect(createContainerRuntime({ RUNNER_URL: 'http://runner:4600', RUNNER_TOKEN: 'abcdefabcdefabcdef' } as any).kind).toBe('remote-runner');
-        expect(createContainerRuntime({} as any).kind).toBe('local-docker');
-        expect(() => createContainerRuntime({ RUNNER_URL: 'http://runner:4600' } as any)).toThrow('RUNNER_TOKEN');
+    it('a probe that cannot reach the runner is reported as unreachable, not thrown', async () => {
+        const rt = new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', async () => {
+            throw new Error('ECONNREFUSED');
+        });
+        expect(await rt.probe(4510)).toMatchObject({ reachable: false, status: null });
+    });
+
+    it('scan and provision report an unavailable runner instead of throwing', async () => {
+        const rt = new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', async () => {
+            throw new Error('ECONNREFUSED');
+        });
+        expect(await rt.scan('checkov', [{ name: 'main.tf', content: '' }])).toMatchObject({ available: false });
+        expect(await rt.provision('plan', { deployId: 'x', files: [] })).toMatchObject({ available: false });
     });
 });
 
 describe('nodeHttpFetch', () => {
-    const serve = (handler: http.RequestListener) => new Promise<{ url: string; close: () => void }>((resolve) => {
-        const server = http.createServer(handler);
-        server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as any).port}`, close: () => { server.closeAllConnections(); server.close(); } }));
-    });
-
-    it('sends method, headers and body, and parses JSON responses incl. non-2xx', async () => {
-        const seen: any[] = [];
-        const s = await serve((req, res) => {
-            let body = ''; req.on('data', (c) => (body += c));
-            req.on('end', () => { seen.push({ m: req.method, a: req.headers.authorization, body }); res.writeHead(req.url === '/bad' ? 400 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: req.url !== '/bad' })); });
+    it('talks JSON over plain http', async () => {
+        const server = http.createServer((req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ method: req.method, auth: req.headers.authorization }));
         });
-        const ok = await nodeHttpFetch(`${s.url}/x`, { method: 'POST', headers: { authorization: 'Bearer t' }, body: '{"a":1}' });
-        expect(ok.status).toBe(200);
-        expect(await ok.json()).toEqual({ ok: true });
-        expect(seen[0]).toEqual({ m: 'POST', a: 'Bearer t', body: '{"a":1}' });
-        const bad = await nodeHttpFetch(`${s.url}/bad`, { method: 'GET', headers: {} });
-        expect(bad.ok).toBe(false);
-        expect(bad.status).toBe(400);
-        s.close();
-    });
-
-    it('honours the abort signal (the caller sets the time limit, not the HTTP client)', async () => {
-        const s = await serve(() => { /* never answers */ });
-        const ctrl = new AbortController();
-        const p = nodeHttpFetch(`${s.url}/slow`, { method: 'GET', headers: {}, signal: ctrl.signal });
-        setTimeout(() => ctrl.abort(), 100);
-        await expect(p).rejects.toMatchObject({ name: 'AbortError' });
-        s.close();
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+        const port = (server.address() as any).port;
+        const res = await nodeHttpFetch(`http://127.0.0.1:${port}/x`, { method: 'GET', headers: { authorization: 'Bearer t' } });
+        expect(await res.json()).toEqual({ method: 'GET', auth: 'Bearer t' });
+        server.close();
     });
 });

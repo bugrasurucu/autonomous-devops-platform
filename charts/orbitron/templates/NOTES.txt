@@ -1,0 +1,21 @@
+Orbitron {{ .Chart.AppVersion }} is installed as {{ include "orbitron.fullname" . }} in {{ .Release.Namespace }}.
+
+The API reads DATABASE_URL, JWT_SECRET and ENCRYPTION_KEY from the Secret "{{ .Values.existingSecret }}" and applies
+database migrations before it starts.
+{{- if .Values.ingress.enabled }}
+
+Open https://{{ .Values.ingress.host }}
+
+The ingress routes all of /api, including /api/metrics. Add METRICS_TOKEN to the Secret so that only a scraper
+with that bearer token can read the metrics.
+{{- else }}
+
+No ingress was created. To try it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "orbitron.fullname" . }}-web {{ .Values.web.port }}
+The web console forwards /api to the API only when built with a matching BACKEND_URL; use the ingress (or a proxy
+that routes /api and /socket.io to svc/{{ include "orbitron.fullname" . }}-api) for real use.
+{{- end }}
+{{- if not .Values.api.env.RUNNER_URL }}
+
+No runner is configured (api.env.RUNNER_URL): builds, releases and scans are reported as NOT RUN.
+{{- end }}

@@ -1,374 +1,150 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
-import { Icon } from '@/components/Icon';
-import { api } from '@/lib/api';
-import { useToast } from '@/components/Toast';
 import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { Icon } from '@/components/Icon';
+import { DeployStamp, Empty, ErrorNote, Loading, PageHead, Panel, ReleaseStamp, useData } from '@/components/ui';
+import { api } from '@/lib/api';
+import { ago, duration, providerName, repoLabel, usd } from '@/lib/format';
+import { useLiveEvent } from '@/lib/live';
+import type { DeploymentSummary } from '@/lib/types';
 
-const STATUS_COLORS: Record<string, string> = {
-    running: '#d4a24a',
-    success: '#68b88a',
-    completed: '#68b88a',
-    failed: '#e06c5e',
-    blocked: '#d9a441',
-    cancelled: '#a2a9b1',
-    pending: '#8fa3b8',
-};
+const FILTERS: Array<{ id: string; label: string; test: (d: DeploymentSummary) => boolean }> = [
+    { id: 'all', label: 'All', test: () => true },
+    { id: 'approval', label: 'Waiting for approval', test: (d) => d.status === 'awaiting_approval' },
+    { id: 'running', label: 'Running', test: (d) => d.status === 'running' || d.status === 'pending' },
+    { id: 'live', label: 'Answering', test: (d) => d.release?.status === 'healthy' },
+    { id: 'failed', label: 'Failed or down', test: (d) => d.status === 'failed' || d.release?.status === 'unhealthy' },
+];
 
-const STATUS_BG: Record<string, string> = {
-    running: 'rgba(212, 162, 74,0.08)',
-    success: 'rgba(104, 184, 138,0.08)',
-    completed: 'rgba(104, 184, 138,0.08)',
-    failed: 'rgba(224, 108, 94,0.08)',
-    blocked: 'rgba(217, 164, 65,0.08)',
-    cancelled: 'rgba(162, 169, 177,0.08)',
-    pending: 'rgba(143, 163, 184,0.08)',
+const STAGE_NAME: Record<string, string> = {
+    analyze: 'analysis',
+    generate: 'generation',
+    verify: 'scans',
+    cost: 'cost check',
+    approval: 'approval',
+    provision: 'provisioning',
+    release: 'release',
 };
 
 export default function DeploymentsPage() {
-    const [deployments, setDeployments] = useState<any[]>([]);
-    const [usage, setUsage] = useState<any>(null);
-    const [loading, setLoading] = useState(true);
-    const [stoppingId, setStoppingId] = useState<string | null>(null);
-    const [deletingId, setDeletingId] = useState<string | null>(null);
-    
-    const { success, error: toastError, info } = useToast();
+    const list = useData(() => api.deployments.list(200));
+    const [filter, setFilter] = useState('all');
+    const [query, setQuery] = useState('');
 
-    const loadData = useCallback(async () => {
-        try {
-            const [deploys, usageData] = await Promise.all([
-                api.getDeployments(50).catch(() => null),
-                api.getUsage().catch(() => null),
-            ]);
-            if (Array.isArray(deploys)) setDeployments(deploys);
-            if (usageData) setUsage(usageData);
-        } catch (e: any) {
-            console.error('Failed to load deployments page data:', e);
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+    useLiveEvent('DEPLOYMENT_UPDATED', () => list.reload());
 
-    useEffect(() => {
-        loadData();
-        const interval = setInterval(loadData, 5000);
-        return () => clearInterval(interval);
-    }, [loadData]);
-
-    const handleStop = async (id: string) => {
-        if (!confirm('Are you sure you want to stop this active deployment?')) return;
-        setStoppingId(id);
-        info('Stopping deployment...', 'Request sent to DevOps agent.');
-        try {
-            await api.stopDeployment(id);
-            success('Stopped', 'Deployment has been cancelled successfully.');
-            await loadData();
-        } catch (e: any) {
-            toastError('Failed to stop', e.message);
-        } finally {
-            setStoppingId(null);
-        }
-    };
-
-    const handleDelete = async (id: string) => {
-        if (!confirm('Are you sure you want to permanently delete this deployment from history?')) return;
-        setDeletingId(id);
-        try {
-            await api.deleteDeployment(id);
-            success('Deleted', 'Deployment record removed.');
-            await loadData();
-        } catch (e: any) {
-            toastError('Failed to delete', e.message);
-        } finally {
-            setDeletingId(null);
-        }
-    };
-
-    const handleRedeploy = async (id: string) => {
-        try {
-            const res = await api.redeployDeployment(id) as any;
-            success('Redeploy Started', `New deployment ${res.deployId} triggered.`);
-            await loadData();
-        } catch (e: any) {
-            toastError('Redeploy Failed', e.message);
-        }
-    };
-
-    const handlePromote = async (id: string, currentEnv: string) => {
-        const nextEnv = currentEnv === 'development' ? 'staging' : 'production';
-        try {
-            const res = await api.promoteDeployment(id, nextEnv) as any;
-            success('Promoted!', `Promoted to ${nextEnv} (${res.deployId}).`);
-            await loadData();
-        } catch (e: any) {
-            toastError('Promote Failed', e.message);
-        }
-    };
-
-    const handleRollback = async (id: string) => {
-        try {
-            const res = await api.rollbackDeployment(id) as any;
-            success('Rollback Triggered', `Restoring stable revision (${res.deployId}).`);
-            await loadData();
-        } catch (e: any) {
-            toastError('Rollback Failed', e.message);
-        }
-    };
-
-    const unlimited = usage?.deployLimit === -1;
-
-    if (loading && deployments.length === 0) {
-        return (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '200px' }}>
-                <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}><Icon name="clock" /> Orchestrating Deployments Overview...</span>
-            </div>
-        );
-    }
+    const rows = useMemo(() => {
+        const f = FILTERS.find((x) => x.id === filter) ?? FILTERS[0];
+        const q = query.trim().toLowerCase();
+        return (list.data ?? []).filter((d) => f.test(d) && (!q || `${d.projectName} ${d.githubRepo} ${d.deployId}`.toLowerCase().includes(q)));
+    }, [list.data, filter, query]);
 
     return (
-        <div>
-            {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-                <div>
-                    <h1 style={{ fontSize: 22, fontWeight: 700 }}><span className="gradient-text">Deployments</span> <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>Orchestrator</span></h1>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
-                        Monitor, stop, and clean up autonomous deployment lifecycles.
-                    </p>
+        <>
+            <PageHead
+                title="Deployments"
+                lead="Every run of the pipeline, with where it stopped and whether the release is answering."
+                actions={
+                    <Link href="/dashboard/deployments/new" className="btn-primary">
+                        <Icon name="rocket" /> New deployment
+                    </Link>
+                }
+            />
+
+            <div className="row" style={{ marginBottom: 14, justifyContent: 'space-between' }}>
+                <div className="row" role="group" aria-label="Filter deployments">
+                    {FILTERS.map((f) => {
+                        const n = (list.data ?? []).filter(f.test).length;
+                        return (
+                            <button key={f.id} className="btn-ghost btn-sm" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)} style={filter === f.id ? { borderColor: 'var(--accent)', color: 'var(--text-primary)' } : undefined}>
+                                {f.label}
+                                <span className="mono muted">{n}</span>
+                            </button>
+                        );
+                    })}
                 </div>
+                <input className="input-field" style={{ maxWidth: 260 }} placeholder="Filter by name, repo or id" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter by name, repository or id" />
             </div>
 
-            {/* Monthly deployment allowance */}
-            {usage && (
-                <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 24, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-                    <div>
-                        <div style={{ fontSize: 14, fontWeight: 600 }}>Deployments this month</div>
-                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-                            {unlimited ? 'Your plan has no deployment cap.' : `${Math.max(usage.deployLimit - usage.deploysThisMonth, 0)} left on your plan.`}
-                        </div>
+            <Panel flush>
+                {list.loading && <Loading />}
+                {list.error && (
+                    <div className="panel-body">
+                        <ErrorNote error={list.error} retry={list.reload} />
                     </div>
-                    <div className="mono" style={{ fontSize: 20, fontWeight: 600 }}>
-                        {unlimited ? `${usage.deploysThisMonth}` : `${usage.deploysThisMonth} / ${usage.deployLimit}`}
-                    </div>
-                </div>
-            )}
-
-            {/* List */}
-            <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-                {deployments.length === 0 ? (
-                    <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                        <span style={{ fontSize: 28, display: 'block', marginBottom: 12 }}><Icon name="rocket" /></span>
-                        <div style={{ fontSize: 14, fontWeight: 600 }}>No Deployments Yet</div>
-                        <div style={{ fontSize: 12, marginTop: 4 }}>Trigger your first autonomous deployment from the Dashboard!</div>
-                    </div>
-                ) : (
-                    <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
+                )}
+                {list.data?.length === 0 && (
+                    <Empty
+                        title="No deployments yet"
+                        action={
+                            <Link href="/dashboard/deployments/new" className="btn-primary">
+                                Deploy a repository
+                            </Link>
+                        }
+                    >
+                        Give Orbitron a public repository on GitHub, GitLab or Bitbucket, or connect GitHub for your private ones.
+                    </Empty>
+                )}
+                {!!list.data?.length && rows.length === 0 && <p className="panel-body small muted">Nothing matches this filter.</p>}
+                {rows.length > 0 && (
+                    <div className="table-wrap">
+                        <table className="table">
                             <thead>
-                                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)', background: 'rgba(255,255,255,0.02)' }}>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Deployment ID</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Project Name</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Source</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Env / Region</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Agent Stages</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)' }}>Status</th>
-                                    <th style={{ padding: '16px 20px', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Actions</th>
+                                <tr>
+                                    <th>Project</th>
+                                    <th>Pipeline</th>
+                                    <th>Release</th>
+                                    <th>Target</th>
+                                    <th className="right">Cost a month</th>
+                                    <th className="right">Took</th>
+                                    <th className="right">Started</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {deployments.map((dep: any) => {
-                                    let parsedStages: any[] = [];
-                                    try {
-                                        parsedStages = typeof dep.stages === 'string' ? JSON.parse(dep.stages) : dep.stages;
-                                    } catch (e) {
-                                        parsedStages = [];
-                                    }
-
-                                    return (
-                                        <tr key={dep.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)', transition: 'background 0.2s' }} className="table-row-hover">
-                                            <td style={{ padding: '16px 20px', fontWeight: 700, fontFamily: 'JetBrains Mono, monospace', color: '#d4a24a' }}>
-                                                {dep.deployId}
-                                            </td>
-                                            <td style={{ padding: '16px 20px', fontWeight: 600 }}>
-                                                {dep.projectName}
-                                            </td>
-                                            <td style={{ padding: '16px 20px' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                    <span style={{ fontSize: 14 }}>{dep.githubBranch === 'upload' ? <Icon name="folder" /> : <Icon name="branch" />}</span>
-                                                    <span style={{ 
-                                                        color: 'var(--text-secondary)', 
-                                                        fontSize: 12, 
-                                                        maxWidth: 160, 
-                                                        overflow: 'hidden', 
-                                                        textOverflow: 'ellipsis', 
-                                                        whiteSpace: 'nowrap' 
-                                                    }}>
-                                                        {dep.githubRepo || 'Uploaded Archive'}
-                                                    </span>
+                                {rows.map((d) => (
+                                    <tr key={d.deployId}>
+                                        <td style={{ minWidth: 220 }}>
+                                            <Link className="cell-link" href={`/dashboard/deployments/${d.deployId}`}>
+                                                {d.projectName}
+                                            </Link>
+                                            <div className="mono muted" style={{ fontSize: 12 }}>
+                                                {repoLabel(d.githubRepo)}
+                                                {d.commit ? ` @ ${d.commit.slice(0, 7)}` : d.githubBranch ? ` @ ${d.githubBranch}` : ''}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <DeployStamp status={d.status} />
+                                            {d.status === 'failed' && d.stage && <div className="small muted" style={{ marginTop: 4 }}>at {STAGE_NAME[d.stage] ?? d.stage}</div>}
+                                        </td>
+                                        <td>
+                                            <ReleaseStamp status={d.release?.status} />
+                                            {d.release?.url && d.release.status === 'healthy' && (
+                                                <div style={{ marginTop: 4 }}>
+                                                    <a href={d.release.url} target="_blank" rel="noreferrer" className="small mono">
+                                                        open
+                                                    </a>
                                                 </div>
-                                            </td>
-                                            <td style={{ padding: '16px 20px' }}>
-                                                <div style={{ fontSize: 12, fontWeight: 600 }}>{dep.environment}</div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{dep.region}</div>
-                                            </td>
-                                            <td style={{ padding: '16px 20px' }}>
-                                                <div style={{ display: 'flex', gap: 4 }}>
-                                                    {parsedStages.map((stage: any, sIdx: number) => (
-                                                        <div 
-                                                            key={sIdx}
-                                                            title={`${stage.label}: ${stage.status}`}
-                                                            style={{
-                                                                width: 8, height: 8, borderRadius: '50%',
-                                                                background: STATUS_COLORS[stage.status] || '#a2a9b1',
-                                                                boxShadow: stage.status === 'running' ? `0 0 8px ${STATUS_COLORS.running}` : 'none',
-                                                            }}
-                                                        />
-                                                    ))}
-                                                </div>
-                                                <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 4 }}>
-                                                    {parsedStages.filter(s => s.status === 'success' || s.status === 'completed').length} / {parsedStages.length} Stages Passed
-                                                </div>
-                                            </td>
-                                            <td style={{ padding: '16px 20px' }}>
-                                                <span style={{
-                                                    padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
-                                                    color: STATUS_COLORS[dep.status] || '#a2a9b1',
-                                                    background: STATUS_BG[dep.status] || 'rgba(162, 169, 177,0.08)',
-                                                    border: `1px solid ${STATUS_COLORS[dep.status]}20`,
-                                                    textTransform: 'capitalize',
-                                                    display: 'inline-flex', alignItems: 'center', gap: 6
-                                                }}>
-                                                    {dep.status === 'running' && (
-                                                        <span style={{
-                                                            width: 6, height: 6, borderRadius: '50%', background: '#d4a24a',
-                                                            animation: 'pulse 1.5s infinite'
-                                                        }} />
-                                                    )}
-                                                    {dep.status}
-                                                </span>
-                                            </td>
-                                            <td style={{ padding: '16px 20px', textAlign: 'right' }}>
-                                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
-                                                    <Link 
-                                                        href={`/dashboard/preview/${dep.id}`}
-                                                        style={{
-                                                            padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                            background: 'rgba(104, 184, 138,0.15)',
-                                                            border: '1px solid rgba(104, 184, 138,0.3)',
-                                                            color: '#68b88a',
-                                                            textDecoration: 'none', cursor: 'pointer', transition: 'background 0.2s',
-                                                            display: 'inline-flex', alignItems: 'center'
-                                                        }}
-                                                    >
-                                                        <Icon name="globe" /> Live Preview
-                                                    </Link>
-                                                    <Link 
-                                                        href={`/dashboard/preview/${dep.id}?tab=artifacts`}
-                                                        style={{
-                                                            padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                            background: 'rgba(217, 164, 65,0.15)',
-                                                            border: '1px solid rgba(217, 164, 65,0.35)',
-                                                            color: '#d9a441',
-                                                            textDecoration: 'none', cursor: 'pointer', transition: 'background 0.2s',
-                                                            display: 'inline-flex', alignItems: 'center'
-                                                        }}
-                                                    >
-                                                        <Icon name="package" /> IaC & Plan Diff
-                                                    </Link>
-                                                    {dep.status === 'success' && dep.environment !== 'production' && (
-                                                        <button
-                                                            onClick={() => handlePromote(dep.id, dep.environment)}
-                                                            style={{
-                                                                padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                                background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
-                                                                color: '#d9a441', cursor: 'pointer',
-                                                            }}
-                                                            title="Promote to next environment"
-                                                        >
-                                                            <Icon name="up" /> Promote
-                                                        </button>
-                                                    )}
-                                                    {(dep.status === 'failed' || dep.status === 'cancelled') && (
-                                                        <button
-                                                            onClick={() => handleRollback(dep.id)}
-                                                            style={{
-                                                                padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                                                background: 'rgba(217, 164, 65,0.12)', border: '1px solid rgba(217, 164, 65,0.3)',
-                                                                color: '#d9a441', cursor: 'pointer',
-                                                            }}
-                                                            title="Rollback to last stable release"
-                                                        >
-                                                             Rollback
-                                                        </button>
-                                                    )}
-                                                    {dep.status !== 'running' && (
-                                                        <button
-                                                            onClick={() => handleRedeploy(dep.id)}
-                                                            style={{
-                                                                padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                                background: 'rgba(212, 162, 74,0.1)', border: '1px solid rgba(212, 162, 74,0.25)',
-                                                                color: '#d4a24a', cursor: 'pointer',
-                                                            }}
-                                                            title="Trigger fresh deployment"
-                                                        >
-                                                            ↻ Redeploy
-                                                        </button>
-                                                    )}
-                                                    {dep.status === 'running' ? (
-                                                        <button 
-                                                            onClick={() => handleStop(dep.id)}
-                                                            disabled={stoppingId === dep.id}
-                                                            style={{
-                                                                padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                                background: 'rgba(224, 108, 94,0.1)', border: '1px solid rgba(224, 108, 94,0.2)',
-                                                                color: '#e06c5e', cursor: 'pointer', transition: 'background 0.2s'
-                                                            }}
-                                                            className="btn-danger-hover"
-                                                        >
-                                                            {stoppingId === dep.id ? 'Stop' : 'Stop'}
-                                                        </button>
-                                                    ) : (
-                                                        <button 
-                                                            onClick={() => handleDelete(dep.id)}
-                                                            disabled={deletingId === dep.id}
-                                                            style={{
-                                                                padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                                background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
-                                                                color: 'var(--text-secondary)', cursor: 'pointer', transition: 'background 0.2s'
-                                                            }}
-                                                            className="btn-secondary-hover"
-                                                        >
-                                                            {deletingId === dep.id ? <Icon name="clock" /> : <Icon name="trash" />}
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
+                                            )}
+                                        </td>
+                                        <td className="small secondary" style={{ whiteSpace: 'nowrap' }}>
+                                            {providerName[d.provider]}
+                                            <div className="muted">
+                                                {d.environment}, {d.region}
+                                            </div>
+                                        </td>
+                                        <td className="right num small">{d.cost ? usd(d.cost) : <span className="muted">not priced</span>}</td>
+                                        <td className="right num small muted">{d.duration ? duration(d.duration) : ''}</td>
+                                        <td className="right small muted" style={{ whiteSpace: 'nowrap' }}>
+                                            {ago(d.createdAt)}
+                                        </td>
+                                    </tr>
+                                ))}
                             </tbody>
                         </table>
                     </div>
                 )}
-            </div>
-            
-            <style jsx global>{`
-                .table-row-hover:hover {
-                    background: rgba(255,255,255,0.02) !important;
-                }
-                .btn-danger-hover:hover {
-                    background: rgba(224, 108, 94,0.2) !important;
-                }
-                .btn-secondary-hover:hover {
-                    background: rgba(255,255,255,0.08) !important;
-                    color: var(--text-primary) !important;
-                }
-                @keyframes pulse {
-                    0% { transform: scale(0.95); opacity: 0.5; }
-                    50% { transform: scale(1.1); opacity: 1; }
-                    100% { transform: scale(0.95); opacity: 0.5; }
-                }
-            `}</style>
-        </div>
+            </Panel>
+        </>
     );
 }

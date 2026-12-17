@@ -3,9 +3,11 @@
  * End-to-end check of a RUNNING runner against real Docker and the real scanner image.
  *   docker build -t orbitron-scanner:latest scanner && docker build -t orbitron-runner runner
  *   docker run -d -p 127.0.0.1:4600:4600 -e RUNNER_TOKEN=$T -e MIRROR_PROVIDERS='hashicorp/random=~> 3.0' -e MIRROR_VOLUME=orbitron-tf-mirror-e2e -e MIRROR_AUTO=off \
+ *     -e RUNNER_RELEASE=on -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
  *     -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner
  *   RUNNER_TOKEN=$T MIRROR_VOLUME=orbitron-tf-mirror-e2e node runner/e2e.js
- * Exits non-zero on the first failed expectation. Needs no cloud account and no LocalStack.
+ * Exits non-zero on the first failed expectation. Needs no cloud account and no LocalStack; the release step downloads
+ * this public repository from GitHub (E2E_REPO, E2E_REF).
  */
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
@@ -69,8 +71,14 @@ const step = async (name, fn) => {
     await step('invalid requests are rejected before any container starts', async () => {
         assert.strictEqual((await scan('sh', [{ name: 'a.tf', content: 'x' }])).status, 400);
         assert.strictEqual((await scan('checkov', [{ name: '../escape.tf', content: 'x' }])).status, 400);
-        assert.strictEqual((await call('POST', '/v1/start', { name: 'nginx', port: 4590, html: '' })).status, 400);
-        assert.strictEqual((await call('POST', '/v1/start', { name: 'orbitron-live-ci', port: 22, html: '' })).status, 400);
+        const rel = { name: 'orbitron-live-ci', host: 'github', repo: 'acme/app', ref: 'main', tag: 'v1', port: 4590, containerPort: 3000 };
+        assert.strictEqual((await call('POST', '/v1/release', { ...rel, name: 'nginx' })).status, 400);
+        assert.strictEqual((await call('POST', '/v1/release', { ...rel, port: 22 })).status, 400);
+        assert.strictEqual((await call('POST', '/v1/release', { ...rel, host: 'evil.example' })).status, 400);
+        assert.strictEqual((await call('POST', '/v1/release', { ...rel, repo: '../../etc' })).status, 400);
+        assert.strictEqual((await call('POST', '/v1/run', { name: 'orbitron-live-ci', image: 'nginx:latest', port: 4590, containerPort: 80 })).status, 400);
+        assert.strictEqual((await call('POST', '/v1/run', { name: 'orbitron-live-ci', image: 'orbitron-app-other:v1', port: 4590, containerPort: 80 })).status, 400);
+        assert.strictEqual((await call('GET', '/v1/probe?port=22')).status, 400);
         // 403 when provisioning is off on this runner, 400 (approval required) when it is on: never 200
         const p = await call('POST', '/v1/provision', { action: 'apply', deployId: 'X', files: [{ name: 'a.tf', content: 'x' }] });
         assert.ok(p.status === 403 || p.status === 400, `apply without approval returned ${p.status}`);
@@ -103,27 +111,62 @@ const step = async (name, fn) => {
         }
     });
 
-    const name = `orbitron-live-ci${Date.now().toString(36)}`;
-    await step('live container: start, serve, inspect, raise limits, remove', async () => {
+    // A release downloads a real repository from GitHub (this one, E2E_REPO@E2E_REF), builds it with the supplied
+    // Dockerfile (the repository root has none), runs it, and the runner probes it over HTTP.
+    const id = `ci${Date.now().toString(36)}`;
+    const name = `orbitron-live-${id}`;
+    const PORT = 4590;
+    const app = (body, status) =>
+        ['FROM node:24-alpine', 'WORKDIR /app',
+            `RUN printf '%s' "require('http').createServer((q,s)=>{s.statusCode=${status};s.end('${body}')}).listen(process.env.PORT)" > server.js`,
+            'USER node', 'CMD ["node", "server.js"]'].join('\n');
+    const release = (tag, dockerfile) => call('POST', '/v1/release', {
+        name, host: 'github', repo: process.env.E2E_REPO || 'bugrasurucu/autonomous-devops-platform', ref: process.env.E2E_REF || 'main',
+        tag, port: PORT, containerPort: 3000, dockerfile, token: process.env.E2E_GITHUB_TOKEN || undefined,
+    });
+    const probeUntil = async (want) => {
+        let last;
+        for (let i = 0; i < 20; i++) {
+            last = (await call('GET', `/v1/probe?port=${PORT}`)).body;
+            if (want(last)) return last;
+            await new Promise((r) => setTimeout(r, 1000));
+        }
+        throw new Error(`probe never matched: ${JSON.stringify(last)}`);
+    };
+    await step('release: download, build, run, probe; a bad release, then roll back; remove with images', async () => {
         try {
-            assert.strictEqual((await call('POST', '/v1/start', { name, port: 4590, html: '<h1>orbitron-ci</h1>' })).status, 200);
-            // published ports can take a moment to accept connections right after `docker run`
-            let page = '', lastErr;
-            for (let i = 0; i < 15 && !page; i++) {
-                try { page = await (await fetch('http://127.0.0.1:4590', { signal: AbortSignal.timeout(3000) })).text(); }
-                catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 1000)); }
-            }
-            if (!page) throw new Error(`live container never answered on :4590 (${lastErr?.cause?.code ?? lastErr?.message})`);
-            assert.ok(page.includes('orbitron-ci'), `unexpected page: ${page.slice(0, 80)}`);
+            const v1 = await release('v1', app('orbitron-e2e v1', 200));
+            assert.strictEqual(v1.status, 200, JSON.stringify(v1.body).slice(0, 300));
+            assert.strictEqual(v1.body.ok, true, v1.body.log);
+            assert.strictEqual(v1.body.dockerfile, 'generated');
+            assert.strictEqual(v1.body.image, `orbitron-app-${id}:v1`);
+            assert.strictEqual((await probeUntil((p) => p.status === 200)).reachable, true);
+
             const info = await call('GET', `/v1/inspect?name=${name}`);
             assert.strictEqual(info.body.running, true);
-            assert.strictEqual((await call('POST', '/v1/update', { name, memoryMb: 512, cpus: 1 })).status, 200);
+            assert.strictEqual(info.body.image, `orbitron-app-${id}:v1`);
+            assert.strictEqual((await call('POST', '/v1/update', { name, memoryMb: 768, cpus: 1 })).status, 200);
             assert.strictEqual((await call('POST', '/v1/update', { name, memoryMb: 99999 })).status, 400);
-            assert.strictEqual((await call('GET', `/v1/inspect?name=${name}`)).body.memBytes, 512 * 1048576);
+            assert.strictEqual((await call('GET', `/v1/inspect?name=${name}`)).body.memBytes, 768 * 1048576);
+
+            const v2 = await release('v2', app('broken', 500));
+            assert.strictEqual(v2.body.ok, true);
+            await probeUntil((p) => p.status === 500);
+
+            assert.strictEqual((await call('POST', '/v1/run', { name, image: `orbitron-app-${id}:v1`, port: PORT, containerPort: 3000 })).status, 200);
+            await probeUntil((p) => p.status === 200);
+
+            const failed = await release('v3', 'FROM node:24-alpine\nRUN exit 3\n');
+            assert.strictEqual(failed.body.ok, false);
+            assert.strictEqual(failed.body.stage, 'build');
+            assert.ok(failed.body.log.length > 0, 'a failed build returns its log');
+            await probeUntil((p) => p.status === 200); // the running release is untouched by a failed build
         } finally {
-            await call('POST', '/v1/remove', { name });
+            await call('POST', '/v1/remove', { name, images: true });
         }
         assert.strictEqual((await call('GET', `/v1/inspect?name=${name}`)).status, 404);
+        const images = execFileSync('docker', ['images', '-q', `orbitron-app-${id}`]).toString().trim();
+        assert.strictEqual(images, '', 'remove with images:true deletes every image of the deployment');
     });
 
     await step('no job containers are left behind', async () => {

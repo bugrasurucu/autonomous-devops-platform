@@ -1,25 +1,15 @@
-import {
-    Controller,
-    Get,
-    Put,
-    Post,
-    Delete,
-    Body,
-    Param,
-    UseGuards,
-    Request,
-} from '@nestjs/common';
+import { Controller, Get, Put, Post, Delete, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { SettingsService } from './settings.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('settings')
 @UseGuards(JwtAuthGuard)
 export class SettingsController {
-    constructor(private settingsService: SettingsService) { }
+    constructor(private settingsService: SettingsService) {}
 
     @Get('models')
-    getModels(@Request() req: any) {
-        return this.settingsService.getModels(req.user.plan);
+    getModels() {
+        return this.settingsService.getModels();
     }
 
     @Get('agent-models')
@@ -28,11 +18,7 @@ export class SettingsController {
     }
 
     @Put('agent-models/:agentId')
-    updateAgentModel(
-        @Request() req: any,
-        @Param('agentId') agentId: string,
-        @Body() body: { model?: string; temperature?: number; maxTokens?: number; customPrompt?: string; enabled?: boolean },
-    ) {
+    updateAgentModel(@Request() req: any, @Param('agentId') agentId: string, @Body() body: { model?: string; customPrompt?: string; enabled?: boolean }) {
         return this.settingsService.updateAgentModel(req.user.userId, agentId, body);
     }
 
@@ -42,16 +28,8 @@ export class SettingsController {
     }
 
     @Post('api-keys')
-    createApiKey(
-        @Request() req: any,
-        @Body() body: { provider: string; key: string; label?: string },
-    ) {
-        return this.settingsService.createApiKey(
-            req.user.userId,
-            body.provider,
-            body.key,
-            body.label,
-        );
+    createApiKey(@Request() req: any, @Body() body: { provider: string; key: string; label?: string }) {
+        return this.settingsService.createApiKey(req.user.userId, body.provider, body.key, body.label);
     }
 
     @Delete('api-keys/:id')

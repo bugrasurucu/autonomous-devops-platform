@@ -1,24 +1,19 @@
-import { Controller, Get, Post, Param, UseGuards, Request } from '@nestjs/common';
-import { FinopsService } from './finops.service';
+import { Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { FinopsService } from './finops.service';
 
 @Controller('finops')
 @UseGuards(JwtAuthGuard)
 export class FinopsController {
-    constructor(private finopsService: FinopsService) { }
+    constructor(private readonly finops: FinopsService) {}
 
     @Get()
-    getFinOps(@Request() req: any) {
-        return this.finopsService.getFinOps(req.user.userId);
+    overview(@Request() req: any) {
+        return this.finops.overview(req.user.userId);
     }
 
-    @Get('opa-evaluate')
-    evaluateOpa(@Request() req: any) {
-        return this.finopsService.evaluateOpaPolicies(req.user.userId);
-    }
-
-    @Post('optimize/:id')
-    applyOptimization(@Request() req: any, @Param('id') id: string) {
-        return this.finopsService.applyOptimization(req.user.userId, id);
+    @Get('compare')
+    compare(@Query('environment') environment?: string, @Query('postgres') postgres?: string) {
+        return this.finops.compare(environment || 'production', postgres === 'true');
     }
 }

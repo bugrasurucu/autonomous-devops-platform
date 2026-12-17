@@ -1,32 +1,15 @@
-import {
-    Controller,
-    Post,
-    Get,
-    Put,
-    Delete,
-    Body,
-    UseGuards,
-    Request,
-    Res,
-    Query,
-} from '@nestjs/common';
+import { Controller, Post, Get, Put, Delete, Body, UseGuards, Request, Res, Query } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { LoginDto, RegisterDto } from './auth.dto';
 
 @Controller('auth')
 export class AuthController {
-    constructor(private authService: AuthService) { }
+    constructor(private authService: AuthService) {}
 
     @Post('register')
-    async register(
-        @Body() body: RegisterDto,
-    ) {
-        return this.authService.register(
-            body.email,
-            body.password,
-            body.name || 'User',
-        );
+    async register(@Body() body: RegisterDto) {
+        return this.authService.register(body.email, body.password, body.name || 'User');
     }
 
     @Post('login')
@@ -42,28 +25,19 @@ export class AuthController {
 
     @UseGuards(JwtAuthGuard)
     @Put('profile')
-    async updateProfile(
-        @Request() req: any,
-        @Body() body: { name?: string; company?: string; avatar?: string },
-    ) {
+    async updateProfile(@Request() req: any, @Body() body: { name?: string; company?: string; avatar?: string }) {
         return this.authService.updateProfile(req.user.userId, body);
     }
 
     @UseGuards(JwtAuthGuard)
     @Put('plan')
-    async upgradePlan(
-        @Request() req: any,
-        @Body() body: { plan: string },
-    ) {
+    async upgradePlan(@Request() req: any, @Body() body: { plan: string }) {
         return this.authService.upgradePlan(req.user.userId, body.plan);
     }
 
     @UseGuards(JwtAuthGuard)
     @Post('change-password')
-    async changePassword(
-        @Request() req: any,
-        @Body() body: { currentPassword?: string; newPassword: string },
-    ) {
+    async changePassword(@Request() req: any, @Body() body: { currentPassword?: string; newPassword: string }) {
         return this.authService.changePassword(req.user.userId, body.currentPassword, body.newPassword);
     }
 
@@ -77,11 +51,6 @@ export class AuthController {
     @Delete('account')
     async deleteAccount(@Request() req: any) {
         return this.authService.deleteAccount(req.user.userId);
-    }
-
-    @Get('sso-providers')
-    getSsoProviders() {
-        return this.authService.getSsoProviders();
     }
 
     @UseGuards(JwtAuthGuard)

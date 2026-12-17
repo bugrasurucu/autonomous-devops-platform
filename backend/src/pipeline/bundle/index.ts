@@ -1,0 +1,80 @@
+import type { RepoAnalysis } from '../repo-analyzer';
+import { awsFiles } from './aws';
+import { azureFiles } from './azure';
+import { BundleFile, BundleTarget, makeContext } from './common';
+import { DOCKERIGNORE, planDockerfile } from './dockerfile';
+import { gcpFiles } from './gcp';
+import { kubernetesFiles } from './kubernetes';
+import { workflowFile } from './workflow';
+
+export * from './common';
+export { planDockerfile } from './dockerfile';
+
+export interface Bundle {
+    files: BundleFile[];
+    dockerfile: { origin: 'generated' | 'repository' | 'missing'; reason?: string };
+    /** directory holding the OpenTofu files, or null for the Kubernetes target */
+    infraDir: string | null;
+    /** registry image the generated CI publishes (without tag) */
+    image: string;
+    notes: string[];
+}
+
+/**
+ * Generates the deployable bundle for one deployment: Dockerfile (only when the repository has none),
+ * .dockerignore, infrastructure code for the target, Kubernetes manifests for the Kubernetes target, and a CI workflow.
+ * The result is stored with the deployment; scans, plans, apply, the pull request and the UI all read these files.
+ */
+export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bundle {
+    const c = makeContext(analysis, target);
+    const files: BundleFile[] = [];
+    const notes: string[] = [];
+
+    const df = planDockerfile(analysis, c.port);
+    if (df.origin === 'repository') files.push({ path: 'Dockerfile', content: df.content, language: 'dockerfile', origin: 'repository' });
+    if (df.origin === 'generated') files.push({ path: 'Dockerfile', content: df.content, language: 'dockerfile', origin: 'generated' });
+    if (df.origin === 'missing') notes.push(df.reason);
+    if (!analysis.hasDockerignore && df.origin !== 'missing')
+        files.push({ path: '.dockerignore', content: DOCKERIGNORE, language: 'text', origin: 'generated' });
+
+    const image = `ghcr.io/${analysis.repo.toLowerCase()}`;
+    switch (target.provider) {
+        case 'aws':
+            files.push(...awsFiles(c));
+            break;
+        case 'gcp':
+            files.push(...gcpFiles(c));
+            break;
+        case 'azure':
+            files.push(...azureFiles(c));
+            break;
+        case 'kubernetes':
+            files.push(...kubernetesFiles(c, image));
+            break;
+    }
+    files.push(workflowFile(c, image));
+
+    const other = analysis.databases.filter((d) => d !== 'postgresql');
+    if (other.length) notes.push(`Detected ${other.join(', ')}; the bundle does not provision ${other.length > 1 ? 'these' : 'this'} yet.`);
+    if (analysis.envKeys.length)
+        notes.push(
+            `The app reads ${analysis.envKeys.length} environment variable(s) from .env.example (${analysis.envKeys.slice(0, 6).join(', ')}${analysis.envKeys.length > 6 ? ', ...' : ''}); set them for the deployed service.`,
+        );
+
+    return {
+        files,
+        dockerfile: df.origin === 'missing' ? { origin: 'missing', reason: df.reason } : { origin: df.origin },
+        infraDir: target.provider === 'kubernetes' ? null : 'infra',
+        image,
+        notes,
+    };
+}
+
+/** The OpenTofu files of a bundle with the directory stripped, as runner jobs expect them. `backend.tf` is left out: jobs keep state themselves. */
+export function infraFilesForJobs(bundle: { files: BundleFile[]; infraDir: string | null }): Array<{ name: string; content: string }> {
+    if (!bundle.infraDir) return [];
+    const prefix = `${bundle.infraDir}/`;
+    return bundle.files
+        .filter((f) => f.path.startsWith(prefix) && f.path.endsWith('.tf') && f.path !== `${prefix}backend.tf`)
+        .map((f) => ({ name: f.path.slice(prefix.length), content: f.content }));
+}

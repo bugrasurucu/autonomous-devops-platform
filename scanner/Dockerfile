@@ -1,10 +1,10 @@
 # Orbitron scanner job image: OpenTofu + Checkov + Hadolint. Run ONLY by the runner, one tool per container:
 #   tar -c -C <artifacts> . | docker run --rm -i --network none --read-only ... orbitron-scanner <validate|checkov|hadolint>
 FROM python:3.12-slim
-RUN pip install --no-cache-dir checkov==3.2.* \
+RUN pip install --no-cache-dir checkov==3.4.* \
  && useradd --uid 10001 --create-home --shell /usr/sbin/nologin scan
-COPY --from=ghcr.io/opentofu/opentofu:1.10 /usr/local/bin/tofu /usr/local/bin/tofu
-COPY --from=hadolint/hadolint:v2.12.0-alpine /bin/hadolint /usr/local/bin/hadolint
+COPY --from=ghcr.io/opentofu/opentofu:1.13 /usr/local/bin/tofu /usr/local/bin/tofu
+COPY --from=hadolint/hadolint:v2.16.1-alpine /bin/hadolint /usr/local/bin/hadolint
 COPY scan.sh /usr/local/bin/scan
 COPY provision.sh /usr/local/bin/provision
 COPY mirror.sh /usr/local/bin/mirror

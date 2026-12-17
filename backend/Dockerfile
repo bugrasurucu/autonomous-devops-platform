@@ -1,36 +1,25 @@
-FROM node:20-alpine AS builder
+# syntax=docker/dockerfile:1
+FROM node:24-alpine AS build
 RUN apk add --no-cache openssl
 WORKDIR /app
-
-# Install ALL deps (including devDeps) for the build step
-COPY package.json package-lock.json* ./
-RUN npm ci 2>/dev/null || npm install
-
-COPY prisma ./prisma/
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY prisma ./prisma
 RUN npx prisma generate
+COPY nest-cli.json tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN npm run build && npm prune --omit=dev
 
-COPY . .
-RUN npm run build
-
-# ── Production image ──────────────────────────────────────────────────────────
-FROM node:20-alpine AS runner
+FROM node:24-alpine
 RUN apk add --no-cache openssl
 WORKDIR /app
-
-# Re-copy package files and install only prod deps
-COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev 2>/dev/null || npm install --omit=dev
-
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/prisma ./prisma
-# node_modules has prisma client & CLI from builder
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
-COPY --from=builder /app/node_modules/.bin/prisma ./node_modules/.bin/prisma
-
 ENV NODE_ENV=production
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=build --chown=node:node /app/prisma ./prisma
+COPY --chown=node:node package.json docker-entrypoint.sh ./
+USER node
 EXPOSE 3001
-
-COPY docker-entrypoint.sh ./docker-entrypoint.sh
-RUN chmod +x ./docker-entrypoint.sh
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 CMD ["wget", "-qO-", "http://127.0.0.1:3001/api/health"]
+# applies pending migrations, then starts the API
 CMD ["./docker-entrypoint.sh"]

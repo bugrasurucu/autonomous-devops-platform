@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 
 type Theme = 'dark' | 'light' | 'system';
 
@@ -10,58 +10,42 @@ interface ThemeContextType {
     setTheme: (t: Theme) => void;
 }
 
-const ThemeContext = createContext<ThemeContextType>({
-    theme: 'dark',
-    resolvedTheme: 'dark',
-    setTheme: () => {},
-});
-
+const KEY = 'orbitron-theme';
+const ThemeContext = createContext<ThemeContextType>({ theme: 'dark', resolvedTheme: 'dark', setTheme: () => undefined });
 export const useTheme = () => useContext(ThemeContext);
 
-function getSystemTheme(): 'dark' | 'light' {
-    if (typeof window === 'undefined') return 'dark';
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+/* The saved choice and the system preference both live outside React: read them as external stores. */
+const listeners = new Set<() => void>();
+function subscribe(onChange: () => void) {
+    listeners.add(onChange);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', onChange);
+    window.addEventListener('storage', onChange);
+    return () => {
+        listeners.delete(onChange);
+        mq.removeEventListener('change', onChange);
+        window.removeEventListener('storage', onChange);
+    };
 }
+const savedTheme = (): Theme => {
+    const t = localStorage.getItem(KEY);
+    return t === 'light' || t === 'system' ? t : 'dark';
+};
+const systemTheme = (): 'dark' | 'light' => (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-    const [theme, setThemeState] = useState<Theme>('dark');
-    const [resolvedTheme, setResolvedTheme] = useState<'dark' | 'light'>('dark');
+    const theme = useSyncExternalStore(subscribe, savedTheme, () => 'dark' as Theme);
+    const system = useSyncExternalStore(subscribe, systemTheme, () => 'dark' as const);
+    const resolvedTheme = theme === 'system' ? system : theme;
 
-    // Load saved theme
     useEffect(() => {
-        const saved = localStorage.getItem('orbitron-theme') as Theme | null;
-        if (saved) {
-            setThemeState(saved);
-        }
-    }, []);
-
-    // Resolve theme
-    useEffect(() => {
-        const resolved = theme === 'system' ? getSystemTheme() : theme;
-        setResolvedTheme(resolved);
-        document.documentElement.setAttribute('data-theme', resolved);
-
-        // Listen for system theme changes
-        if (theme === 'system') {
-            const mq = window.matchMedia('(prefers-color-scheme: dark)');
-            const handler = (e: MediaQueryListEvent) => {
-                const newResolved = e.matches ? 'dark' : 'light';
-                setResolvedTheme(newResolved);
-                document.documentElement.setAttribute('data-theme', newResolved);
-            };
-            mq.addEventListener('change', handler);
-            return () => mq.removeEventListener('change', handler);
-        }
-    }, [theme]);
+        document.documentElement.setAttribute('data-theme', resolvedTheme);
+    }, [resolvedTheme]);
 
     const setTheme = (t: Theme) => {
-        setThemeState(t);
-        localStorage.setItem('orbitron-theme', t);
+        localStorage.setItem(KEY, t);
+        listeners.forEach((l) => l());
     };
 
-    return (
-        <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>
-            {children}
-        </ThemeContext.Provider>
-    );
+    return <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext.Provider>;
 }

@@ -1,5 +1,4 @@
 import * as crypto from 'crypto';
-import * as CryptoJS from 'crypto-js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
@@ -24,7 +23,7 @@ export function encryptSecret(plaintext: string, rawSecret: string): string {
 
 /**
  * Decrypts a secret produced by `encryptSecret` (AES-256-GCM `v2:...`),
- * with transparent backward-compatibility for legacy CryptoJS ciphertexts.
+ * and reads keys stored in the older CryptoJS format.
  */
 export function decryptSecret(ciphertext: string, rawSecret: string): string {
     if (!ciphertext) return '';
@@ -44,9 +43,32 @@ export function decryptSecret(ciphertext: string, rawSecret: string): string {
         return decrypted.toString('utf8');
     }
 
-    // Legacy fallback for existing CryptoJS ciphertexts in DB
-    const bytes = CryptoJS.AES.decrypt(ciphertext, rawSecret);
-    return bytes.toString(CryptoJS.enc.Utf8);
+    return decryptLegacy(ciphertext, rawSecret);
+}
+
+/**
+ * Keys stored by older versions used CryptoJS's passphrase format: base64 of `Salted__` + 8-byte salt + AES-256-CBC
+ * data, with key and IV from OpenSSL's EVP_BytesToKey (MD5). Read them with Node's crypto; a wrong secret yields ''.
+ */
+function decryptLegacy(ciphertext: string, rawSecret: string): string {
+    try {
+        const raw = Buffer.from(ciphertext, 'base64');
+        if (raw.length < 32 || raw.subarray(0, 8).toString('latin1') !== 'Salted__') return '';
+        const salt = raw.subarray(8, 16);
+        let material = Buffer.alloc(0);
+        let block = Buffer.alloc(0);
+        while (material.length < 48) {
+            block = crypto
+                .createHash('md5')
+                .update(Buffer.concat([block, Buffer.from(rawSecret, 'utf8'), salt]))
+                .digest();
+            material = Buffer.concat([material, block]);
+        }
+        const decipher = crypto.createDecipheriv('aes-256-cbc', material.subarray(0, 32), material.subarray(32, 48));
+        return Buffer.concat([decipher.update(raw.subarray(16)), decipher.final()]).toString('utf8');
+    } catch {
+        return '';
+    }
 }
 
 /**
@@ -89,4 +111,3 @@ export function verifyOAuthState(stateToken: string, secret: string): string | n
         return null;
     }
 }
-

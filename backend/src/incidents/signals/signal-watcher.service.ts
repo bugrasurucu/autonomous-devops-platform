@@ -40,7 +40,10 @@ export class SignalWatcherService implements OnModuleInit, OnModuleDestroy {
     }
 
     private async operatorId(): Promise<string | null> {
-        const emails = (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+        const emails = (process.env.ADMIN_EMAILS ?? '')
+            .split(',')
+            .map((e) => e.trim().toLowerCase())
+            .filter(Boolean);
         if (emails.length === 0) return null;
         const user = await this.prisma.user.findFirst({ where: { email: { in: emails } }, select: { id: true } });
         return user?.id ?? null;
@@ -62,7 +65,7 @@ export class SignalWatcherService implements OnModuleInit, OnModuleDestroy {
                     this.logger.warn(`Signal "${rule.id}" breached but no ADMIN_EMAILS user exists to own the incident`);
                     continue;
                 }
-                await this.incidents.create(owner, rule.title, `[Prometheus] ${rule.describe(value)}`, rule.severity);
+                await this.incidents.create(owner, { title: rule.title, description: rule.describe(value), severity: rule.severity, source: 'prometheus' });
                 this.logger.warn(`Incident opened from signal "${rule.id}" (value=${value})`);
             }
         } finally {

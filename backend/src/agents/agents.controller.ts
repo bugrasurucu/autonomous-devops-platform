@@ -1,133 +1,50 @@
-import {
-    Controller,
-    Get,
-    Post,
-    Delete,
-    Param,
-    Body,
-    Query,
-    UseGuards,
-    Request,
-} from '@nestjs/common';
-import { AgentsService } from './agents.service';
+import { Body, Controller, Get, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AgentRuntimeService } from './agent-runtime.service';
+import { AgentsService } from './agents.service';
 
 @Controller('agents')
 @UseGuards(JwtAuthGuard)
 export class AgentsController {
-    constructor(private agentsService: AgentsService) { }
+    constructor(
+        private readonly agents: AgentsService,
+        private readonly runtime: AgentRuntimeService,
+    ) {}
 
     @Get()
-    getAgents(@Request() req: any) {
-        return this.agentsService.getAgents(req.user.userId);
+    list(@Request() req: any) {
+        return this.agents.list(req.user.userId);
     }
 
     @Get('tools')
-    getToolsCatalog() {
-        return this.agentsService.getToolsCatalog();
+    tools() {
+        return this.agents.tools();
     }
 
-    @Get('benchmark')
-    runBenchmark() {
-        return this.agentsService.runEvaluationBenchmark();
+    @Get('models')
+    models() {
+        return this.agents.models();
     }
 
-    @Get('runtime-profile')
-    getRuntimeProfile() {
-        return this.agentsService.getRuntimeProfile();
+    @Get('executions')
+    executions(@Request() req: any, @Query('agentId') agentId?: string, @Query('limit') limit?: string) {
+        return this.agents.executions(req.user.userId, agentId, Number(limit) || 20);
     }
 
-    @Get('executions/recent')
-    getRecentExecutions(
-        @Request() req: any,
-        @Query('agentId') agentId?: string,
-        @Query('deploymentId') deploymentId?: string,
-        @Query('limit') limit?: string,
-    ) {
-        return this.agentsService.getRecentExecutions(
-            req.user.userId,
-            agentId,
-            deploymentId,
-            limit ? parseInt(limit, 10) : 15,
-        );
-    }
-
-    @Post('custom')
-    registerCustomAgent(
-        @Request() req: any,
-        @Body()
-        body: {
-            name: string;
-            role: string;
-            description: string;
-            emoji?: string;
-            color?: string;
-            capabilities?: string[];
-            mcpServers?: string[];
-            customPrompt?: string;
-            model?: string;
-        },
-    ) {
-        return this.agentsService.registerCustomAgent(req.user.userId, body);
-    }
-
-    @Delete('custom/:id')
-    deleteCustomAgent(@Request() req: any, @Param('id') id: string) {
-        return this.agentsService.deleteCustomAgent(req.user.userId, id);
+    @Get('executions/:id')
+    execution(@Request() req: any, @Param('id') id: string) {
+        return this.agents.execution(req.user.userId, id);
     }
 
     @Get(':id')
-    getAgent(@Request() req: any, @Param('id') id: string) {
-        return this.agentsService.getAgent(req.user.userId, id);
+    get(@Request() req: any, @Param('id') id: string) {
+        return this.agents.get(req.user.userId, id);
     }
 
-    @Post(':id/trigger')
-    triggerAgent(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Body() body: { task?: string; deploymentId?: string; context?: Record<string, any> },
-    ) {
-        return this.agentsService.triggerAgent(req.user.userId, id, body.task, body.deploymentId, body.context);
-    }
-
-    @Post(':id/invoke-tool')
-    invokeAgentTool(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Body() body: { tool: string; input?: Record<string, any> },
-    ) {
-        return this.agentsService.invokeAgentTool(req.user.userId, id, body.tool, body.input || {});
-    }
-
-    @Get(':id/executions')
-    getExecutions(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Query('limit') limit?: string,
-    ) {
-        return this.agentsService.getExecutions(req.user.userId, id, limit ? parseInt(limit) : 10);
-    }
-
-    @Get(':id/executions/:execId')
-    getExecutionSteps(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Param('execId') execId: string,
-    ) {
-        return this.agentsService.getExecutionSteps(req.user.userId, execId);
-    }
-
-    @Post(':id/complete')
-    completeAgent(
-        @Request() req: any,
-        @Param('id') id: string,
-        @Body() body: { output?: string; success?: boolean },
-    ) {
-        return this.agentsService.completeAgent(
-            req.user.userId,
-            id,
-            body.output,
-            body.success ?? true,
-        );
+    /** Runs the agent on a task with its tools; returns the finished execution with every step. */
+    @Post(':id/run')
+    async run(@Request() req: any, @Param('id') id: string, @Body() body: { task: string; deployId?: string }) {
+        const exec = await this.runtime.runTask(req.user.userId, id, String(body?.task ?? '').slice(0, 4000), body?.deployId || undefined);
+        return this.agents.execution(req.user.userId, exec.id);
     }
 }

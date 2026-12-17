@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: devops_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devops_secret_2026}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,7 +24,7 @@ services:
     container_name: orbitron-redis
     command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -48,7 +48,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://devops_user:${POSTGRES_PASSWORD:-devops_secret_2026}@postgres:5432/devops_platform?schema=public
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      JWT_SECRET: ${JWT_SECRET:-}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       REDIS_URL: redis://redis:6379
       PORT: 3001
@@ -56,17 +56,29 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-me-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:3001/api/github/callback}
-      KAGENT_API_URL: ${KAGENT_API_URL:-http://kagent-controller.kagent.svc.cluster.local:8083}
-      STRIPE_PRICE_STARTER: ${STRIPE_PRICE_STARTER:-price_starter_placeholder}
-      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-price_pro_placeholder}
-      STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-price_enterprise_placeholder}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_STARTER: ${STRIPE_PRICE_STARTER:-}
+      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-}
+      STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      RUNNER_URL: ${RUNNER_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      ALLOW_PRIVATE_URLS: ${ALLOW_PRIVATE_URLS:-false}
+      LLM_MODEL: ${LLM_MODEL:-}
+      MODEL_PRICES: ${MODEL_PRICES:-}
+      LIVE_PRICING: ${LIVE_PRICING:-}
+      # the runner: set RUNNER_TOKEN and start the "live" profile; the API reaches it on the compose network
+      RUNNER_URL: ${RUNNER_URL:-http://runner:4600}
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RELEASE_PUBLIC_HOST: ${RELEASE_PUBLIC_HOST:-localhost}
+      WATCH_INTERVAL_S: ${WATCH_INTERVAL_S:-30}
+      PROVISION_MODE: ${PROVISION_MODE:-disabled}
     ports:
       - "3001:3001"
     healthcheck:
@@ -89,14 +101,20 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}   # the runner refuses to start unless this is set (>= 16 chars)
       SCANNER_IMAGE: orbitron-scanner:latest
       # Providers pre-fetched into a read-only mirror (filled on first start); see README. RUNNER_MIRROR=off disables it.
-      MIRROR_PROVIDERS: ${MIRROR_PROVIDERS:-hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0}
+      MIRROR_PROVIDERS: ${MIRROR_PROVIDERS:-hashicorp/aws=~> 6.0;hashicorp/random=~> 3.0}
       RUNNER_MIRROR: ${RUNNER_MIRROR:-}
+      # Releases: download the repository, docker build, run as orbitron-live-<id> on ports 4500-4899, probe over HTTP
+      RUNNER_RELEASE: ${RUNNER_RELEASE:-on}
+      PROBE_HOST: host.docker.internal
+      RELEASE_BIND: ${RELEASE_BIND:-0.0.0.0}
       # LocalStack provisioning jobs (off unless you set RUNNER_PROVISION=localstack on the runner)
       RUNNER_PROVISION: ${RUNNER_PROVISION:-}
       PROVISION_ENDPOINT: http://localstack:4566
       PROVISION_NETWORK: orbitron-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # probes reach released apps on the host's published ports
     networks:
       - orbitron
     restart: unless-stopped
@@ -121,9 +139,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    environment:
-      BACKEND_URL: http://backend:3001
-      NEXT_PUBLIC_API_URL: /api
     ports:
       - "3000:3000"
     networks:
@@ -141,18 +156,18 @@ services:
       - orbitron
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.5.0
     container_name: orbitron-prometheus
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     networks:
       - orbitron
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:12.1.0
     container_name: orbitron-grafana
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
@@ -162,7 +177,7 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin
       - GF_USERS_ALLOW_SIGN_UP=false
     ports:
-      - "3002:3000"
+      - "127.0.0.1:3002:3000"
     depends_on:
       - prometheus
     networks:

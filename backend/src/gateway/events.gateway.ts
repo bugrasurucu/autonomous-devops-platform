@@ -1,10 +1,4 @@
-import {
-    WebSocketGateway,
-    WebSocketServer,
-    OnGatewayConnection,
-    OnGatewayDisconnect,
-    SubscribeMessage,
-} from '@nestjs/websockets';
+import { WebSocketGateway, WebSocketServer, OnGatewayConnection, OnGatewayDisconnect, SubscribeMessage } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
@@ -24,13 +18,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly logger = new Logger(EventsGateway.name);
     private userSockets = new Map<string, Set<string>>();
 
-    constructor(private jwtService: JwtService) { }
+    constructor(private jwtService: JwtService) {}
 
     async handleConnection(client: Socket) {
         try {
-            const token =
-                client.handshake.auth?.token ||
-                client.handshake.query?.token;
+            const token = client.handshake.auth?.token || client.handshake.query?.token;
 
             if (!token) {
                 client.emit('auth_error', { message: 'Token required' });
@@ -42,12 +34,12 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
             const userId = payload.sub;
 
             (client as any).userId = userId;
-            client.join(`user:${userId}`);
+            void client.join(`user:${userId}`);
 
             if (!this.userSockets.has(userId)) {
                 this.userSockets.set(userId, new Set());
             }
-            this.userSockets.get(userId)!.add(client.id);
+            this.userSockets.get(userId).add(client.id);
 
             this.logger.log(`Client connected: ${client.id} (user: ${userId})`);
             client.emit('connected', { message: 'Connected to Mission Control' });
@@ -60,8 +52,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     handleDisconnect(client: Socket) {
         const userId = (client as any).userId;
         if (userId && this.userSockets.has(userId)) {
-            this.userSockets.get(userId)!.delete(client.id);
-            if (this.userSockets.get(userId)!.size === 0) {
+            this.userSockets.get(userId).delete(client.id);
+            if (this.userSockets.get(userId).size === 0) {
                 this.userSockets.delete(userId);
             }
         }
@@ -80,43 +72,38 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
     }
 
-    @OnEvent('agent.updated')
-    handleAgentUpdated(data: { userId: string; agent: any }) {
-        this.emitToUser(data.userId, 'AGENT_UPDATED', data.agent);
-    }
-
     @OnEvent('activity.new')
-    handleNewActivity(data: { userId: string;[key: string]: any }) {
+    handleNewActivity(data: { userId: string; [key: string]: any }) {
         const { userId, ...activityData } = data;
         this.emitToUser(userId, 'NEW_ACTIVITY', activityData);
     }
 
-    @OnEvent('orchestration.updated')
-    handleOrchestrationUpdated(data: { userId: string;[key: string]: any }) {
-        const { userId, ...orchestrationData } = data;
-        this.emitToUser(userId, 'ORCHESTRATION_UPDATED', orchestrationData);
+    @OnEvent('deployment.updated')
+    handleDeploymentUpdated(data: { userId: string; [key: string]: any }) {
+        const { userId, ...payload } = data;
+        this.emitToUser(userId, 'DEPLOYMENT_UPDATED', payload);
     }
 
     @OnEvent('deploy.completed')
-    handleDeployCompleted(data: { userId: string;[key: string]: any }) {
+    handleDeployCompleted(data: { userId: string; [key: string]: any }) {
         const { userId, ...deployData } = data;
         this.emitToUser(userId, 'DEPLOY_COMPLETED', deployData);
     }
 
     @OnEvent('agent.step')
-    handleAgentStep(data: { userId: string;[key: string]: any }) {
+    handleAgentStep(data: { userId: string; [key: string]: any }) {
         const { userId, ...stepData } = data;
         this.emitToUser(userId, 'AGENT_STEP', stepData);
     }
 
     @OnEvent('incident.created')
-    handleIncidentCreated(data: { userId: string;[key: string]: any }) {
+    handleIncidentCreated(data: { userId: string; [key: string]: any }) {
         const { userId, ...incidentData } = data;
         this.emitToUser(userId, 'INCIDENT_CREATED', incidentData);
     }
 
     @OnEvent('incident.resolved')
-    handleIncidentResolved(data: { userId: string;[key: string]: any }) {
+    handleIncidentResolved(data: { userId: string; [key: string]: any }) {
         const { userId, ...incidentData } = data;
         this.emitToUser(userId, 'INCIDENT_RESOLVED', incidentData);
     }

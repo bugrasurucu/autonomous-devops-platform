@@ -1,14 +1,4 @@
-import {
-    Controller,
-    Get,
-    Post,
-    Delete,
-    Query,
-    UseGuards,
-    Request,
-    Res,
-    UnauthorizedException,
-} from '@nestjs/common';
+import { Controller, Get, Post, Delete, Query, UseGuards, Request, Res, UnauthorizedException } from '@nestjs/common';
 import { Response } from 'express';
 import { GithubService } from './github.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -19,7 +9,7 @@ export class GithubController {
     constructor(
         private githubService: GithubService,
         private config: ConfigService,
-    ) { }
+    ) {}
 
     /** Returns the GitHub OAuth authorization URL */
     @UseGuards(JwtAuthGuard)
@@ -34,10 +24,7 @@ export class GithubController {
     /** Connect GitHub directly with a username (public repos) or Personal Access Token */
     @UseGuards(JwtAuthGuard)
     @Post('connect')
-    connect(
-        @Request() req: any,
-        @Query('username') qUsername?: string,
-    ) {
+    connect(@Request() req: any, @Query('username') qUsername?: string) {
         const body = req.body || {};
         return this.githubService.connectWithTokenOrUsername(req.user.userId, {
             username: body.username || qUsername,
@@ -50,11 +37,7 @@ export class GithubController {
      * After exchanging the code we redirect to the frontend settings page.
      */
     @Get('callback')
-    async callback(
-        @Query('code') code: string,
-        @Query('state') state: string,
-        @Res() res: Response,
-    ) {
+    async callback(@Query('code') code: string, @Query('state') state: string, @Res() res: Response) {
         try {
             const decodedState = state ? decodeURIComponent(state) : '';
             const userId = this.githubService.verifyOAuthStateToken(decodedState);

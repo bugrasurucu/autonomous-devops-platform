@@ -1,14 +1,11 @@
-import {
-    Controller, Get, Post, Patch, Delete,
-    Body, Param, UseGuards, Request,
-} from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationsController {
-    constructor(private readonly svc: NotificationsService) { }
+    constructor(private readonly svc: NotificationsService) {}
 
     /** GET /api/notifications/channels */
     @Get('channels')

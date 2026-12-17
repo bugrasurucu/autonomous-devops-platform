@@ -1,22 +1,18 @@
+import { PLANS } from '../common/plans';
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantsService } from '../tenants/tenants.service';
 import { Plan } from '@prisma/client';
 
-// Stripe Price IDs — set in env
-const PRICE_IDS: Partial<Record<Plan, string>> = {
-    starter: process.env.STRIPE_PRICE_STARTER ?? 'price_starter_placeholder',
-    pro: process.env.STRIPE_PRICE_PRO ?? 'price_pro_placeholder',
-    enterprise: process.env.STRIPE_PRICE_ENTERPRISE ?? 'price_enterprise_placeholder',
+// Stripe price ids come from the environment; a plan without one cannot be bought
+const PRICE_IDS: Partial<Record<Plan, string | undefined>> = {
+    starter: process.env.STRIPE_PRICE_STARTER || undefined,
+    pro: process.env.STRIPE_PRICE_PRO || undefined,
+    enterprise: process.env.STRIPE_PRICE_ENTERPRISE || undefined,
 };
 
-const PLAN_LIMITS: Record<Plan, { deploymentsPerMonth: number; tokenBudget: number; priceUsd: number }> = {
-    free:       { deploymentsPerMonth: 3,   tokenBudget: 50_000,    priceUsd: 0  },
-    starter:    { deploymentsPerMonth: 20,  tokenBudget: 200_000,   priceUsd: 9  },
-    pro:        { deploymentsPerMonth: -1,  tokenBudget: 500_000,   priceUsd: 29 },
-    enterprise: { deploymentsPerMonth: -1,  tokenBudget: 5_000_000, priceUsd: 0  },
-};
+const PLAN_LIMITS = PLANS;
 
 @Injectable()
 export class BillingService {
@@ -35,7 +31,7 @@ export class BillingService {
                 // Install with: npm install stripe
                 // eslint-disable-next-line @typescript-eslint/no-require-imports
                 const Stripe = require('stripe');
-                this.stripe = new Stripe(stripeKey, { apiVersion: '2024-06-20' });
+                this.stripe = new Stripe(stripeKey);
                 this.logger.log('Stripe initialized');
             } catch {
                 this.logger.warn('stripe package not installed — billing disabled');
@@ -46,19 +42,32 @@ export class BillingService {
     }
 
     getPlans() {
+        const checkout = this.checkoutMode();
         return Object.entries(PLAN_LIMITS).map(([plan, limits]) => ({
             plan,
             ...limits,
             priceId: PRICE_IDS[plan as Plan] ?? null,
+            checkout,
         }));
     }
 
+    /** stripe: paid plans go through Stripe Checkout; local: plans switch directly (development); disabled: no paid plans. */
+    checkoutMode(): 'stripe' | 'local' | 'disabled' {
+        if (this.stripe) return 'stripe';
+        return this.selfServiceAllowed() ? 'local' : 'disabled';
+    }
+
+    private selfServiceAllowed() {
+        return (
+            process.env.ALLOW_SELF_SERVICE_PLAN_CHANGE === 'true' ||
+            (process.env.NODE_ENV !== 'production' && process.env.ALLOW_SELF_SERVICE_PLAN_CHANGE !== 'false')
+        );
+    }
+
     /**
-     * Faz 7 (H4): Retrieve organization invoice history & DB-backed plan entitlements.
-     * Queries Stripe invoices when configured, or synthesizes deterministic invoice records
-     * from organization plan & audit history.
+     * The organization's invoices from Stripe. Without Stripe there are none, and none are made up.
      */
-    async getInvoices(orgId: string, userId?: string) {
+    async getInvoices(orgId: string) {
         const org = await this.prisma.organization.findUnique({ where: { id: orgId } });
         if (!org) throw new BadRequestException('Organization not found');
 
@@ -125,19 +134,18 @@ export class BillingService {
         // If Stripe is not configured in local/self-hosted mode, perform direct plan upgrade —
         // but only when explicitly allowed (never silently grant paid plans in production).
         if (!this.stripe) {
-            const selfServiceAllowed =
-                process.env.ALLOW_SELF_SERVICE_PLAN_CHANGE === 'true' ||
-                (process.env.NODE_ENV !== 'production' && process.env.ALLOW_SELF_SERVICE_PLAN_CHANGE !== 'false');
-            if (!selfServiceAllowed) {
+            if (!this.selfServiceAllowed()) {
                 throw new BadRequestException('Billing is not configured (STRIPE_SECRET_KEY missing). Paid plans are unavailable.');
             }
             await this.tenants.updatePlan(orgId, plan);
             if (userId) {
-                const limit = PLAN_LIMITS[plan]?.deploymentsPerMonth ?? 5;
-                await this.prisma.user.update({
-                    where: { id: userId },
-                    data: { plan, deployLimit: limit === -1 ? 999999 : limit },
-                }).catch(() => {});
+                const limit = PLAN_LIMITS[plan]?.deploysPerMonth ?? 5;
+                await this.prisma.user
+                    .update({
+                        where: { id: userId },
+                        data: { plan, deployLimit: limit === -1 ? 999999 : limit },
+                    })
+                    .catch(() => {});
             }
             return {
                 upgraded: true,
@@ -247,8 +255,8 @@ export class BillingService {
                     // Check if plan has changed in Stripe and sync it
                     // E.g., if the user upgraded/downgraded directly from Stripe Portal
                     const priceId = sub.items.data[0]?.price.id;
-                    const newPlan = Object.keys(PRICE_IDS).find(key => PRICE_IDS[key as Plan] === priceId) as Plan;
-                    
+                    const newPlan = Object.keys(PRICE_IDS).find((key) => PRICE_IDS[key as Plan] === priceId) as Plan;
+
                     if (newPlan && org.plan !== newPlan) {
                         await this.tenants.updatePlan(org.id, newPlan);
                         this.logger.log(`Subscription updated via portal — synced plan to ${newPlan}: org=${org.id}`);

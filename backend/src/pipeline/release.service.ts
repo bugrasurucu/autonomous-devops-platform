@@ -1,0 +1,326 @@
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import type { Deployment } from '@prisma/client';
+import { containerNameFor, remediateContainer, RemediationResult } from '../incidents/remediation';
+import { PrismaService } from '../prisma/prisma.service';
+import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult } from '../runtime/container-runtime';
+import type { Bundle } from './bundle';
+import { DOCKERIGNORE } from './bundle/dockerfile';
+import type { RepoAnalysis } from './repo-analyzer';
+import type { Check, ReleaseEntry, ReleaseState, StageStatus } from './types';
+
+export interface ReleaseOutcome {
+    status: StageStatus;
+    summary: string;
+    checks: Check[];
+    release: ReleaseState | null;
+    /** build log tail or container logs, for the reliability agent's diagnosis */
+    evidence?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A release answers when the port accepts HTTP and does not return a server error. */
+export const healthy = (p: ProbeResult) => p.reachable && p.status !== null && p.status < 500;
+
+/**
+ * Builds a deployment's repository on the runner, runs it, and proves it answers over HTTP. Keeps the images of
+ * earlier releases so a bad release can be rolled back to the last one that answered.
+ */
+@Injectable()
+export class ReleaseService {
+    private readonly logger = new Logger(ReleaseService.name);
+    /** how long a new container gets to start answering */
+    startupMs = Number(process.env.RELEASE_STARTUP_MS) || 90_000;
+    probeEveryMs = 3_000;
+
+    constructor(
+        private readonly prisma: PrismaService,
+        @Optional() private readonly events?: EventEmitter2,
+    ) {}
+
+    runtime(): ContainerRuntime {
+        return getContainerRuntime();
+    }
+
+    publicUrl(port: number): string {
+        return `http://${process.env.RELEASE_PUBLIC_HOST || 'localhost'}:${port}`;
+    }
+
+    /** The deployment keeps its port across releases; new ones get the first free port in the range. */
+    async allocatePort(d: Deployment): Promise<number> {
+        const own = (d.release as unknown as ReleaseState | null)?.port;
+        if (own) return own;
+        const others = await this.prisma.deployment.findMany({ where: { NOT: { id: d.id } }, select: { release: true } });
+        const used = new Set(others.map((o) => (o.release as unknown as ReleaseState | null)?.port).filter(Boolean));
+        const span = PORT_MAX - PORT_MIN + 1;
+        let seed = 0;
+        for (const ch of d.deployId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+        for (let i = 0; i < span; i++) {
+            const port = PORT_MIN + ((seed + i) % span);
+            if (!used.has(port)) return port;
+        }
+        throw new Error('No free release port left (4500-4899)');
+    }
+
+    async waitHealthy(port: number, rt = this.runtime()): Promise<ProbeResult> {
+        const deadline = Date.now() + this.startupMs;
+        let last: ProbeResult = { reachable: false, status: null, ms: 0 };
+        while (Date.now() < deadline) {
+            last = await rt.probe(port);
+            if (healthy(last)) return last;
+            await sleep(this.probeEveryMs);
+        }
+        return last;
+    }
+
+    private async save(d: Deployment, state: ReleaseState) {
+        await this.prisma.deployment.update({ where: { id: d.id }, data: { release: state as any } });
+        this.events?.emit('deployment.updated', { userId: d.userId, deployId: d.deployId, status: d.status, release: state.status });
+    }
+
+    private lastHealthyImage(state: ReleaseState | null, except?: string | null): string | null {
+        const hit = [...(state?.history ?? [])].reverse().find((h) => h.result === 'healthy' && h.image !== except);
+        return hit?.image ?? null;
+    }
+
+    async release(d: Deployment, token: string | null): Promise<ReleaseOutcome> {
+        const rt = this.runtime();
+        const analysis = d.analysis as unknown as RepoAnalysis | null;
+        const bundle = d.bundle as unknown as Bundle | null;
+        const notRun = (summary: string): ReleaseOutcome => ({
+            status: 'skipped',
+            summary,
+            checks: [{ id: 'release', tool: 'runner', executed: false, ok: null, blocking: false, summary }],
+            release: (d.release as unknown as ReleaseState | null) ?? null,
+        });
+        if (rt.kind === 'none') return notRun(NO_RUNNER);
+        if (!analysis || !bundle) return notRun('No analysis or bundle to release');
+        if (bundle.dockerfile.origin === 'missing') return notRun(`No Dockerfile: ${bundle.dockerfile.reason ?? 'the stack is not supported yet'}`);
+
+        const previous = (d.release as unknown as ReleaseState | null) ?? null;
+        const port = await this.allocatePort(d);
+        const container = containerNameFor(d.deployId);
+        const tag = (d.commit ? d.commit.slice(0, 12) : `r${Date.now().toString(36)}`).toLowerCase();
+        const state: ReleaseState = {
+            container,
+            port,
+            containerPort: analysis.port,
+            image: previous?.image ?? null,
+            status: 'building',
+            url: null,
+            history: previous?.history ?? [],
+        };
+        await this.save(d, state);
+
+        const generated = bundle.files.find((f) => f.path === 'Dockerfile' && f.origin === 'generated');
+        const ignore = bundle.files.find((f) => f.path === '.dockerignore' && f.origin === 'generated');
+        const t0 = Date.now();
+        let res;
+        try {
+            res = await rt.release({
+                name: container,
+                host: analysis.host,
+                repo: analysis.repo,
+                ref: d.commit ?? analysis.ref,
+                tag,
+                port,
+                containerPort: analysis.port,
+                token: token && analysis.host === 'github' ? token : undefined,
+                dockerfile: generated?.content,
+                dockerignore: ignore ? DOCKERIGNORE : undefined,
+            });
+        } catch (e: any) {
+            const summary = String(e?.message ?? e).slice(0, 300);
+            state.status = previous?.status === 'healthy' ? previous.status : 'build-failed';
+            state.image = previous?.image ?? null;
+            await this.save(d, { ...state, log: summary });
+            return {
+                status: 'failed',
+                summary,
+                checks: [{ id: 'build', tool: 'docker build', executed: false, ok: false, blocking: true, summary, durationMs: Date.now() - t0 }],
+                release: state,
+            };
+        }
+
+        const build: Check = {
+            id: 'build',
+            tool: 'docker build',
+            executed: true,
+            ok: res.ok,
+            blocking: true,
+            summary: res.ok
+                ? `built ${res.image} from the ${res.dockerfile} Dockerfile in ${res.buildSeconds}s`
+                : `build ${res.timedOut ? 'timed out' : 'failed'} after ${res.buildSeconds}s`,
+            durationMs: Date.now() - t0,
+        };
+        if (!res.ok) {
+            const entry: ReleaseEntry = { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'build-failed' };
+            const kept = previous?.status === 'healthy';
+            const next: ReleaseState = {
+                ...state,
+                status: kept ? 'healthy' : 'build-failed',
+                image: previous?.image ?? null,
+                url: kept ? previous.url : null,
+                log: res.log,
+                history: [...state.history, entry].slice(-10),
+            };
+            await this.save(d, next);
+            return {
+                status: 'failed',
+                summary: `${build.summary}${kept ? '; the previous release keeps running' : ''}`,
+                checks: [build],
+                release: next,
+                evidence: res.log,
+            };
+        }
+
+        state.status = 'starting';
+        state.image = res.image;
+        state.dockerfile = res.dockerfile;
+        state.buildSeconds = res.buildSeconds;
+        await this.save(d, state);
+
+        const probe = await this.waitHealthy(port, rt);
+        const probeCheck: Check = {
+            id: 'probe',
+            tool: 'HTTP probe',
+            executed: true,
+            ok: healthy(probe),
+            blocking: true,
+            summary: probe.reachable
+                ? `GET / answered ${probe.status} in ${probe.ms} ms`
+                : `no HTTP answer on port ${analysis.port} within ${Math.round(this.startupMs / 1000)}s`,
+        };
+        state.lastProbe = { at: new Date().toISOString(), reachable: probe.reachable, status: probe.status, ms: probe.ms };
+
+        if (healthy(probe)) {
+            state.status = 'healthy';
+            state.url = this.publicUrl(port);
+            state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'healthy' as const }].slice(-10);
+            await this.save(d, state);
+            return { status: 'passed', summary: `running at ${state.url}`, checks: [build, probeCheck], release: state };
+        }
+
+        const logs = (await rt.logs(container, 80)).join('\n');
+        state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'unhealthy' as const }].slice(-10);
+        const fallback = this.lastHealthyImage(state, res.image);
+        if (fallback) {
+            await rt.run({ name: container, image: fallback, port, containerPort: previous?.containerPort ?? analysis.port });
+            const back = await this.waitHealthy(port, rt);
+            state.image = fallback;
+            state.status = healthy(back) ? 'healthy' : 'unhealthy';
+            state.url = healthy(back) ? this.publicUrl(port) : null;
+            state.history.push({ image: fallback, commit: null, at: new Date().toISOString(), result: 'rolled-back' });
+            await this.save(d, { ...state, log: logs.slice(-6000) });
+            const rolled: Check = {
+                id: 'rollback',
+                tool: 'rollback',
+                executed: true,
+                ok: healthy(back),
+                blocking: false,
+                summary: `rolled back to ${fallback}: ${healthy(back) ? 'answering again' : 'still not answering'}`,
+            };
+            return {
+                status: 'failed',
+                summary: `new release did not answer; ${rolled.summary}`,
+                checks: [build, probeCheck, rolled],
+                release: state,
+                evidence: logs,
+            };
+        }
+        state.status = 'unhealthy';
+        await this.save(d, { ...state, log: logs.slice(-6000) });
+        return { status: 'failed', summary: probeCheck.summary, checks: [build, probeCheck], release: state, evidence: logs };
+    }
+
+    /** Runs an earlier image of this deployment again (default: the last one that answered before the current). */
+    async rollback(d: Deployment, image?: string): Promise<{ ok: boolean; summary: string; release: ReleaseState }> {
+        const rt = this.runtime();
+        const state = d.release as unknown as ReleaseState | null;
+        if (!state) throw new Error('This deployment has not been released');
+        const target = image ?? this.lastHealthyImage(state, state.image);
+        if (!target) throw new Error('There is no earlier healthy release to roll back to');
+        if (!state.history.some((h) => h.image === target)) throw new Error('That image is not a release of this deployment');
+        await rt.run({ name: state.container, image: target, port: state.port, containerPort: state.containerPort });
+        const probe = await this.waitHealthy(state.port, rt);
+        const ok = healthy(probe);
+        const next: ReleaseState = {
+            ...state,
+            image: target,
+            status: ok ? 'healthy' : 'unhealthy',
+            url: ok ? this.publicUrl(state.port) : null,
+            lastProbe: { at: new Date().toISOString(), reachable: probe.reachable, status: probe.status, ms: probe.ms },
+            history: [...state.history, { image: target, commit: null, at: new Date().toISOString(), result: 'rolled-back' as const }].slice(-10),
+        };
+        await this.save(d, next);
+        return { ok, summary: ok ? `rolled back to ${target}; answering` : `rolled back to ${target}, but it does not answer`, release: next };
+    }
+
+    /** Restart (or more memory after an out-of-memory kill), then verify with a probe. */
+    async heal(d: Deployment): Promise<RemediationResult & { probe: ProbeResult | null }> {
+        const state = d.release as unknown as ReleaseState | null;
+        if (!state) return { executed: false, ok: null, action: null, container: null, summary: 'not released', probe: null };
+        const rt = this.runtime();
+        const info = await rt.inspect(state.container);
+        const action = info?.oomKilled ? 'raise_memory' : 'restart';
+        const result = info ? await remediateContainer(d.deployId, action, rt) : await this.restartMissing(d, state, rt);
+        const probe = result.executed ? await this.waitHealthy(state.port, rt) : null;
+        const ok = Boolean(probe && healthy(probe));
+        await this.save(d, {
+            ...state,
+            status: ok ? 'healthy' : 'unhealthy',
+            url: ok ? this.publicUrl(state.port) : null,
+            lastProbe: probe ? { at: new Date().toISOString(), reachable: probe.reachable, status: probe.status, ms: probe.ms } : state.lastProbe,
+        });
+        return {
+            ...result,
+            ok: result.executed ? ok : result.ok,
+            summary: `${result.summary}${probe ? `; probe ${healthy(probe) ? `answered ${probe.status}` : 'still failing'}` : ''}`,
+            probe,
+        };
+    }
+
+    /** The container is gone (removed by hand, host restarted): start the current image again. */
+    private async restartMissing(d: Deployment, state: ReleaseState, rt: ContainerRuntime): Promise<RemediationResult> {
+        if (!state.image)
+            return { executed: false, ok: null, action: 'restart', container: state.container, summary: 'container is gone and no image is recorded' };
+        try {
+            await rt.run({ name: state.container, image: state.image, port: state.port, containerPort: state.containerPort });
+            return { executed: true, ok: true, action: 'restart', container: state.container, summary: `container was gone; started ${state.image} again` };
+        } catch (e: any) {
+            return {
+                executed: true,
+                ok: false,
+                action: 'restart',
+                container: state.container,
+                summary: `could not start ${state.image}: ${String(e?.message ?? e).slice(0, 160)}`,
+            };
+        }
+    }
+
+    async stop(d: Deployment) {
+        const state = d.release as unknown as ReleaseState | null;
+        if (!state) return null;
+        await this.runtime().remove(state.container, false);
+        const next: ReleaseState = { ...state, status: 'stopped', url: null };
+        await this.save(d, next);
+        return next;
+    }
+
+    /** Removes the container and every image built for the deployment. */
+    async removeAll(d: Deployment) {
+        const state = d.release as unknown as ReleaseState | null;
+        if (!state) return;
+        await this.runtime().remove(state.container, true);
+    }
+
+    async probe(d: Deployment): Promise<ProbeResult | null> {
+        const state = d.release as unknown as ReleaseState | null;
+        return state ? this.runtime().probe(state.port) : null;
+    }
+
+    async logs(d: Deployment, tail = 100): Promise<string[]> {
+        const state = d.release as unknown as ReleaseState | null;
+        return state ? this.runtime().logs(state.container, tail) : [];
+    }
+}

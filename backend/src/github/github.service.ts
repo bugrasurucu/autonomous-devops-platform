@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { encryptSecret, decryptSecret, signOAuthState, verifyOAuthState } from '../common/crypto.util';
@@ -42,7 +42,7 @@ export class GithubService {
                 headers: { Authorization: `Bearer ${rawToken}`, 'User-Agent': 'Orbitron-DevOps-Platform' },
             });
             if (!userRes.ok) {
-                throw new UnauthorizedException('Invalid GitHub Personal Access Token');
+                throw new BadRequestException('Invalid GitHub Personal Access Token');
             }
             const ghUser: any = await userRes.json();
             const encrypted = this.encrypt(rawToken);
@@ -77,7 +77,7 @@ export class GithubService {
             return { connected: true, username: resolvedLogin };
         }
 
-        throw new UnauthorizedException('Please provide a GitHub username or Personal Access Token');
+        throw new BadRequestException('Please provide a GitHub username or Personal Access Token');
     }
 
     async exchangeCode(userId: string, code: string): Promise<{ username: string }> {
@@ -88,13 +88,13 @@ export class GithubService {
         const redirectUri = this.config.get('GITHUB_REDIRECT_URI', 'http://localhost:3001/api/github/callback');
         const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
             body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri }),
         });
 
         const tokenData: any = await tokenRes.json();
         if (tokenData.error || !tokenData.access_token) {
-            throw new UnauthorizedException('GitHub OAuth failed: ' + (tokenData.error_description || 'Unknown error'));
+            throw new BadRequestException('GitHub OAuth failed: ' + (tokenData.error_description || 'Unknown error'));
         }
 
         const accessToken: string = tokenData.access_token;
@@ -133,7 +133,7 @@ export class GithubService {
     async listRepos(userId: string, search?: string): Promise<any[]> {
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
         if (!user?.githubToken && !user?.githubUsername) {
-            throw new UnauthorizedException('GitHub not connected');
+            throw new BadRequestException('GitHub not connected');
         }
 
         const decrypted = user.githubToken ? this.decrypt(user.githubToken) : `PUBLIC_USER:${user.githubUsername}`;
@@ -141,7 +141,7 @@ export class GithubService {
         const username = isPublicUserMode ? decrypted.replace('PUBLIC_USER:', '') : user.githubUsername;
 
         const url = isPublicUserMode
-            ? `https://api.github.com/users/${encodeURIComponent(username || 'bugrasurucu')}/repos?per_page=100&sort=updated`
+            ? `https://api.github.com/users/${encodeURIComponent(username ?? '')}/repos?per_page=100&sort=updated`
             : 'https://api.github.com/user/repos?per_page=100&sort=updated&type=owner';
 
         const headers: Record<string, string> = { 'User-Agent': 'Orbitron-DevOps-Platform' };
@@ -151,7 +151,7 @@ export class GithubService {
 
         const res = await fetch(url, { headers });
 
-        if (!res.ok) throw new UnauthorizedException('GitHub API call failed');
+        if (!res.ok) throw new BadRequestException('GitHub API call failed');
         const repos: any[] = await res.json();
 
         return repos
@@ -176,7 +176,7 @@ export class GithubService {
         const res = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
             headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'DevOps-Platform' },
         });
-        if (!res.ok) throw new UnauthorizedException('Repo not found or no access');
+        if (!res.ok) throw new BadRequestException('Repo not found or no access');
         const data: any = await res.json();
 
         return {
@@ -188,9 +188,21 @@ export class GithubService {
         };
     }
 
+    /** The user's GitHub token for API and source downloads, or null when only a username is connected. */
+    async getRepoToken(userId: string): Promise<string | null> {
+        const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { githubToken: true } });
+        if (!user?.githubToken) return null;
+        try {
+            const token = this.decrypt(user.githubToken);
+            return token.startsWith('PUBLIC_USER:') ? null : token;
+        } catch {
+            return null;
+        }
+    }
+
     private async getDecryptedToken(userId: string): Promise<string> {
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
-        if (!user?.githubToken) throw new UnauthorizedException('GitHub not connected');
+        if (!user?.githubToken) throw new BadRequestException('GitHub not connected');
         return this.decrypt(user.githubToken);
     }
 

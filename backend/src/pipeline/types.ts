@@ -1,0 +1,83 @@
+import type { AgentId } from '../agents/definitions';
+
+export type StageId = 'analyze' | 'generate' | 'verify' | 'cost' | 'approval' | 'provision' | 'release';
+export type StageStatus = 'pending' | 'running' | 'passed' | 'warning' | 'failed' | 'skipped' | 'waiting';
+
+export interface Finding {
+    id: string;
+    level: 'error' | 'warning' | 'info';
+    message: string;
+    file?: string;
+    resource?: string;
+}
+
+/** One tool run. `executed: false` means the tool did not run, and `summary` says why. */
+export interface Check {
+    id: string;
+    tool: string;
+    executed: boolean;
+    /** null when not executed or when the tool gave no verdict */
+    ok: boolean | null;
+    /** true when a failure of this check stops the pipeline */
+    blocking: boolean;
+    summary: string;
+    findings?: Finding[];
+    durationMs?: number;
+}
+
+export interface Review {
+    agentId: AgentId;
+    model: string | null;
+    text: string | null;
+    /** why there is no review (no model configured, token budget, provider error) */
+    skipped?: string;
+    inputTokens?: number;
+    outputTokens?: number;
+}
+
+export interface StageRecord {
+    id: StageId;
+    title: string;
+    agentId: AgentId | null;
+    status: StageStatus;
+    summary: string;
+    checks: Check[];
+    review?: Review;
+    startedAt?: string;
+    finishedAt?: string;
+}
+
+export interface ReleaseEntry {
+    image: string;
+    commit: string | null;
+    at: string;
+    result: 'healthy' | 'unhealthy' | 'build-failed' | 'rolled-back';
+}
+
+export interface ReleaseState {
+    container: string;
+    port: number;
+    containerPort: number;
+    image: string | null;
+    status: 'building' | 'starting' | 'healthy' | 'unhealthy' | 'stopped' | 'build-failed';
+    url: string | null;
+    dockerfile?: 'repository' | 'generated';
+    buildSeconds?: number;
+    lastProbe?: { at: string; reachable: boolean; status: number | null; ms: number };
+    log?: string;
+    history: ReleaseEntry[];
+}
+
+export const STAGES: Array<{ id: StageId; title: string; agentId: AgentId | null }> = [
+    { id: 'analyze', title: 'Analyze repository', agentId: 'bootstrap-agent' },
+    { id: 'generate', title: 'Generate bundle', agentId: 'infra-agent' },
+    { id: 'verify', title: 'Validate and scan', agentId: 'pipeline-agent' },
+    { id: 'cost', title: 'Cost and budget', agentId: 'finops-agent' },
+    { id: 'approval', title: 'Approval', agentId: null },
+    { id: 'provision', title: 'Provision (LocalStack)', agentId: 'infra-agent' },
+    { id: 'release', title: 'Build, run and probe', agentId: 'sre-agent' },
+];
+
+export function freshPipeline(): StageRecord[] {
+    return STAGES.map((s) => ({ ...s, status: 'pending', summary: '', checks: [] }));
+}

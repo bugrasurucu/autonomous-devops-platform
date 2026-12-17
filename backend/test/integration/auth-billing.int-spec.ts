@@ -25,8 +25,7 @@ describe('auth + billing against real PostgreSQL', () => {
         auth = new AuthService(prisma, jwt, { sendWelcome: jest.fn().mockResolvedValue(undefined) } as any);
         tenants = new TenantsService(prisma);
         const config = {
-            get: (k: string, d?: any) =>
-                ({ STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET } as any)[k] ?? d,
+            get: (k: string, d?: any) => (({ STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET }) as any)[k] ?? d,
         } as unknown as ConfigService;
         billing = new BillingService(config, prisma, tenants);
     });
@@ -45,8 +44,8 @@ describe('auth + billing against real PostgreSQL', () => {
             expect(res.token).toBeTruthy();
             expect(JSON.stringify(res)).not.toContain('passwordHash');
             const row = await prisma.user.findUnique({ where: { email } });
-            expect(row!.passwordHash).toMatch(/^\$2[aby]\$/);
-            expect(row!.passwordHash).not.toContain('correct horse');
+            expect(row.passwordHash).toMatch(/^\$2[aby]\$/);
+            expect(row.passwordHash).not.toContain('correct horse');
         });
 
         it('rejects duplicate registration and wrong passwords with the same generic message', async () => {
@@ -71,9 +70,9 @@ describe('auth + billing against real PostgreSQL', () => {
 
         it('blocks self-service paid upgrades when Stripe is configured, but allows downgrade', async () => {
             const u = await prisma.user.findUnique({ where: { email } });
-            await expect(auth.upgradePlan(u!.id, 'enterprise')).rejects.toThrow(ForbiddenException);
-            expect((await prisma.user.findUnique({ where: { id: u!.id } }))!.plan).toBe('free');
-            await expect(auth.upgradePlan(u!.id, 'free')).resolves.toBeDefined();
+            await expect(auth.upgradePlan(u.id, 'enterprise')).rejects.toThrow(ForbiddenException);
+            expect((await prisma.user.findUnique({ where: { id: u.id } })).plan).toBe('free');
+            await expect(auth.upgradePlan(u.id, 'free')).resolves.toBeDefined();
         });
 
         it('lets only exact ADMIN_EMAILS addresses bypass the paid-plan gate', async () => {
@@ -109,9 +108,13 @@ describe('auth + billing against real PostgreSQL', () => {
         });
 
         it('rejects a forged signature and changes nothing', async () => {
-            const { rawBody } = signed({ id: 'evt_1', type: 'checkout.session.completed', data: { object: { metadata: { orgId, plan: 'enterprise' }, subscription: 'sub_x' } } });
+            const { rawBody } = signed({
+                id: 'evt_1',
+                type: 'checkout.session.completed',
+                data: { object: { metadata: { orgId, plan: 'enterprise' }, subscription: 'sub_x' } },
+            });
             await expect(billing.handleWebhook(rawBody, 't=1,v1=deadbeef')).rejects.toThrow(BadRequestException);
-            expect((await prisma.organization.findUnique({ where: { id: orgId } }))!.plan).toBe('free');
+            expect((await prisma.organization.findUnique({ where: { id: orgId } })).plan).toBe('free');
         });
 
         it('rejects a payload signed with the wrong secret', async () => {
@@ -120,29 +123,43 @@ describe('auth + billing against real PostgreSQL', () => {
                 'whsec_attacker',
             );
             await expect(billing.handleWebhook(rawBody, signature)).rejects.toThrow(BadRequestException);
-            expect((await prisma.organization.findUnique({ where: { id: orgId } }))!.plan).toBe('free');
+            expect((await prisma.organization.findUnique({ where: { id: orgId } })).plan).toBe('free');
         });
 
         it('rejects a valid signature over a tampered body', async () => {
-            const { signature } = signed({ id: 'evt_3', type: 'checkout.session.completed', data: { object: { metadata: { orgId, plan: 'starter' }, subscription: 'sub_x' } } });
-            const tampered = Buffer.from(JSON.stringify({ id: 'evt_3', type: 'checkout.session.completed', data: { object: { metadata: { orgId, plan: 'enterprise' }, subscription: 'sub_x' } } }));
+            const { signature } = signed({
+                id: 'evt_3',
+                type: 'checkout.session.completed',
+                data: { object: { metadata: { orgId, plan: 'starter' }, subscription: 'sub_x' } },
+            });
+            const tampered = Buffer.from(
+                JSON.stringify({
+                    id: 'evt_3',
+                    type: 'checkout.session.completed',
+                    data: { object: { metadata: { orgId, plan: 'enterprise' }, subscription: 'sub_x' } },
+                }),
+            );
             await expect(billing.handleWebhook(tampered, signature)).rejects.toThrow(BadRequestException);
-            expect((await prisma.organization.findUnique({ where: { id: orgId } }))!.plan).toBe('free');
+            expect((await prisma.organization.findUnique({ where: { id: orgId } })).plan).toBe('free');
         });
 
         it('applies a correctly signed checkout.session.completed to the org', async () => {
-            const { rawBody, signature } = signed({ id: 'evt_4', type: 'checkout.session.completed', data: { object: { metadata: { orgId, plan: 'pro' }, subscription: 'sub_pro_1' } } });
+            const { rawBody, signature } = signed({
+                id: 'evt_4',
+                type: 'checkout.session.completed',
+                data: { object: { metadata: { orgId, plan: 'pro' }, subscription: 'sub_pro_1' } },
+            });
             await billing.handleWebhook(rawBody, signature);
             const org = await prisma.organization.findUnique({ where: { id: orgId } });
-            expect(org!.plan).toBe('pro');
-            expect(org!.stripeSubId).toBe('sub_pro_1');
-            expect(org!.monthlyTokenBudget).toBeGreaterThan(50_000);
+            expect(org.plan).toBe('pro');
+            expect(org.stripeSubId).toBe('sub_pro_1');
+            expect(org.monthlyTokenBudget).toBeGreaterThan(50_000);
         });
 
         it('reverts to free on customer.subscription.deleted', async () => {
             const { rawBody, signature } = signed({ id: 'evt_5', type: 'customer.subscription.deleted', data: { object: { id: 'sub_pro_1' } } });
             await billing.handleWebhook(rawBody, signature);
-            expect((await prisma.organization.findUnique({ where: { id: orgId } }))!.plan).toBe('free');
+            expect((await prisma.organization.findUnique({ where: { id: orgId } })).plan).toBe('free');
         });
     });
 });

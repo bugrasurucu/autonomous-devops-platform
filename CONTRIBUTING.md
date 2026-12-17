@@ -1,35 +1,81 @@
-# Contributing to autonomous-devops-platform
+# Contributing
 
-Thank you for your interest in contributing! Please take a moment to review these guidelines.
+Thanks for helping. This page covers how the repository is laid out, how to run it and what a pull request needs.
 
-## How to Contribute
+## Layout
 
-1. **Fork** the repository and create a branch from `main`.
-2. **Install** dependencies and make sure the project builds locally.
-3. **Make your changes** with clear, focused commits.
-4. **Test** your changes thoroughly before submitting.
-5. **Open a pull request** against `main` and fill in the PR template.
+| Path | What it is |
+|------|------------|
+| `backend/` | NestJS API: pipeline, agents, incidents, billing. Prisma schema and migrations in `backend/prisma` |
+| `frontend/` | Next.js web console and landing page |
+| `runner/` | The service that talks to Docker. No dependencies; tests use `node --test` |
+| `scanner/` | The job image with OpenTofu, Checkov and Hadolint |
+| `charts/orbitron/` | Helm chart |
+| `docs/` | Getting started, architecture, the keyless cloud guide and the design plan |
 
-## Reporting Bugs
+## Set up
 
-Use the [Bug Report](.github/ISSUE_TEMPLATE/bug_report.md) issue template and provide as much detail as possible.
+You need Node.js 24 and Docker.
 
-## Requesting Features
+```bash
+npm install && npm install --prefix backend && npm install --prefix frontend
+docker compose up -d postgres redis
+cp .env.example backend/.env
+npm run db:migrate
+npm run dev
+```
 
-Use the [Feature Request](.github/ISSUE_TEMPLATE/feature_request.md) issue template to propose new functionality.
+## Checks
 
-## Code Style
+Run these before you open a pull request. CI runs the same ones.
 
-- Follow the conventions already present in the codebase.
-- Keep commits small and descriptive.
-- Write meaningful commit messages.
+```bash
+npm run lint                                   # ESLint for both apps
+npm --prefix backend exec prettier -- --check "src/**/*.ts" "test/**/*.ts"
+npm test                                       # backend unit tests and runner tests
+npm run build
+```
 
-## Pull Request Guidelines
+Integration tests need a throw-away PostgreSQL. They wipe every table, so they refuse any database whose name does not contain `test`:
 
-- One logical change per PR.
-- Reference related issues with `Closes #<issue>` where applicable.
-- Ensure CI checks pass before requesting review.
+```bash
+docker run -d --name orbitron-pg-test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=orbitron_test -p 127.0.0.1:55432:5432 postgres:16-alpine
+export DATABASE_URL=postgresql://test:test@127.0.0.1:55432/orbitron_test
+npm --prefix backend exec prisma migrate deploy
+npm --prefix backend run test:integration
+```
 
-## Code of Conduct
+The runner's end-to-end test uses real Docker and builds two images:
 
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating you agree to abide by its terms.
+```bash
+docker build -t orbitron-scanner:latest scanner
+docker build -t orbitron-runner:e2e runner
+node runner/e2e.js    # see the header of the file for the environment it expects
+```
+
+## Database changes
+
+Edit `backend/prisma/schema.prisma`, then create a migration against a local database:
+
+```bash
+npm --prefix backend exec prisma migrate dev -- --name short_description
+```
+
+Commit the generated folder under `backend/prisma/migrations`. CI fails if the schema and the migrations disagree.
+
+## Conventions
+
+- Results are honest. A check that did not run says `NOT RUN`; nothing is filled in to look complete. Keep it that way in new code.
+- Anything that reaches Docker goes through the runner's allow-list. The API never gets the socket.
+- Outbound addresses a user can set go through `assertPublicUrl` in `backend/src/common/safe-url.ts`.
+- Interface text is sentence case, plain and specific. Errors say what happened and how to fix it.
+- Formatting is Prettier's; the configs are in each app.
+
+## Pull requests
+
+- One change per pull request, with a description of what changed and how you checked it. The template lists the checks.
+- Link the issue it closes, if there is one.
+- Security problems go through a private report, not an issue. See [SECURITY.md](SECURITY.md).
+
+This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).

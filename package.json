@@ -1,19 +1,24 @@
 {
     "name": "autonomous-devops-platform",
-    "version": "3.0.0",
-    "description": "Autonomous DevOps & Self-Healing Platform — Mission Control SaaS",
+    "version": "4.0.0",
+    "description": "Orbitron: turns a repository into a scanned, priced, running release, and keeps it answering",
     "private": true,
     "scripts": {
-        "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
-        "dev:backend": "cd backend && npm run start:dev",
-        "dev:frontend": "cd frontend && npm run dev",
-        "build": "cd backend && npm run build && cd ../frontend && npm run build",
-        "db:migrate": "cd backend && npx prisma migrate dev",
-        "db:generate": "cd backend && npx prisma generate",
-        "docker:up": "docker compose up -d",
+        "dev": "concurrently -n api,web \"npm run dev:backend\" \"npm run dev:frontend\"",
+        "dev:backend": "npm --prefix backend run start:dev",
+        "dev:frontend": "npm --prefix frontend run dev",
+        "build": "npm --prefix backend run build && npm --prefix frontend run build",
+        "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+        "test": "npm --prefix backend test && node --test runner/server.test.js",
+        "db:migrate": "npm --prefix backend exec prisma migrate deploy",
+        "db:generate": "npm --prefix backend exec prisma generate",
+        "docker:up": "docker compose up -d --build",
         "docker:down": "docker compose down"
     },
     "devDependencies": {
-        "concurrently": "^8.2.0"
+        "concurrently": "^9.2.0"
+    },
+    "engines": {
+        "node": ">=24"
     }
 }

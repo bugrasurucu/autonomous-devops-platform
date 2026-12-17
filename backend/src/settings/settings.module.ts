@@ -6,4 +6,4 @@ import { SettingsService } from './settings.service';
     controllers: [SettingsController],
     providers: [SettingsService],
 })
-export class SettingsModule { }
+export class SettingsModule {}

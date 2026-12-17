@@ -1,14 +1,15 @@
 import { Module } from '@nestjs/common';
+import { GithubModule } from '../github/github.module';
+import { TenantsModule } from '../tenants/tenants.module';
+import { TokenBudgetModule } from '../token-budget/token-budget.module';
+import { AgentRuntimeService } from './agent-runtime.service';
 import { AgentsController } from './agents.controller';
 import { AgentsService } from './agents.service';
-import { KagentBridgeModule } from '../kagent-bridge/kagent-bridge.module';
-import { TokenBudgetModule } from '../token-budget/token-budget.module';
-import { TenantsModule } from '../tenants/tenants.module';
 
 @Module({
-    imports: [KagentBridgeModule, TokenBudgetModule, TenantsModule],
+    imports: [TokenBudgetModule, TenantsModule, GithubModule],
     controllers: [AgentsController],
-    providers: [AgentsService],
-    exports: [AgentsService],
+    providers: [AgentsService, AgentRuntimeService],
+    exports: [AgentsService, AgentRuntimeService],
 })
-export class AgentsModule { }
+export class AgentsModule {}

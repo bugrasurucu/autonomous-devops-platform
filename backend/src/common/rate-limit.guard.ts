@@ -3,9 +3,9 @@ import { Reflector } from '@nestjs/core';
 import Redis from 'ioredis';
 
 const PLAN_LIMITS: Record<string, number> = {
-    free: 5000,         // 5000 req / min
-    starter: 10000,     // 10000 req / min
-    pro: 50000,         // 50000 req / min
+    free: 5000, // 5000 req / min
+    starter: 10000, // 10000 req / min
+    pro: 50000, // 50000 req / min
     enterprise: 500000, // effectively unlimited
 };
 
@@ -63,11 +63,7 @@ export class RateLimitGuard implements CanActivate {
         }
 
         // 2) Unmetered infrastructure endpoints (webhooks are signature-verified, probes are cheap).
-        if (
-            path.startsWith('/api/billing/webhook') ||
-            path.startsWith('/api/health') ||
-            path.startsWith('/api/logs/stream')
-        ) {
+        if (path.startsWith('/api/billing/webhook') || path.startsWith('/api/health') || path.startsWith('/api/logs/stream')) {
             return true;
         }
 

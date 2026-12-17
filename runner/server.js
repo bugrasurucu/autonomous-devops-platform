@@ -1,15 +1,16 @@
 'use strict';
 /**
- * Orbitron runner — the ONLY component that touches the Docker socket.
+ * Orbitron runner - the ONLY component that touches the Docker socket.
  *
- * It exposes a deliberately narrow HTTP API for the API server's "live containers" so that a compromised
- * API cannot ask the host's Docker daemon for arbitrary things:
- *   - one fixed image (nginx:alpine); no caller-supplied image, command, mounts, env or flags
- *   - container names must match orbitron-live-<[a-z0-9]+>
- *   - host ports limited to 4500-4899
- *   - memory <= 2048 MB, cpus <= 4
+ * A deliberately narrow HTTP API, so that a compromised API server cannot ask the host's Docker daemon for
+ * arbitrary things:
+ *   - releases build a repository's source from a fixed set of hosts (GitHub, GitLab, Bitbucket); the caller
+ *     never supplies an image, command, mount, env or docker flag
+ *   - images are tagged orbitron-app-<id>:<tag> and only those can be run again (rollback)
+ *   - container names must match orbitron-live-<[a-z0-9]+>; host ports 4500-4899; memory <= 2048 MB, cpus <= 4
+ *   - scans and LocalStack provisioning run in locked-down one-shot jobs of the scanner image
  *   - every request needs `Authorization: Bearer $RUNNER_TOKEN`; the server refuses to start without a token
- * No dependencies; docker is invoked with execFile (no shell).
+ * No dependencies; docker is invoked with execFile/spawn (no shell).
  */
 const http = require('http');
 const crypto = require('crypto');
@@ -18,7 +19,6 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 
-const LIVE_IMAGE = 'nginx:alpine';
 const PORT_MIN = 4500, PORT_MAX = 4899, MAX_MEMORY_MB = 2048, MAX_CPUS = 4, MAX_BODY = 600 * 1024;
 const NAME_RE = /^orbitron-live-[a-z0-9]{1,64}$/;
 const SCAN_TOOLS = new Set(['validate', 'checkov', 'hadolint']);
@@ -37,8 +37,22 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const PROVISION_ACTIONS = new Set(['plan', 'apply', 'destroy']);
 const VOLUME_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
-const DEFAULT_MIRROR = 'hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0';
+const DEFAULT_MIRROR = 'hashicorp/aws=~> 6.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0';
 const MIRROR_ITEM_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*=[~><=! 0-9.,-]{1,40}$/;
+
+// Release builds: source archives come only from these hosts; the path is built here, never taken from the caller.
+const SOURCE_HOSTS = {
+    github: (repo, ref) => ({ url: `https://api.github.com/repos/${repo}/tarball/${encodeURIComponent(ref)}`, auth: (t) => ({ Authorization: `Bearer ${t}` }) }),
+    gitlab: (repo, ref) => ({ url: `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}/repository/archive.tar.gz?sha=${encodeURIComponent(ref)}`, auth: (t) => ({ 'PRIVATE-TOKEN': t }) }),
+    bitbucket: (repo, ref) => ({ url: `https://bitbucket.org/${repo}/get/${encodeURIComponent(ref)}.tar.gz`, auth: (t) => ({ Authorization: `Bearer ${t}` }) }),
+};
+const REPO_RE = /^[A-Za-z0-9_.-]{1,100}(\/[A-Za-z0-9_.-]{1,100}){1,4}$/;
+const REF_RE = /^[A-Za-z0-9._\/-]{1,120}$/;
+const IMAGE_RE = /^orbitron-app-[a-z0-9]{1,64}:[a-z0-9][a-z0-9._-]{0,63}$/;
+const TAG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const PROBE_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,100}$/;
+const MAX_SOURCE_BYTES = 200 * 1024 * 1024;
+const MAX_DOCKERFILE = 64 * 1024;
 
 function localstackOverride(endpoint, region) {
     const services = ['apigateway', 'cloudformation', 'cloudwatch', 'dynamodb', 'ec2', 'ecr', 'events', 'iam', 'kinesis', 'kms', 'lambda', 'logs', 'route53', 's3', 'secretsmanager', 'sns', 'sqs', 'ssm', 'sts'];
@@ -72,6 +86,15 @@ function createRunner({
     mirrorProviders = process.env.MIRROR_PROVIDERS || DEFAULT_MIRROR,
     mirrorEnabled = process.env.RUNNER_MIRROR !== 'off',
     MIRROR_VOLUME = process.env.MIRROR_VOLUME || 'orbitron-tf-mirror',
+    // Releases build and run repository code on this Docker host; off unless the runner itself is told so.
+    release = process.env.RUNNER_RELEASE === 'on',
+    buildTimeoutMs = Number(process.env.BUILD_TIMEOUT_MS) || 900000,
+    // Where the runner reaches published container ports (host.docker.internal when the runner itself is a container).
+    probeHost = process.env.PROBE_HOST || '127.0.0.1',
+    // Host address released apps are published on. 127.0.0.1 keeps them off the network, but then the probe must reach the
+    // host's loopback: Docker Desktop's host.docker.internal does, Linux's host-gateway does not.
+    releaseBind = /^(\d{1,3}\.){3}\d{1,3}$/.test(process.env.RELEASE_BIND || '') ? process.env.RELEASE_BIND : '0.0.0.0',
+    fetchImpl = globalThis.fetch,
 }) {
     if (!VOLUME_RE.test(MIRROR_VOLUME)) throw new Error('MIRROR_VOLUME is not a valid volume name');
     const mirrorItems = mirrorProviders.split(';').map((x) => x.trim()).filter(Boolean);
@@ -153,6 +176,103 @@ function createRunner({
     const lockedDown = (workMb) => ['--read-only', '--tmpfs', `/work:rw,exec,size=${workMb}m,uid=10001,gid=10001`, '--tmpfs', '/tmp:rw,size=256m,uid=10001,gid=10001',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256', '--user', '10001:10001'];
 
+    /** Spawns docker with a hard timeout, keeping the last `keep` bytes of combined output. */
+    const dockerLong = (args, timeoutMs, keep = 16000) => new Promise((resolve) => {
+        const p = spawn(dockerBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '', timedOut = false;
+        const add = (c) => { out = (out + c.toString()).slice(-keep); };
+        p.stdout.on('data', add); p.stderr.on('data', add);
+        const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, timeoutMs);
+        p.on('error', (e) => { clearTimeout(timer); resolve({ code: 1, out: String(e.message), timedOut }); });
+        p.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? 137 : code ?? 1, out, timedOut }); });
+    });
+
+    /** Downloads the source archive of `repo@ref` from the fixed host and unpacks it (top directory stripped) into `dir`. */
+    const fetchSource = async (host, repo, ref, token, dir) => {
+        const src = SOURCE_HOSTS[host](repo, ref);
+        const headers = { 'User-Agent': 'orbitron-runner', ...(token ? src.auth(token) : {}) };
+        const res = await fetchImpl(src.url, { headers, redirect: 'follow', signal: AbortSignal.timeout(120000) });
+        if (res.status === 401 || res.status === 403 || res.status === 404) throw Object.assign(new Error(`source archive not available (HTTP ${res.status}); private repositories need a token with read access`), { status: 422 });
+        if (!res.ok || !res.body) throw Object.assign(new Error(`source download failed (HTTP ${res.status})`), { status: 502 });
+        const archive = path.join(dir, '..', `${path.basename(dir)}.tar.gz`);
+        const outFile = fs.createWriteStream(archive);
+        let size = 0;
+        try {
+            for await (const chunk of res.body) {
+                size += chunk.length;
+                if (size > MAX_SOURCE_BYTES) throw Object.assign(new Error('source archive is larger than 200 MB'), { status: 422 });
+                if (!outFile.write(chunk)) await new Promise((r) => outFile.once('drain', r));
+            }
+        } finally { await new Promise((r) => outFile.end(r)); }
+        await new Promise((resolve, reject) => execFile('tar', ['-xzf', archive, '-C', dir, '--strip-components=1', '--no-same-owner'], { timeout: 120000 }, (err, _o, stderr) => {
+            fs.rm(archive, { force: true }, () => {});
+            if (err) return reject(Object.assign(new Error(`could not unpack the source archive: ${String(stderr || err.message).split('\n')[0]}`), { status: 422 }));
+            resolve();
+        }));
+        return size;
+    };
+
+    const releaseLocks = new Set();
+    /**
+     * Builds the repository at `ref` (its own Dockerfile, or the generated one when it has none) and runs it as
+     * orbitron-live-<id> on `port`. Build output is returned (tail) so a failed build is explained, not hidden.
+     */
+    const runRelease = async (b) => {
+        if (!release) throw Object.assign(new Error('releases are disabled on this runner (RUNNER_RELEASE=on enables them)'), { status: 403 });
+        needName(b.name);
+        const id = b.name.slice('orbitron-live-'.length);
+        if (!Object.prototype.hasOwnProperty.call(SOURCE_HOSTS, b.host)) throw bad('Unknown source host');
+        if (typeof b.repo !== 'string' || !REPO_RE.test(b.repo) || b.repo.split('/').some((x) => x === '.' || x === '..')) throw bad('Invalid repo');
+        if (typeof b.ref !== 'string' || !REF_RE.test(b.ref) || b.ref.includes('..')) throw bad('Invalid ref');
+        if (typeof b.tag !== 'string' || !TAG_RE.test(b.tag)) throw bad('Invalid tag');
+        if (b.token !== undefined && (typeof b.token !== 'string' || b.token.length > 512 || /\s/.test(b.token))) throw bad('Invalid token');
+        if (b.dockerfile !== undefined && (typeof b.dockerfile !== 'string' || Buffer.byteLength(b.dockerfile) > MAX_DOCKERFILE)) throw bad('Invalid dockerfile');
+        if (b.dockerignore !== undefined && (typeof b.dockerignore !== 'string' || Buffer.byteLength(b.dockerignore) > MAX_DOCKERFILE)) throw bad('Invalid dockerignore');
+        const run = checkRun(b);
+        if (releaseLocks.has(id)) throw Object.assign(new Error('a release is already running for this deployment'), { status: 409 });
+        releaseLocks.add(id);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-src-'));
+        const started = Date.now();
+        try {
+            const bytes = await fetchSource(b.host, b.repo, b.ref, b.token, dir);
+            const hasOwn = fs.existsSync(path.join(dir, 'Dockerfile'));
+            if (!hasOwn && !b.dockerfile) throw Object.assign(new Error('the repository has no Dockerfile and none was supplied'), { status: 422 });
+            if (!hasOwn) fs.writeFileSync(path.join(dir, 'Dockerfile'), b.dockerfile);
+            if (b.dockerignore && !fs.existsSync(path.join(dir, '.dockerignore'))) fs.writeFileSync(path.join(dir, '.dockerignore'), b.dockerignore);
+            const image = `orbitron-app-${id}:${b.tag}`;
+            const build = await dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, dir], buildTimeoutMs);
+            const buildSeconds = Math.round((Date.now() - started) / 1000);
+            if (build.code !== 0) {
+                return { ok: false, stage: 'build', image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, timedOut: build.timedOut, log: build.out.slice(-6000) };
+            }
+            await startContainer(b.name, image, run);
+            return { ok: true, stage: 'run', image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, log: build.out.slice(-3000) };
+        } finally {
+            releaseLocks.delete(id);
+            fs.rm(dir, { recursive: true, force: true }, () => {});
+        }
+    };
+
+    const checkRun = (b) => {
+        if (!Number.isInteger(b.port) || b.port < PORT_MIN || b.port > PORT_MAX) throw bad(`Port must be ${PORT_MIN}-${PORT_MAX}`);
+        if (!Number.isInteger(b.containerPort) || b.containerPort < 1 || b.containerPort > 65535) throw bad('Invalid containerPort');
+        const memoryMb = b.memoryMb === undefined ? 512 : b.memoryMb;
+        const cpus = b.cpus === undefined ? 1 : b.cpus;
+        if (!Number.isInteger(memoryMb) || memoryMb < 64 || memoryMb > MAX_MEMORY_MB) throw bad(`memoryMb must be 64-${MAX_MEMORY_MB}`);
+        if (typeof cpus !== 'number' || !(cpus >= 0.1 && cpus <= MAX_CPUS)) throw bad(`cpus must be 0.1-${MAX_CPUS}`);
+        return { port: b.port, containerPort: b.containerPort, memoryMb, cpus };
+    };
+
+    /** Replaces orbitron-live-<id> with a container of `image`: limits, no new privileges, fewer capabilities, no restart loop. */
+    const startContainer = async (name, image, r) => {
+        await docker(['rm', '-f', name]).catch(() => {});
+        await docker(['run', '-d', '--name', name, '--label', `orbitron.release=${name}`, '-p', `${releaseBind}:${r.port}:${r.containerPort}`,
+            '-e', `PORT=${r.containerPort}`, '--memory', `${r.memoryMb}m`, '--memory-swap', `${r.memoryMb}m`, '--cpus', String(r.cpus),
+            '--pids-limit', '512', '--security-opt', 'no-new-privileges',
+            '--cap-drop', 'NET_RAW', '--cap-drop', 'MKNOD', '--cap-drop', 'SYS_CHROOT', '--cap-drop', 'AUDIT_WRITE', '--cap-drop', 'SETFCAP',
+            '--restart', 'on-failure:3', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=2', image]);
+    };
+
     const provisionLocks = new Set();
     const volumeExists = (vol) => new Promise((resolve) => execFile(dockerBin, ['volume', 'inspect', vol], (err) => resolve(!err)));
     /** The provider mirror (filled by the trusted refresh job) is mounted READ-ONLY into jobs that run `tofu init`. */
@@ -211,18 +331,31 @@ function createRunner({
     };
 
     const routes = {
-        'POST /v1/start': async (_q, b) => {
+        'POST /v1/release': async (_q, b) => runRelease(b),
+        // run an image an earlier release built for the same deployment (rollback)
+        'POST /v1/run': async (_q, b) => {
+            if (!release) throw Object.assign(new Error('releases are disabled on this runner'), { status: 403 });
             needName(b.name);
-            if (!Number.isInteger(b.port) || b.port < PORT_MIN || b.port > PORT_MAX) throw bad(`Port must be ${PORT_MIN}-${PORT_MAX}`);
-            if (typeof b.html !== 'string' || Buffer.byteLength(b.html) > 512 * 1024) throw bad('Invalid or oversized html');
-            const tmp = path.join(os.tmpdir(), `orbitron-${crypto.randomBytes(8).toString('hex')}.html`);
-            fs.writeFileSync(tmp, b.html);
+            const id = b.name.slice('orbitron-live-'.length);
+            if (typeof b.image !== 'string' || !IMAGE_RE.test(b.image) || !b.image.startsWith(`orbitron-app-${id}:`)) throw bad('Invalid image');
+            const r = checkRun(b);
+            try { await docker(['image', 'inspect', '--format', '{{.Id}}', b.image]); } catch { throw Object.assign(new Error('image not found on this host'), { status: 404 }); }
+            await startContainer(b.name, b.image, r);
+            return { ok: true, image: b.image };
+        },
+        'GET /v1/probe': async (q) => {
+            const port = Number(q.get('port'));
+            const p = q.get('path') || '/';
+            if (!Number.isInteger(port) || port < PORT_MIN || port > PORT_MAX) throw bad(`Port must be ${PORT_MIN}-${PORT_MAX}`);
+            if (!PROBE_PATH_RE.test(p) || p.includes('..')) throw bad('Invalid path');
+            const t0 = Date.now();
             try {
-                await docker(['rm', '-f', b.name]).catch(() => {});
-                await docker(['run', '-d', '--name', b.name, '-p', `${b.port}:80`, LIVE_IMAGE]);
-                await docker(['cp', tmp, `${b.name}:/usr/share/nginx/html/index.html`]);
-            } finally { fs.unlink(tmp, () => {}); }
-            return { ok: true };
+                const res = await fetchImpl(`http://${probeHost}:${port}${p}`, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+                await res.arrayBuffer().catch(() => undefined);
+                return { reachable: true, status: res.status, ms: Date.now() - t0 };
+            } catch (e) {
+                return { reachable: false, status: null, ms: Date.now() - t0, error: String((e && e.cause && e.cause.code) || (e && e.name) || 'error') };
+            }
         },
         'POST /v1/scan': async (_q, b, ctx) => {
             if (!SCAN_TOOLS.has(b.tool)) throw bad('Unknown tool');
@@ -260,7 +393,18 @@ function createRunner({
             return runProvision(b.action, b.deployId, files, region, ctx);
         },
         'POST /v1/mirror/refresh': async (_q, _b, ctx) => refreshMirror(ctx),
-        'POST /v1/remove': async (_q, b) => { await docker(['rm', '-f', needName(b.name)]).catch(() => {}); return { ok: true }; },
+        'POST /v1/remove': async (_q, b) => {
+            needName(b.name);
+            await docker(['rm', '-f', b.name]).catch(() => {});
+            let images = 0;
+            if (b.images === true) {
+                const out = await docker(['image', 'ls', '-q', '--filter', `label=orbitron.release=${b.name}`]).catch(() => ({ stdout: '' }));
+                const ids = [...new Set(out.stdout.split('\n').map((x) => x.trim()).filter(Boolean))];
+                if (ids.length) await docker(['image', 'rm', '-f', ...ids]).catch(() => {});
+                images = ids.length;
+            }
+            return { ok: true, images };
+        },
         'POST /v1/restart': async (_q, b) => { await docker(['restart', '-t', '10', needName(b.name)]); return { ok: true }; },
         'POST /v1/update': async (_q, b) => {
             needName(b.name);
@@ -281,10 +425,10 @@ function createRunner({
             const name = needName(q.get('name'));
             let out;
             try {
-                out = await docker(['inspect', '--format', '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}', name]);
+                out = await docker(['inspect', '--format', '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.Config.Image}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}', name]);
             } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
-            const [id, running, startedAt, status, mem, nano] = out.stdout.trim().split('|');
-            return { id, running: running === 'true', startedAt, status, memBytes: Number(mem) || 0, nanoCpus: Number(nano) || 0 };
+            const [id, running, startedAt, status, mem, nano, image, restarts, exitCode, oom] = out.stdout.trim().split('|');
+            return { id, running: running === 'true', startedAt, status, memBytes: Number(mem) || 0, nanoCpus: Number(nano) || 0, image, restartCount: Number(restarts) || 0, exitCode: Number(exitCode) || 0, oomKilled: oom === 'true' };
         },
         'GET /v1/logs': async (q) => {
             const name = needName(q.get('name'));
@@ -323,7 +467,7 @@ function createRunner({
     return server;
 }
 
-module.exports = { createRunner, LIVE_IMAGE };
+module.exports = { createRunner };
 
 if (require.main === module) {
     const port = Number(process.env.RUNNER_PORT || 4600);

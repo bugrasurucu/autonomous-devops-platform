@@ -2,8 +2,8 @@ import { NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DeploymentsService } from '../../src/deployments/deployments.service';
 import { IncidentsService } from '../../src/incidents/incidents.service';
-import { SettingsService } from '../../src/settings/settings.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { SettingsService } from '../../src/settings/settings.service';
 import { createPrisma, resetDatabase, uniq } from './helpers';
 
 describe('tenant isolation (real PostgreSQL)', () => {
@@ -15,20 +15,19 @@ describe('tenant isolation (real PostgreSQL)', () => {
     let bob: { id: string };
     let aliceDeploy: { id: string; deployId: string };
     let aliceIncident: { id: string };
+    const pipeline = { start: jest.fn(), notify: jest.fn(), isActive: () => false } as any;
+    const releases = { runtime: () => ({ kind: 'none' }), removeAll: jest.fn(), stop: jest.fn() } as any;
 
     beforeAll(async () => {
         prisma = await createPrisma();
         await resetDatabase(prisma);
         const emit = { emit: jest.fn() } as any;
-        deployments = new DeploymentsService(prisma, {} as any, {} as any, {} as any, {} as any, emit);
-        incidents = new IncidentsService(prisma, emit, {} as any);
+        deployments = new DeploymentsService(prisma, pipeline, releases, { getRepoToken: async () => null } as any);
+        incidents = new IncidentsService(prisma, emit, { remediate: jest.fn(), tick: jest.fn() } as any);
         settings = new SettingsService(prisma, { get: (_k: string, d?: any) => d } as unknown as ConfigService);
-
         alice = await prisma.user.create({ data: { email: `${uniq('alice')}@t.test`, passwordHash: 'x', name: 'Alice' } });
         bob = await prisma.user.create({ data: { email: `${uniq('bob')}@t.test`, passwordHash: 'x', name: 'Bob' } });
-        aliceDeploy = await prisma.deployment.create({
-            data: { userId: alice.id, deployId: uniq('DEP'), projectName: 'alice-app' },
-        });
+        aliceDeploy = await prisma.deployment.create({ data: { userId: alice.id, deployId: uniq('dep'), projectName: 'alice-app', status: 'success' } });
         aliceIncident = await prisma.incident.create({ data: { userId: alice.id, title: 'alice incident' } });
     });
 
@@ -39,22 +38,39 @@ describe('tenant isolation (real PostgreSQL)', () => {
 
     describe('deployments', () => {
         it("lists only the caller's deployments", async () => {
-            expect(await deployments.findAll(alice.id)).toHaveLength(1);
-            expect(await deployments.findAll(bob.id)).toHaveLength(0);
+            expect(await deployments.list(alice.id)).toHaveLength(1);
+            expect(await deployments.list(bob.id)).toHaveLength(0);
         });
 
-        it("cannot read another user's deployment by id or deployId", async () => {
-            expect(await deployments.findOne(bob.id, aliceDeploy.id)).toBeNull();
-            expect(await deployments.findOne(bob.id, aliceDeploy.deployId)).toBeNull();
-            expect(await deployments.findOne(alice.id, aliceDeploy.deployId)).not.toBeNull();
+        it("cannot read, approve, stop or delete another user's deployment", async () => {
+            await expect(deployments.get(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
+            await expect(deployments.approve(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
+            await expect(deployments.stop(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
+            await expect(deployments.remove(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
+            expect(await prisma.deployment.findUnique({ where: { id: aliceDeploy.id } })).not.toBeNull();
+            expect((await deployments.get(alice.id, aliceDeploy.deployId)).deployId).toBe(aliceDeploy.deployId);
         });
 
-        it("cannot stop or delete another user's deployment, and the row survives", async () => {
-            await expect(deployments.stop(bob.id, aliceDeploy.id)).rejects.toThrow('Deployment not found');
-            await expect(deployments.delete(bob.id, aliceDeploy.deployId)).rejects.toThrow('Deployment not found');
-            const still = await prisma.deployment.findUnique({ where: { id: aliceDeploy.id } });
-            expect(still).not.toBeNull();
-            expect(still!.status).not.toBe('cancelled');
+        it('validates input and starts the pipeline for a new deployment', async () => {
+            await expect(deployments.create(alice.id, { repo: 'not a repo', provider: 'aws' })).rejects.toThrow(/repository/);
+            await expect(deployments.create(alice.id, { repo: 'acme/api', provider: 'heroku' })).rejects.toThrow(/Provider/);
+            await expect(deployments.create(alice.id, { repo: 'acme/api', provider: 'aws', budget: -1 })).rejects.toThrow(/Budget/);
+            const d = await deployments.create(alice.id, {
+                repo: 'https://github.com/acme/api',
+                provider: 'gcp',
+                region: 'gcp:europe-west3',
+                environment: 'staging',
+                budget: 50,
+            });
+            expect(d).toMatchObject({ githubRepo: 'acme/api', provider: 'gcp', region: 'europe-west3', environment: 'staging', status: 'pending' });
+            expect(d.deployId).toMatch(/^dep-[0-9a-f]{10}$/);
+            expect(pipeline.start).toHaveBeenCalledWith(expect.objectContaining({ id: d.id }));
+        });
+
+        it('enforces the monthly plan limit', async () => {
+            const carol = await prisma.user.create({ data: { email: `${uniq('carol')}@t.test`, passwordHash: 'x' } });
+            await prisma.deployment.createMany({ data: Array.from({ length: 10 }, () => ({ userId: carol.id, deployId: uniq('dep'), projectName: 'x' })) });
+            await expect(deployments.create(carol.id, { repo: 'acme/api', provider: 'aws' })).rejects.toThrow(/10 deployments a month/);
         });
     });
 
@@ -63,13 +79,17 @@ describe('tenant isolation (real PostgreSQL)', () => {
             expect(await incidents.findAll(bob.id)).toHaveLength(0);
             await expect(incidents.resolve(bob.id, aliceIncident.id)).rejects.toThrow(NotFoundException);
             const row = await prisma.incident.findUnique({ where: { id: aliceIncident.id } });
-            expect(row!.status).toBe('active');
+            expect(row.status).toBe('active');
+        });
+
+        it("cannot link an incident to another user's deployment", async () => {
+            await expect(incidents.create(bob.id, { title: 'x', deployId: aliceDeploy.deployId })).rejects.toThrow(/No such deployment/);
         });
 
         it('the owner can resolve their own incident', async () => {
             await incidents.resolve(alice.id, aliceIncident.id, 'fixed');
             const row = await prisma.incident.findUnique({ where: { id: aliceIncident.id } });
-            expect(row!.status).toBe('resolved');
+            expect(row.status).toBe('resolved');
         });
     });
 
@@ -77,18 +97,19 @@ describe('tenant isolation (real PostgreSQL)', () => {
         it('stores keys encrypted, never returns the plaintext, and scopes deletion by owner', async () => {
             const secret = 'sk-live-super-secret-123456789';
             const created = await settings.createApiKey(alice.id, 'openai', secret, 'main');
-
             const raw = await prisma.apiKey.findUnique({ where: { id: created.id } });
-            expect(raw!.encryptedKey).not.toContain(secret);
-
+            expect(raw.encryptedKey).not.toContain(secret);
             const listed = await settings.getApiKeys(alice.id);
             expect(JSON.stringify(listed)).not.toContain(secret);
             expect(listed[0].maskedKey).toMatch(/\*\*\*\*/);
             expect(await settings.getApiKeys(bob.id)).toHaveLength(0);
-
             await expect(settings.deleteApiKey(bob.id, created.id)).rejects.toThrow(NotFoundException);
             expect(await prisma.apiKey.count({ where: { id: created.id } })).toBe(1);
             await expect(settings.deleteApiKey(alice.id, created.id)).resolves.toEqual({ deleted: true });
+        });
+
+        it('refuses unknown providers', async () => {
+            await expect(settings.createApiKey(alice.id, 'mystery', 'key-1234567890')).rejects.toThrow(/Provider/);
         });
     });
 });
