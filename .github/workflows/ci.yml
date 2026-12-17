@@ -54,14 +54,19 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
-      - name: Push Prisma schema to test DB
-        run: npx prisma db push --skip-generate
+      - name: Apply migrations to test DB (and fail on schema drift)
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
 
       - name: Type check
         run: npx tsc --noEmit
 
-      - name: Run DevOps Engine & Multi-Stack Benchmark Unit Tests
-        run: npx jest src/deployments/devops-engine.spec.ts --runInBand
+      - name: Unit tests (all suites)
+        run: npx jest --ci --runInBand --forceExit
+
+      - name: Integration tests (real PostgreSQL: tenant isolation, auth, Stripe webhook)
+        run: npm run test:integration
 
       - name: Build
         run: npm run build

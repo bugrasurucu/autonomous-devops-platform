@@ -22,6 +22,8 @@ _Last reviewed: 2026-12-17_
 - Real scanner execution (OpenTofu/Terraform validate, Checkov, Hadolint) when installed, with explicit `REAL` / `NOT RUN` reporting
 - Real `tofu plan/apply/destroy` against free LocalStack (`PROVISION_MODE=localstack`), approval-gated, verified end-to-end
 - Real incident detection from Prometheus (`SIGNALS_ENABLED=true`), debounced and verified against a real Prometheus
+- Prisma history repaired: two migrations contained pasted error output and `migrate deploy` failed from scratch. Replaced with one generated baseline; CI checks drift; the container no longer runs `db push --accept-data-loss`
+- Integration tests on real PostgreSQL (17 tests), mutation-checked
 - Measured step durations (no random timings)
 - Health (`/api/health`, `/api/health/ready`), Prometheus metrics, Docker/Helm packaging, CI/CD, CodeQL
 
@@ -33,6 +35,5 @@ _Last reviewed: 2026-12-17_
 | P0 | Remove the Docker socket from the API container (move builds/containers to a runner) | Socket access is root-equivalent on the host |
 | P1 | Live pricing (Infracost / cloud pricing APIs) | Cost gate currently uses a static price model |
 | P1 | Cloud-side incident signals and *executed* remediation | Prometheus detection is real; CloudWatch/Cloud Monitoring ingestion and remediation actions are not |
-| P1 | Integration tests: orchestrator, billing webhooks, tenant isolation | Backend has unit tests only for auth, engine, tools, DTOs |
-| P2 | Prisma migration baseline + `migrate deploy` in CI | Avoid `db push` drift |
+| P1 | Integration tests for the deployment orchestrator | Tenant isolation, auth and Stripe webhooks are covered against real Postgres; the orchestrator run loop is not |
 | P2 | PagerDuty / Opsgenie production alert wiring | Channel catalog exists, delivery untested |

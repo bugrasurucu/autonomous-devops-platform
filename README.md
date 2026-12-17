@@ -298,12 +298,26 @@ All routes are under `/api` and need `Authorization: Bearer <JWT>` unless noted.
 
 ```bash
 cd backend
-npm test            # unit tests (auth, deployments engine, agent tools, DTOs, escaping)
-npm run build
-npx tsc --noEmit
+npm test                 # unit tests (auth, engine, agent tools, provisioning, signals, DTOs, escaping)
+npx tsc --noEmit && npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) type-checks, runs unit tests and builds backend and frontend; CD publishes images to GHCR and lints the Helm chart; CodeQL runs on every push.
+**Integration tests** run against a real, throw-away PostgreSQL and cover what unit tests with mocks cannot: tenant isolation (deployments, incidents, API keys), auth against real rows, the paid-plan gate, and Stripe webhook signature verification (forged, wrong-secret and tampered payloads are rejected; a correctly signed event updates the org).
+
+```bash
+docker run -d --name orbitron-pg-test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=orbitron_test -p 127.0.0.1:55432:5432 postgres:16-alpine
+cd backend
+export DATABASE_URL="postgresql://test:test@127.0.0.1:55432/orbitron_test?schema=public"
+npx prisma migrate deploy
+npm run test:integration
+```
+
+The suite **truncates every table**, so it refuses to run unless `DATABASE_URL` is a local database whose URL contains `test`. The tests were mutation-checked: deliberately removing the user scoping from `findOne`/`resolve` or the paid-plan gate makes them fail.
+
+**Migrations:** history is a single generated baseline (`prisma/migrations/20260617000000_baseline`). CI applies it with `prisma migrate deploy` and fails on schema drift (`prisma migrate diff --exit-code`). The container entrypoint runs `migrate deploy` — never `db push` — and adopts a legacy `db push` database as the baseline automatically.
+
+CI (`.github/workflows/ci.yml`) type-checks, runs all unit tests, runs the integration suite against a Postgres service, and builds backend and frontend; CD publishes images to GHCR and lints the Helm chart; CodeQL runs on every push.
 
 ---
 
@@ -315,8 +329,7 @@ Highest-value gaps, in order:
 2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
 3. **Runner isolation** — move user-influenced work (scans, builds, live containers) off the API host so the API no longer needs the Docker socket.
 4. **Incident data (cloud side)** — Prometheus signals are real now; add CloudWatch / Cloud Monitoring ingestion and make remediation actions execute instead of being modelled.
-5. **Test depth** — integration tests for the deployment orchestrator, billing webhooks and tenant isolation.
-6. **Migrations hygiene** — baseline and squash Prisma migrations safely; never use `db push` outside throw-away databases.
+5. **Test depth** — integration tests for the deployment orchestrator itself (tenant isolation, auth and Stripe webhooks are covered), plus frontend and Cypress E2E in CI.
 
 The long-form plan (Turkish) is in [ORBITRON_MASTER_PLAN.md](ORBITRON_MASTER_PLAN.md); current status is tracked in [ORBITRON_PRODUCTION_PLAN.md](ORBITRON_PRODUCTION_PLAN.md).
 

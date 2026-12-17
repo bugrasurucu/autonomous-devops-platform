@@ -13,6 +13,9 @@ CREATE TYPE "DeployStatus" AS ENUM ('pending', 'running', 'success', 'failed', '
 -- CreateEnum
 CREATE TYPE "IncidentStatus" AS ENUM ('active', 'investigating', 'resolved');
 
+-- CreateEnum
+CREATE TYPE "CloudProvider" AS ENUM ('aws', 'azure', 'gcp');
+
 -- CreateTable
 CREATE TABLE "users" (
     "id" TEXT NOT NULL,
@@ -26,6 +29,10 @@ CREATE TABLE "users" (
     "github_username" TEXT,
     "deploy_limit" INTEGER NOT NULL DEFAULT 5,
     "deploy_count" INTEGER NOT NULL DEFAULT 0,
+    "two_factor_secret" TEXT,
+    "two_factor_enabled" BOOLEAN NOT NULL DEFAULT false,
+    "two_factor_last_step" INTEGER,
+    "two_factor_recovery_hashes" TEXT,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
 
@@ -113,6 +120,7 @@ CREATE TABLE "deployments" (
     "github_repo" TEXT,
     "github_branch" TEXT,
     "status" "DeployStatus" NOT NULL DEFAULT 'pending',
+    "provider" "CloudProvider" NOT NULL DEFAULT 'aws',
     "region" TEXT NOT NULL DEFAULT 'us-east-1',
     "environment" TEXT NOT NULL DEFAULT 'production',
     "budget" DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -214,6 +222,20 @@ CREATE TABLE "audit_logs" (
     CONSTRAINT "audit_logs_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "notification_channels" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "config" TEXT NOT NULL,
+    "enabledOn" TEXT NOT NULL,
+    "enabled" BOOLEAN NOT NULL DEFAULT true,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "notification_channels_pkey" PRIMARY KEY ("id")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
 
@@ -256,6 +278,9 @@ CREATE INDEX "scaling_events_user_id_idx" ON "scaling_events"("user_id");
 -- CreateIndex
 CREATE INDEX "audit_logs_user_id_created_at_idx" ON "audit_logs"("user_id", "created_at");
 
+-- CreateIndex
+CREATE INDEX "notification_channels_user_id_idx" ON "notification_channels"("user_id");
+
 -- AddForeignKey
 ALTER TABLE "organization_members" ADD CONSTRAINT "organization_members_org_id_fkey" FOREIGN KEY ("org_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -286,13 +311,6 @@ ALTER TABLE "agent_executions" ADD CONSTRAINT "agent_executions_user_id_fkey" FO
 -- AddForeignKey
 ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-┌─────────────────────────────────────────────────────────┐
-│  Update available 5.22.0 -> 7.8.0                       │
-│                                                         │
-│  This is a major update - please follow the guide at    │
-│  https://pris.ly/d/major-version-upgrade                │
-│                                                         │
-│  Run the following to update                            │
-│    npm i --save-dev prisma@latest                       │
-│    npm i @prisma/client@latest                          │
-└─────────────────────────────────────────────────────────┘
+-- AddForeignKey
+ALTER TABLE "notification_channels" ADD CONSTRAINT "notification_channels_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
