@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ArtifactFile, findBinary, run, sanitizeArtifactPath } from './external-tools';
+import { ArtifactFile, findBinary, remoteScanner, run, sanitizeArtifactPath, selectArtifacts } from './external-tools';
+import { ScanOutcome } from '../runtime/container-runtime';
 
 /**
  * Real OpenTofu provisioning against a LOCAL emulator (LocalStack Community) — free, no cloud account.
@@ -12,6 +13,9 @@ import { ArtifactFile, findBinary, run, sanitizeArtifactPath } from './external-
  *  - The endpoint is fixed to localhost; callers cannot choose it. Credentials are dummy values.
  *  - apply / destroy require an explicit `approved` flag.
  *  - Each deployment gets its own workspace dir (local state) so destroy can find what apply created.
+ *  - With RUNNER_URL set, plan/apply/destroy run as ephemeral jobs on the runner (non-root, read-only, no
+ *    capabilities, state in a per-deployment volume); the runner fixes the endpoint, network and credentials and
+ *    also requires approved=true. SCAN_MODE=local keeps the in-process path for development.
  */
 
 export type ProvisionMode = 'disabled' | 'localstack';
@@ -105,8 +109,62 @@ function tofuBin(): string | null {
     return findBinary(['tofu', 'terraform']);
 }
 
+
+/** Splits the job's stdout at the @@@ markers written by scanner/provision.sh. */
+export function parseJobOutput(stdout: string): { planJson: string; outputJson: string } {
+    const plan = stdout.indexOf('@@@PLAN_JSON@@@');
+    const out = stdout.indexOf('@@@OUTPUT_JSON@@@');
+    const planJson = plan >= 0 ? stdout.slice(plan + '@@@PLAN_JSON@@@'.length, out >= 0 ? out : undefined).trim() : '';
+    const outputJson = out >= 0 ? stdout.slice(out + '@@@OUTPUT_JSON@@@'.length).trim() : '';
+    return { planJson, outputJson };
+}
+
+function outputsFrom(json: string): Record<string, unknown> {
+    try {
+        const parsed = JSON.parse(json || '{}');
+        return Object.fromEntries(Object.entries(parsed).map(([k, v]: [string, any]) => [k, v?.sensitive ? '(sensitive)' : v?.value]));
+    } catch {
+        return {};
+    }
+}
+
+/** Maps a runner job outcome (see scanner/provision.sh exit codes) to a ProvisionResult; never claims success on its own. */
+function interpretJob(action: ProvisionResult['action'], o: ScanOutcome): ProvisionResult | null {
+    if (!o.available) return skipped(action, `provisioning job unavailable: ${(o.stderr.split('\n').find(Boolean) ?? 'unknown error').slice(0, 200)}`);
+    const fail = (summary: string): ProvisionResult => ({ action, executed: true, ok: false, mode: 'localstack', summary });
+    if (o.timedOut) return fail('provisioning job timed out');
+    switch (o.code) {
+        case 0: return null; // success; caller builds the summary
+        case 10: return fail(`init failed: ${firstLine(o.stderr)}`);
+        case 11: return fail(`plan failed: ${firstLine(o.stderr)}`);
+        case 12: return fail(`apply failed: ${firstLine(o.stderr)}`);
+        case 13: return fail(`destroy failed: ${firstLine(o.stderr)}`);
+        case 20: return skipped(action, 'No provisioned state found for this deployment');
+        default: return fail(`job exited with code ${o.code}: ${firstLine(o.stderr)}`);
+    }
+}
+
+async function runRemote(action: ProvisionResult['action'], deployId: string, files: ArtifactFile[], approved: boolean, region: string): Promise<ProvisionResult | null> {
+    const remote = remoteScanner();
+    if (!remote) return null;
+    if (provisionMode() === 'disabled') return skipped(action, 'PROVISION_MODE is not "localstack" — provisioning disabled');
+    const tf = action === 'destroy' ? [] : selectArtifacts((files ?? []).filter((f) => /\.tf$/i.test(f?.name ?? '')));
+    if (action !== 'destroy' && tf.length === 0) return skipped(action, 'No .tf files supplied');
+    const o = await remote.provision(action, { deployId: workspaceId(deployId), files: tf, region, approved });
+    const failed = interpretJob(action, o);
+    if (failed) return failed;
+    const { planJson, outputJson } = parseJobOutput(o.stdout);
+    if (action === 'destroy') return { action, executed: true, ok: true, mode: 'localstack', summary: 'all resources destroyed and workspace removed' };
+    const changes = summarizePlanJson(planJson);
+    const planSummary = `+${changes.create} to add, ~${changes.update} to change, -${changes.delete} to destroy (LocalStack)`;
+    if (action === 'plan') return { action, executed: true, ok: true, mode: 'localstack', summary: planSummary, changes };
+    return { action, executed: true, ok: true, mode: 'localstack', summary: `applied: ${planSummary}`, changes, outputs: outputsFrom(outputJson) };
+}
+
 export async function planInfrastructure(deployId: string, files: ArtifactFile[], region = 'us-east-1'): Promise<ProvisionResult> {
     if (provisionMode() === 'disabled') return skipped('plan', 'PROVISION_MODE is not "localstack" — provisioning disabled');
+    const remote = await runRemote('plan', deployId, files, false, region);
+    if (remote) return remote;
     const bin = tofuBin();
     if (!bin) return skipped('plan', 'OpenTofu/Terraform not installed on the API host');
     const src = prepareWorkspace(workspaceId(deployId), files, region);
@@ -130,6 +188,9 @@ export async function planInfrastructure(deployId: string, files: ArtifactFile[]
 
 export async function applyInfrastructure(deployId: string, files: ArtifactFile[], approved: boolean, region = 'us-east-1'): Promise<ProvisionResult> {
     if (!approved) return skipped('apply', 'Blocked: apply requires explicit human approval (approved=true)');
+    if (provisionMode() === 'disabled') return skipped('apply', 'PROVISION_MODE is not "localstack" — provisioning disabled');
+    const remote = await runRemote('apply', deployId, files, true, region);
+    if (remote) return remote;
     const planned = await planInfrastructure(deployId, files, region);
     if (!planned.executed || !planned.ok) return { ...planned, action: 'apply' };
     const bin = tofuBin()!;
@@ -150,6 +211,8 @@ export async function applyInfrastructure(deployId: string, files: ArtifactFile[
 export async function destroyInfrastructure(deployId: string, approved: boolean): Promise<ProvisionResult> {
     if (!approved) return skipped('destroy', 'Blocked: destroy requires explicit human approval (approved=true)');
     if (provisionMode() === 'disabled') return skipped('destroy', 'PROVISION_MODE is not "localstack" — provisioning disabled');
+    const remote = await runRemote('destroy', deployId, [], true, 'us-east-1');
+    if (remote) return remote;
     const bin = tofuBin();
     if (!bin) return skipped('destroy', 'OpenTofu/Terraform not installed on the API host');
     const id = workspaceId(deployId);

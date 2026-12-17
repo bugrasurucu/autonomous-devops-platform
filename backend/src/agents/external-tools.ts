@@ -134,7 +134,7 @@ export async function run(
  * memory/cpu/pid limits, non-root, no platform secrets) whenever RUNNER_URL is configured. SCAN_MODE=local forces
  * the old in-process behaviour (development on a machine with the tools installed).
  */
-function remoteScanner(): RemoteRunnerRuntime | null {
+export function remoteScanner(): RemoteRunnerRuntime | null {
     if (process.env.SCAN_MODE === 'local') return null;
     const rt = getContainerRuntime();
     return rt instanceof RemoteRunnerRuntime ? rt : null;

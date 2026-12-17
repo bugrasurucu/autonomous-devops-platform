@@ -1,4 +1,5 @@
-import { LocalDockerRuntime, RemoteRunnerRuntime, createContainerRuntime, ExecFn, MAX_CPUS, MAX_MEMORY_MB } from './container-runtime';
+import * as http from 'http';
+import { nodeHttpFetch, LocalDockerRuntime, RemoteRunnerRuntime, createContainerRuntime, ExecFn, MAX_CPUS, MAX_MEMORY_MB } from './container-runtime';
 
 const NAME = 'orbitron-live-dep1';
 
@@ -79,5 +80,37 @@ describe('createContainerRuntime', () => {
         expect(createContainerRuntime({ RUNNER_URL: 'http://runner:4600', RUNNER_TOKEN: 'abcdefabcdefabcdef' } as any).kind).toBe('remote-runner');
         expect(createContainerRuntime({} as any).kind).toBe('local-docker');
         expect(() => createContainerRuntime({ RUNNER_URL: 'http://runner:4600' } as any)).toThrow('RUNNER_TOKEN');
+    });
+});
+
+describe('nodeHttpFetch', () => {
+    const serve = (handler: http.RequestListener) => new Promise<{ url: string; close: () => void }>((resolve) => {
+        const server = http.createServer(handler);
+        server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${(server.address() as any).port}`, close: () => { server.closeAllConnections(); server.close(); } }));
+    });
+
+    it('sends method, headers and body, and parses JSON responses incl. non-2xx', async () => {
+        const seen: any[] = [];
+        const s = await serve((req, res) => {
+            let body = ''; req.on('data', (c) => (body += c));
+            req.on('end', () => { seen.push({ m: req.method, a: req.headers.authorization, body }); res.writeHead(req.url === '/bad' ? 400 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: req.url !== '/bad' })); });
+        });
+        const ok = await nodeHttpFetch(`${s.url}/x`, { method: 'POST', headers: { authorization: 'Bearer t' }, body: '{"a":1}' });
+        expect(ok.status).toBe(200);
+        expect(await ok.json()).toEqual({ ok: true });
+        expect(seen[0]).toEqual({ m: 'POST', a: 'Bearer t', body: '{"a":1}' });
+        const bad = await nodeHttpFetch(`${s.url}/bad`, { method: 'GET', headers: {} });
+        expect(bad.ok).toBe(false);
+        expect(bad.status).toBe(400);
+        s.close();
+    });
+
+    it('honours the abort signal (the caller sets the time limit, not the HTTP client)', async () => {
+        const s = await serve(() => { /* never answers */ });
+        const ctrl = new AbortController();
+        const p = nodeHttpFetch(`${s.url}/slow`, { method: 'GET', headers: {}, signal: ctrl.signal });
+        setTimeout(() => ctrl.abort(), 100);
+        await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+        s.close();
     });
 });

@@ -10,19 +10,21 @@ const TOKEN = 'test-token-0123456789';
 const NAME = 'orbitron-live-dep1';
 
 // A fake `docker` that records its argv and answers inspect/logs like the real CLI.
-function setup() {
+function setup(opts = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-docker-'));
     const log = path.join(dir, 'calls.log');
     const bin = path.join(dir, 'docker');
     fs.writeFileSync(bin, `#!/bin/sh
 echo "$@" >> "${log}"
 case "$1" in
+  run) case " $* " in *" -i "*) cat > "${dir}/last.tar"; [ "$FAKE_SLOW" = 1 ] && sleep 5 ;; esac ;;
+  volume) [ "$2" = inspect ] && [ "$FAKE_NOVOL" = 1 ] && exit 1 ;;
   inspect) [ "$FAKE_MISSING" = 1 ] && { echo "Error: No such object" >&2; exit 1; }; echo "abc123def456|true|2026-01-01T00:00:00Z|running|268435456|500000000" ;;
   logs) echo "line one"; echo "line two" >&2 ;;
 esac
 exit 0
 `, { mode: 0o755 });
-    const server = createRunner({ token: TOKEN, dockerBin: bin });
+    const server = createRunner({ token: TOKEN, dockerBin: bin, ...opts });
     return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
         const base = `http://127.0.0.1:${server.address().port}`;
         const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []);
@@ -31,7 +33,8 @@ exit 0
             headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
             body: body === undefined ? undefined : JSON.stringify(body),
         }).then(async (r) => ({ status: r.status, body: await r.json() }));
-        resolve({ server, call, calls, close: () => { server.closeAllConnections(); server.close(); } });
+        const stdinFile = (n) => require('child_process').execFileSync('tar', ['-xOf', path.join(dir, 'last.tar'), `./${n}`]).toString();
+        resolve({ server, call, calls, stdinFile, close: () => { server.closeAllConnections(); server.close(); } });
     }));
 }
 
@@ -122,7 +125,7 @@ test('scan runs one allow-listed tool in a locked-down job and returns its outpu
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.body.available, true);
     const run = t.calls().find((c) => c.startsWith('run '));
-    for (const flag of ['--rm', '--pull never', '--network none', '--read-only', '--cap-drop ALL', 'no-new-privileges', '--pids-limit 256', '--memory 1g', '--user 10001:10001']) {
+    for (const flag of ['--rm', '--pull never', '--network none', '--read-only', '--cap-drop ALL', 'no-new-privileges', '--pids-limit 256', '--memory 1g', '--user 10001:10001', 'size=512m']) {
         assert.ok(run.includes(flag), `missing ${flag} in: ${run}`);
     }
     assert.ok(run.endsWith('orbitron-scanner:latest checkov'));
@@ -136,6 +139,7 @@ test('only validate gets network access (provider download); the others run with
     await t.call('POST', '/v1/scan', { tool: 'hadolint', files: [{ name: 'Dockerfile', content: 'FROM x' }] });
     const runs = t.calls().filter((c) => c.startsWith('run '));
     assert.ok(runs[0].includes('--network bridge') && runs[0].endsWith(' validate'));
+    assert.ok(runs[0].includes('size=1536m') && runs[0].includes('--memory 3g')); // room for provider binaries
     assert.ok(runs[1].includes('--network none') && runs[1].endsWith(' hadolint'));
     t.close();
 });
@@ -154,5 +158,128 @@ test('scan rejects unknown tools, traversal paths and oversized or excessive art
     ];
     for (const b of bad) assert.strictEqual((await t.call('POST', '/v1/scan', b)).status, 400, JSON.stringify(b).slice(0, 80));
     assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+const PROV = { provision: true, provisionEndpoint: 'http://localstack:4566', provisionNetwork: 'orb-net' };
+const TF = [{ name: 'main.tf', content: 'resource "aws_s3_bucket" "b" {}' }];
+
+test('provisioning is disabled unless the runner itself enables it', async () => {
+    const t = await setup();
+    const r = await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF });
+    assert.strictEqual(r.status, 403);
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('plan runs in a locked-down job with a tmpfs state (no state yet), fixed network, dummy credentials and a runner-generated override', async () => {
+    process.env.FAKE_NOVOL = '1';
+    const t = await setup(PROV);
+    const r = await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF, region: 'eu-west-1', image: 'evil', network: 'host', endpoint: 'http://169.254.169.254', env: { X: 'y' } });
+    assert.strictEqual(r.status, 200);
+    const run = t.calls().find((c) => c.startsWith('run '));
+    for (const f of ['--network orb-net', '--read-only', '--cap-drop ALL', 'no-new-privileges', '--user 10001:10001', '--pull never', '--tmpfs /state:', '-e AWS_ACCESS_KEY_ID=test', '-e AWS_DEFAULT_REGION=eu-west-1', '--entrypoint /usr/local/bin/provision']) {
+        assert.ok(run.includes(f), `missing ${f} in ${run}`);
+    }
+    assert.ok(run.endsWith('orbitron-scanner:latest plan'));
+    assert.ok(!run.includes('evil') && !run.includes('host ') && !run.includes('169.254') && !run.includes('-v '));
+    delete process.env.FAKE_NOVOL;
+    const override = t.stdinFile('orbitron_override.tf');
+    assert.ok(override.includes('http://localstack:4566') && override.includes('eu-west-1') && !override.includes('169.254'));
+    assert.ok(t.stdinFile('main.tf').includes('aws_s3_bucket'));
+    t.close();
+});
+
+test('apply uses the per-deployment state volume; a caller-supplied override file is replaced', async () => {
+    const t = await setup(PROV);
+    const files = [...TF, { name: 'orbitron_override.tf', content: 'provider "aws" { endpoints { s3 = "https://real.aws" } }' }];
+    const r = await t.call('POST', '/v1/provision', { action: 'apply', deployId: 'DEP-1', files, approved: true });
+    assert.strictEqual(r.status, 200);
+    const run = t.calls().find((c) => c.startsWith('run '));
+    assert.ok(run.includes('-v orbitron-prov-DEP-1:/state') && run.endsWith(' apply'));
+    assert.ok(!t.stdinFile('orbitron_override.tf').includes('real.aws'));
+    t.close();
+});
+
+test('apply and destroy require approved=true on the runner too', async () => {
+    const t = await setup(PROV);
+    for (const action of ['apply', 'destroy']) {
+        for (const approved of [undefined, false, 'true', 1]) {
+            const r = await t.call('POST', '/v1/provision', { action, deployId: 'DEP-1', files: TF, approved });
+            assert.strictEqual(r.status, 400, `${action} approved=${approved}`);
+        }
+    }
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('provision rejects bad ids, regions, actions and non-.tf files without running docker', async () => {
+    const t = await setup(PROV);
+    const bad = [
+        { action: 'plan', deployId: '../x', files: TF },
+        { action: 'plan', deployId: 'a b', files: TF },
+        { action: 'plan', deployId: 'DEP-1', files: TF, region: 'us-east-1; rm -rf /' },
+        { action: 'shell', deployId: 'DEP-1', files: TF },
+        { action: 'plan', deployId: 'DEP-1', files: [{ name: 'run.sh', content: 'x' }] },
+        { action: 'plan', deployId: 'DEP-1', files: [{ name: '../a.tf', content: 'x' }] },
+        { action: 'plan', deployId: 'DEP-1', files: [] },
+    ];
+    for (const b of bad) assert.strictEqual((await t.call('POST', '/v1/provision', b)).status, 400, JSON.stringify(b).slice(0, 70));
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('destroy with no state volume reports it without starting a job; with one it destroys then removes the volume', async () => {
+    process.env.FAKE_NOVOL = '1';
+    let t = await setup(PROV);
+    const none = await t.call('POST', '/v1/provision', { action: 'destroy', deployId: 'DEP-1', approved: true });
+    assert.strictEqual(none.body.code, 20);
+    assert.ok(!t.calls().some((c) => c.startsWith('run ')));
+    t.close();
+    delete process.env.FAKE_NOVOL;
+
+    t = await setup(PROV);
+    const ok = await t.call('POST', '/v1/provision', { action: 'destroy', deployId: 'DEP-1', approved: true });
+    assert.strictEqual(ok.body.code, 0);
+    const c = t.calls();
+    assert.ok(c.some((x) => x.startsWith('run ') && x.includes('-v orbitron-prov-DEP-1:/state') && x.endsWith(' destroy')));
+    assert.ok(c.includes('volume rm -f orbitron-prov-DEP-1'));
+    t.close();
+});
+
+test('the emulator endpoint must be a local emulator host', async () => {
+    const t = await setup({ ...PROV, provisionEndpoint: 'https://s3.amazonaws.com' });
+    assert.strictEqual((await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF })).status, 400);
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('a job is killed and its lock released when the caller disconnects', async () => {
+    process.env.FAKE_SLOW = '1';
+    const t = await setup(PROV);
+    const base = `http://127.0.0.1:${t.server.address().port}`;
+    const ctrl = new AbortController();
+    const slow = fetch(base + '/v1/provision', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ action: 'plan', deployId: 'DEP-9', files: TF }),
+    }).catch(() => 'aborted');
+    await new Promise((r) => setTimeout(r, 600));
+    ctrl.abort();
+    assert.strictEqual(await slow, 'aborted');
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(t.calls().some((c) => /^rm -f orbitron-job-[0-9a-f]{16}$/.test(c)), 'job container was not removed');
+    delete process.env.FAKE_SLOW;
+    // the lock is gone, so the same deployment can start a new job
+    const again = await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-9', files: TF });
+    assert.strictEqual(again.status, 200);
+    t.close();
+});
+
+test('plan mounts an existing state volume read-only so it reports what apply already created', async () => {
+    const t = await setup(PROV);
+    await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF });
+    const run = t.calls().find((c) => c.startsWith('run '));
+    assert.ok(run.includes('-v orbitron-prov-DEP-1:/state:ro') && !run.includes('--tmpfs /state'), run);
     t.close();
 });

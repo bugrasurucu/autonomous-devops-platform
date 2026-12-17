@@ -6,9 +6,12 @@ RUN pip install --no-cache-dir checkov==3.2.* \
 COPY --from=ghcr.io/opentofu/opentofu:1.10 /usr/local/bin/tofu /usr/local/bin/tofu
 COPY --from=hadolint/hadolint:v2.12.0-alpine /bin/hadolint /usr/local/bin/hadolint
 COPY scan.sh /usr/local/bin/scan
-RUN chmod 0755 /usr/local/bin/scan
+COPY provision.sh /usr/local/bin/provision
+# /state is initialised from the image the first time a named volume is mounted, so uid 10001 can write to it
+RUN chmod 0755 /usr/local/bin/scan /usr/local/bin/provision && mkdir -p /state && chown 10001:10001 /state
 ENV HOME=/tmp \
     TF_IN_AUTOMATION=1 TF_INPUT=0 CHECKPOINT_DISABLE=1 \
     BC_SKIP_MAPPING=TRUE CHECKOV_DISABLE_UPDATE_CHECK=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
+# scan jobs use the default entrypoint; provisioning jobs override it with /usr/local/bin/provision
 ENTRYPOINT ["/usr/local/bin/scan"]

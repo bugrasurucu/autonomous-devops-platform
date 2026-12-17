@@ -204,7 +204,7 @@ When an agent calls `iac.plan` or `security.scan` with generated files, Orbitron
 Safety properties ([`external-tools.ts`](backend/src/agents/external-tools.ts)):
 
 - Files are validated once (absolute or `..` paths dropped; ≤ 50 files, ≤ 256 KB each, ≤ 4 MB total) and the runner re-validates them.
-- **Runner jobs** (`scanner/` image: OpenTofu + Checkov + Hadolint): one tool per container, artifacts streamed in as a tar on stdin, then `--rm`, **non-root (uid 10001), read-only root filesystem, tmpfs workdir, all capabilities dropped, `no-new-privileges`, 1 GB / 2 CPU / 256 pids, no environment, no image pulls**. Checkov and Hadolint run with `--network none`; only `tofu validate` has network, because `init` downloads providers. Callers cannot influence any docker flag. Build the image with `docker compose --profile live build scanner`; if it is missing the result is `NOT RUN`, never a pass.
+- **Runner jobs** (`scanner/` image: OpenTofu + Checkov + Hadolint): one tool per container, artifacts streamed in as a tar on stdin, then `--rm`, **non-root (uid 10001), read-only root filesystem, tmpfs workdir, all capabilities dropped, `no-new-privileges`, 1 GB / 2 CPU / 256 pids (3 GB and a 1.5 GB workdir for `validate`, which unpacks provider binaries), no environment, no image pulls**. Checkov and Hadolint run with `--network none`; only `tofu validate` has network, because `init` downloads providers. Callers cannot influence any docker flag. Build the image with `docker compose --profile live build scanner`; if it is missing the result is `NOT RUN`, never a pass.
 - The local fallback runs via `execFile` (no shell), with a timeout and a **minimal environment** — tools never see `JWT_SECRET`, API keys or database URLs.
 - Runner jobs download providers on every `validate` (no shared cache across tenants, so a malicious provider cannot poison later runs); the local fallback keeps a shared plugin cache so only the first `init` is slow.
 - Tools run via `execFile` (no shell), with a timeout and a **minimal environment** — they never see `JWT_SECRET`, API keys or database URLs.
@@ -223,8 +223,14 @@ brew install opentofu hadolint checkov     # macOS (all free / open source)
 Orbitron can run **real** `tofu plan` / `apply` / `destroy` without a cloud account by targeting [LocalStack Community](https://github.com/localstack/localstack), a free AWS emulator.
 
 ```bash
-docker compose --profile localstack up -d localstack      # AWS emulator on 127.0.0.1:4566
-export PROVISION_MODE=localstack                          # off by default
+# Recommended: provisioning runs as ephemeral jobs on the runner (the API needs no tofu and no Docker access)
+export RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600
+export RUNNER_PROVISION=localstack PROVISION_MODE=localstack          # both off by default
+docker compose --profile live --profile localstack up -d --build
+
+# Development without the runner: tofu on your machine against localhost:4566
+docker compose --profile localstack up -d localstack
+export PROVISION_MODE=localstack SCAN_MODE=local
 ```
 
 | Agent tool | Behavior |
@@ -234,6 +240,8 @@ export PROVISION_MODE=localstack                          # off by default
 | `cloud.destroy` | Real `tofu destroy` using the deployment's saved state. Same approval rule |
 
 Safety properties ([`provision-runner.ts`](backend/src/agents/provision-runner.ts)): the endpoint is restricted to local hosts, credentials are dummy values, a generated override retargets the `aws` provider, each deployment has its own state workspace, and `PROVISION_MODE=aws` is deliberately **not** a valid mode. Note the deterministic plan model and the real plan can disagree (the model counted 4 resources where tofu planned 3) — the real number wins and both are shown.
+
+**Runner jobs.** With `RUNNER_URL` set, `plan` / `apply` / `destroy` each run in a fresh container from the `scanner/` image: non-root, read-only root filesystem, tmpfs workdir (1.5 GB, for provider binaries), all capabilities dropped, `no-new-privileges`, 3 GB / 2 CPU / 256 pids. The **runner**, not the API, fixes the emulator endpoint (`PROVISION_ENDPOINT`, local hosts only), the Docker network, the dummy credentials and the image, and generates the provider override itself; callers only send `.tf` files, a deployment id and a region. Provisioning is a second opt-in on the runner (`RUNNER_PROVISION=localstack`) and `apply` / `destroy` need `approved=true` there as well. Terraform state and the applied configuration live in a per-deployment Docker volume (`orbitron-prov-<id>`), so a later `destroy` finds what `apply` created and removes the volume afterwards; one job per deployment at a time. Jobs have network access (provider download, LocalStack) — fine for an emulator, which is why there is still no real-AWS mode.
 
 Limits: LocalStack Community does not emulate every service (for example RDS and parts of ECS are paid features), so bundles using them will fail to plan there.
 
@@ -351,7 +359,7 @@ Highest-value gaps, in order:
 
 1. **Real provisioning** — run `tofu plan` / `apply` in an isolated runner (ephemeral container/job with scoped OIDC credentials) behind the approval gate.
 2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
-3. **Runner hardening** — the API holds no Docker socket and scans run as locked-down jobs; next: a pre-baked provider mirror for faster `validate`, and moving the LocalStack `tofu apply` (`PROVISION_MODE=localstack`) into the same job model.
+3. **Runner hardening** — the API holds no Docker socket and neither scans nor LocalStack provisioning run in the API process; next: a pre-baked provider mirror for faster jobs and, for real clouds, scoped OIDC credentials injected into the job.
 4. **Cloud-side incidents** — Prometheus signals and container remediation are real; add CloudWatch / Cloud Monitoring ingestion and remediation of cloud resources (via the approval-gated provisioning runner).
 5. **Test depth** — frontend tests and Cypress E2E in CI (backend integration coverage includes tenant isolation, auth, Stripe webhooks and the orchestrator loop).
 

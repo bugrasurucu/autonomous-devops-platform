@@ -1,4 +1,6 @@
 import { execFile as nodeExecFile } from 'child_process';
+import * as http from 'http';
+import * as https from 'https';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -69,6 +71,8 @@ export interface ScanOutcome {
     timedOut?: boolean;
 }
 export const SCAN_TIMEOUT_MS = 200_000;
+export const PROVISION_TIMEOUT_MS = 620_000;
+export type ProvisionAction = 'plan' | 'apply' | 'destroy';
 
 export type ExecFn = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 const defaultExec: ExecFn = promisify(nodeExecFile) as unknown as ExecFn;
@@ -140,12 +144,39 @@ type FetchFn = (url: string, init: { method: string; headers: Record<string, str
     ok: boolean; status: number; json(): Promise<any>;
 }>;
 
+/**
+ * Minimal JSON client on node:http(s). Global fetch gives up waiting for response headers after 300 s, which is
+ * shorter than a provisioning job can legitimately take; this one only stops at the caller's abort signal.
+ */
+export const nodeHttpFetch: FetchFn = (url, init) =>
+    new Promise((resolve, reject) => {
+        const u = new URL(url);
+        const mod = u.protocol === 'https:' ? https : http;
+        const req = mod.request(u, { method: init.method, headers: init.headers }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+                const text = Buffer.concat(chunks).toString('utf8');
+                const status = res.statusCode ?? 0;
+                resolve({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text) });
+            });
+            res.on('error', reject);
+        });
+        req.on('error', reject);
+        if (init.signal) {
+            const onAbort = () => { req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
+            if (init.signal.aborted) onAbort(); else init.signal.addEventListener('abort', onAbort, { once: true });
+        }
+        if (init.body) req.write(init.body);
+        req.end();
+    });
+
 export class RemoteRunnerRuntime implements ContainerRuntime {
     readonly kind = 'remote-runner' as const;
     constructor(
         private readonly baseUrl: string,
         private readonly token: string,
-        private readonly fetchFn: FetchFn = fetch as unknown as FetchFn,
+        private readonly fetchFn: FetchFn = nodeHttpFetch,
         private readonly timeoutMs = 60_000,
     ) {
         if (!token) throw new Error('RUNNER_TOKEN is required when RUNNER_URL is set');
@@ -197,6 +228,18 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
                 stderr: String(r.stderr ?? ''),
                 timedOut: Boolean(r.timedOut),
             };
+        } catch (e: any) {
+            return { available: false, code: 1, stdout: '', stderr: String(e?.message ?? e), timedOut: false };
+        }
+    }
+    /** tofu plan/apply/destroy against LocalStack in an ephemeral job; the runner decides endpoint, network and credentials. */
+    async provision(
+        action: ProvisionAction,
+        body: { deployId: string; files?: Array<{ name: string; content: string }>; region?: string; approved?: boolean },
+    ): Promise<ScanOutcome> {
+        try {
+            const r = await this.call('POST', '/v1/provision', { action, ...body }, false, PROVISION_TIMEOUT_MS);
+            return { available: r.available !== false, code: Number(r.code ?? 1), stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), timedOut: Boolean(r.timedOut) };
         } catch (e: any) {
             return { available: false, code: 1, stdout: '', stderr: String(e?.message ?? e), timedOut: false };
         }

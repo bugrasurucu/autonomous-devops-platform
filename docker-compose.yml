@@ -88,6 +88,10 @@ services:
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}   # the runner refuses to start unless this is set (>= 16 chars)
       SCANNER_IMAGE: orbitron-scanner:latest
+      # LocalStack provisioning jobs (off unless you set RUNNER_PROVISION=localstack on the runner)
+      RUNNER_PROVISION: ${RUNNER_PROVISION:-}
+      PROVISION_ENDPOINT: http://localstack:4566
+      PROVISION_NETWORK: orbitron-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
@@ -130,6 +134,8 @@ services:
       - "127.0.0.1:4566:4566"
     environment:
       SERVICES: s3,ec2,iam,sts,logs,cloudwatch,dynamodb,sqs,sns,lambda,secretsmanager,ssm,kms,events
+    networks:
+      - orbitron
 
   prometheus:
     image: prom/prometheus:latest
@@ -167,4 +173,5 @@ volumes:
 
 networks:
   orbitron:
+    name: orbitron-net   # fixed so runner jobs can join it (LocalStack provisioning)
     driver: bridge
