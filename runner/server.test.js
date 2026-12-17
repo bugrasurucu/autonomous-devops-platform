@@ -115,3 +115,44 @@ test('a missing container is a 404', async () => {
     delete process.env.FAKE_MISSING;
     t.close();
 });
+
+test('scan runs one allow-listed tool in a locked-down job and returns its output', async () => {
+    const t = await setup();
+    const r = await t.call('POST', '/v1/scan', { tool: 'checkov', files: [{ name: 'terraform/main.tf', content: 'x' }], image: 'evil/img', network: 'host' });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.available, true);
+    const run = t.calls().find((c) => c.startsWith('run '));
+    for (const flag of ['--rm', '--pull never', '--network none', '--read-only', '--cap-drop ALL', 'no-new-privileges', '--pids-limit 256', '--memory 1g', '--user 10001:10001']) {
+        assert.ok(run.includes(flag), `missing ${flag} in: ${run}`);
+    }
+    assert.ok(run.endsWith('orbitron-scanner:latest checkov'));
+    assert.ok(!run.includes('evil/img') && !run.includes('host') && !run.includes('-e ') && !run.includes('-v '));
+    t.close();
+});
+
+test('only validate gets network access (provider download); the others run with none', async () => {
+    const t = await setup();
+    await t.call('POST', '/v1/scan', { tool: 'validate', files: [{ name: 'main.tf', content: 'x' }] });
+    await t.call('POST', '/v1/scan', { tool: 'hadolint', files: [{ name: 'Dockerfile', content: 'FROM x' }] });
+    const runs = t.calls().filter((c) => c.startsWith('run '));
+    assert.ok(runs[0].includes('--network bridge') && runs[0].endsWith(' validate'));
+    assert.ok(runs[1].includes('--network none') && runs[1].endsWith(' hadolint'));
+    t.close();
+});
+
+test('scan rejects unknown tools, traversal paths and oversized or excessive artifacts without running docker', async () => {
+    const t = await setup();
+    const ok = [{ name: 'main.tf', content: 'x' }];
+    const bad = [
+        { tool: 'sh', files: ok },
+        { tool: 'checkov', files: [] },
+        { tool: 'checkov', files: [{ name: '../etc/passwd', content: 'x' }] },
+        { tool: 'checkov', files: [{ name: '/abs/path', content: 'x' }] },
+        { tool: 'checkov', files: [{ name: 'a.tf', content: 'x'.repeat(300 * 1024) }] },
+        { tool: 'checkov', files: Array.from({ length: 51 }, (_, i) => ({ name: `f${i}.tf`, content: 'x' })) },
+        { tool: 'checkov', files: [{ name: 'a.tf', content: 5 }] },
+    ];
+    for (const b of bad) assert.strictEqual((await t.call('POST', '/v1/scan', b)).status, 400, JSON.stringify(b).slice(0, 80));
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});

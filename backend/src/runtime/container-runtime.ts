@@ -59,6 +59,17 @@ export function assertLimits(l: { memoryMb?: number; cpus?: number }): void {
     }
 }
 
+export type ScanTool = 'validate' | 'checkov' | 'hadolint';
+export interface ScanOutcome {
+    /** false = the job could not run at all (runner/scanner image unavailable) */
+    available: boolean;
+    code: number;
+    stdout: string;
+    stderr: string;
+    timedOut?: boolean;
+}
+export const SCAN_TIMEOUT_MS = 200_000;
+
 export type ExecFn = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 const defaultExec: ExecFn = promisify(nodeExecFile) as unknown as ExecFn;
 
@@ -140,9 +151,9 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
         if (!token) throw new Error('RUNNER_TOKEN is required when RUNNER_URL is set');
     }
 
-    private async call(method: 'GET' | 'POST', route: string, body?: unknown, allow404 = false): Promise<any> {
+    private async call(method: 'GET' | 'POST', route: string, body?: unknown, allow404 = false, timeoutMs = this.timeoutMs): Promise<any> {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
         try {
             const res = await this.fetchFn(`${this.baseUrl.replace(/\/+$/, '')}${route}`, {
                 method,
@@ -174,6 +185,21 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
             const r = await this.call('GET', `/v1/logs?name=${encodeURIComponent(name)}&tail=${Math.floor(tail)}`, undefined, true);
             return Array.isArray(r?.logs) ? r.logs : [];
         } catch { return []; }
+    }
+    /** Runs one scanner tool in an ephemeral, network-restricted job on the runner. */
+    async scan(tool: ScanTool, files: Array<{ name: string; content: string }>): Promise<ScanOutcome> {
+        try {
+            const r = await this.call('POST', '/v1/scan', { tool, files }, false, SCAN_TIMEOUT_MS);
+            return {
+                available: r.available !== false,
+                code: Number(r.code ?? 1),
+                stdout: String(r.stdout ?? ''),
+                stderr: String(r.stderr ?? ''),
+                timedOut: Boolean(r.timedOut),
+            };
+        } catch (e: any) {
+            return { available: false, code: 1, stdout: '', stderr: String(e?.message ?? e), timedOut: false };
+        }
     }
     async restart(name: string) { assertName(name); await this.call('POST', '/v1/restart', { name }); }
     async update(name: string, limits: { memoryMb?: number; cpus?: number }) {

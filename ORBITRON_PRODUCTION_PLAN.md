@@ -8,7 +8,7 @@ _Last reviewed: 2026-12-17_
 
 ### Security hardening
 - `JWT_SECRET` / `ENCRYPTION_KEY` mandatory (≥ 32 chars) in production; `docker-compose.prod.yml` fails fast without them
-- Docker socket removed from the API container and image; live containers and incident remediation go through the narrow, token-protected `runner/` service (fixed image, name/port/resource allow-list, tested)
+- Docker socket removed from the API container and image; live containers and incident remediation go through the narrow, token-protected `runner/` service (fixed image, name/port/resource allow-list, tested); `tofu validate`, Checkov and Hadolint run as ephemeral, locked-down jobs there (non-root, read-only, no capabilities, no network except provider download)
 - Strict CORS and WebSocket origin allow-list (`FRONTEND_URL`); no more allow-all fallback
 - JWT-authenticated SSE log stream; TOTP 2FA with replay protection; signed OAuth `state`
 - Admin/unlimited quota only through `ADMIN_EMAILS` (exact match) — no name/e-mail substring checks
@@ -35,7 +35,7 @@ _Last reviewed: 2026-12-17_
 | Priority | Item | Why it matters |
 |:--:|------|----------------|
 | P0 | Provisioning against a **real** cloud account (isolated runner, scoped OIDC credentials, approval gate) | Real `tofu plan/apply/destroy` works against LocalStack only |
-| P1 | Move scans (`tofu`, Checkov, Hadolint) out of the API process into ephemeral jobs | They run as isolated child processes with a minimal environment, but still on the API host |
 | P1 | Live pricing (Infracost / cloud pricing APIs) | Cost gate currently uses a static price model |
 | P1 | Cloud-side incident signals and remediation of cloud resources | Prometheus detection and local-container remediation are real; CloudWatch/Cloud Monitoring ingestion and cloud-resource remediation are not |
+| P2 | Run `tofu apply/destroy` (LocalStack mode) in the runner job model too, and add a pre-baked provider mirror | `plan/apply` still run as an isolated child process of the API; only the scans moved |
 | P2 | PagerDuty / Opsgenie production alert wiring | Channel catalog exists, delivery untested |

@@ -87,11 +87,22 @@ services:
     container_name: orbitron-runner
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}   # the runner refuses to start unless this is set (>= 16 chars)
+      SCANNER_IMAGE: orbitron-scanner:latest
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - orbitron
     restart: unless-stopped
+
+  # Scanner job image (OpenTofu + Checkov + Hadolint). Only built here; the runner starts it as an ephemeral,
+  # locked-down container per scan. `docker compose --profile live build scanner` after changing it.
+  scanner:
+    profiles: ["live"]
+    build:
+      context: ./scanner
+    image: orbitron-scanner:latest
+    entrypoint: ["true"]
+    restart: "no"
 
   frontend:
     build:

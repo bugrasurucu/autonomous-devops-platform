@@ -16,13 +16,23 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 const LIVE_IMAGE = 'nginx:alpine';
 const PORT_MIN = 4500, PORT_MAX = 4899, MAX_MEMORY_MB = 2048, MAX_CPUS = 4, MAX_BODY = 600 * 1024;
 const NAME_RE = /^orbitron-live-[a-z0-9]{1,64}$/;
+const SCAN_TOOLS = new Set(['validate', 'checkov', 'hadolint']);
+const SCAN_MAX_FILES = 50, SCAN_MAX_FILE = 256 * 1024, SCAN_MAX_TOTAL = 4 * 1024 * 1024, SCAN_MAX_OUT = 8 * 1024 * 1024;
+const SCAN_BODY_LIMIT = 6 * 1024 * 1024;
 
-function createRunner({ token, dockerBin = 'docker' }) {
+function safeRelPath(name) {
+    if (typeof name !== 'string' || !name || name.includes('\0')) return null;
+    const n = path.posix.normalize(name.replace(/\\/g, '/'));
+    if (n.startsWith('/') || n === '..' || n.startsWith('../') || n === '.' || n.endsWith('/')) return null;
+    return n;
+}
+
+function createRunner({ token, dockerBin = 'docker', scannerImage = process.env.SCANNER_IMAGE || 'orbitron-scanner:latest', scanTimeoutMs = 180000 }) {
     if (!token || token.length < 16) throw new Error('RUNNER_TOKEN must be set (at least 16 characters)');
     const tokenBuf = Buffer.from(token);
 
@@ -43,11 +53,55 @@ function createRunner({ token, dockerBin = 'docker' }) {
         return given.length === tokenBuf.length && crypto.timingSafeEqual(given, tokenBuf);
     };
 
-    const readJson = (req) => new Promise((resolve, reject) => {
-        let size = 0; const chunks = [];
-        req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(bad('Body too large')); req.destroy(); } else chunks.push(c); });
-        req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}); } catch { reject(bad('Invalid JSON')); } });
+    const readJson = (req, limit = MAX_BODY) => new Promise((resolve, reject) => {
+        let size = 0; let tooBig = false; const chunks = [];
+        req.on('data', (c) => { size += c.length; if (size > limit) tooBig = true; else chunks.push(c); });
+        req.on('end', () => { if (tooBig) return reject(bad('Body too large')); try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}); } catch { reject(bad('Invalid JSON')); } });
         req.on('error', reject);
+    });
+
+
+    /**
+     * One scanner tool in an ephemeral container: artifacts are streamed in as a tar on stdin, nothing from the
+     * caller is a docker flag. No network except `validate` (provider download), read-only root, tmpfs workdir,
+     * all capabilities dropped, non-root, memory/cpu/pid limits, no env, no pulls, removed afterwards.
+     */
+    const runScan = (tool, files) => new Promise((resolve) => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-scan-'));
+        const finish = (r) => { fs.rm(dir, { recursive: true, force: true }, () => {}); resolve(r); };
+        try {
+            for (const f of files) {
+                const target = path.join(dir, f.name);
+                if (!target.startsWith(dir + path.sep)) continue;
+                fs.mkdirSync(path.dirname(target), { recursive: true });
+                fs.writeFileSync(target, f.content);
+            }
+        } catch (e) { return finish({ available: false, code: 1, stdout: '', stderr: `could not stage artifacts: ${e.message}`, timedOut: false }); }
+        const name = `orbitron-scan-${crypto.randomBytes(8).toString('hex')}`;
+        const args = ['run', '--rm', '-i', '--name', name, '--pull', 'never',
+            '--network', tool === 'validate' ? 'bridge' : 'none',
+            '--read-only', '--tmpfs', '/work:rw,exec,size=512m,uid=10001,gid=10001', '--tmpfs', '/tmp:rw,size=256m,uid=10001,gid=10001',
+            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+            '--pids-limit', '256', '--memory', '1g', '--memory-swap', '1g', '--cpus', '2',
+            '--user', '10001:10001', scannerImage, tool];
+        const tar = spawn('tar', ['-c', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        const job = spawn(dockerBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        let stdout = '', stderr = '', timedOut = false, done = false;
+        const cap = (cur, chunk) => (cur.length < SCAN_MAX_OUT ? cur + chunk.toString() : cur);
+        job.stdout.on('data', (c) => { stdout = cap(stdout, c); });
+        job.stderr.on('data', (c) => { stderr = cap(stderr, c); });
+        tar.stdout.pipe(job.stdin);
+        job.stdin.on('error', () => {});
+        const timer = setTimeout(() => { timedOut = true; execFile(dockerBin, ['rm', '-f', name], () => {}); job.kill('SIGKILL'); }, scanTimeoutMs);
+        const end = (code, spawnErr) => {
+            if (done) return; done = true; clearTimeout(timer);
+            if (spawnErr) return finish({ available: false, code: 1, stdout: '', stderr: String(spawnErr.message).slice(0, 300), timedOut: false });
+            const missingImage = /Unable to find image|No such image|pull access denied/i.test(stderr);
+            if (missingImage) return finish({ available: false, code: code ?? 1, stdout: '', stderr: `scanner image ${scannerImage} not found - build it: docker compose --profile live build scanner`, timedOut: false });
+            finish({ available: true, code: typeof code === 'number' ? code : 1, stdout, stderr: stderr.slice(0, 4000), timedOut });
+        };
+        job.on('error', (e) => end(null, e));
+        job.on('close', (code) => end(code));
     });
 
     const routes = {
@@ -63,6 +117,20 @@ function createRunner({ token, dockerBin = 'docker' }) {
                 await docker(['cp', tmp, `${b.name}:/usr/share/nginx/html/index.html`]);
             } finally { fs.unlink(tmp, () => {}); }
             return { ok: true };
+        },
+        'POST /v1/scan': async (_q, b) => {
+            if (!SCAN_TOOLS.has(b.tool)) throw bad('Unknown tool');
+            if (!Array.isArray(b.files) || b.files.length === 0 || b.files.length > SCAN_MAX_FILES) throw bad(`files must be 1-${SCAN_MAX_FILES}`);
+            let total = 0; const files = [];
+            for (const f of b.files) {
+                const rel = safeRelPath(f && f.name);
+                if (!rel || typeof f.content !== 'string') throw bad('Invalid file entry');
+                const bytes = Buffer.byteLength(f.content);
+                total += bytes;
+                if (bytes > SCAN_MAX_FILE || total > SCAN_MAX_TOTAL) throw bad('Artifacts too large');
+                files.push({ name: rel, content: f.content });
+            }
+            return runScan(b.tool, files);
         },
         'POST /v1/remove': async (_q, b) => { await docker(['rm', '-f', needName(b.name)]).catch(() => {}); return { ok: true }; },
         'POST /v1/restart': async (_q, b) => { await docker(['restart', '-t', '10', needName(b.name)]); return { ok: true }; },
@@ -107,7 +175,7 @@ function createRunner({ token, dockerBin = 'docker' }) {
             if (!authorized(req)) return send(401, { error: 'unauthorized' });
             const handler = routes[`${req.method} ${url.pathname}`];
             if (!handler) return send(404, { error: 'not found' });
-            const body = req.method === 'POST' ? await readJson(req) : {};
+            const body = req.method === 'POST' ? await readJson(req, url.pathname === '/v1/scan' ? SCAN_BODY_LIMIT : MAX_BODY) : {};
             send(200, await handler(url.searchParams, body));
         } catch (e) {
             send(e.status || 500, { error: e.message || 'error' });

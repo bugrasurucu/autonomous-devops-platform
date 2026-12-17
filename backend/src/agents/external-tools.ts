@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
+import { getContainerRuntime, RemoteRunnerRuntime, ScanOutcome, ScanTool } from '../runtime/container-runtime';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,21 +49,35 @@ export function sanitizeArtifactPath(name: string): string | null {
     return normalized;
 }
 
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+
+/** Validates names/sizes once, for both the local and the runner path. */
+export function selectArtifacts(files: ArtifactFile[]): ArtifactFile[] {
+    const out: ArtifactFile[] = [];
+    let total = 0;
+    for (const file of (files ?? []).slice(0, MAX_FILES)) {
+        const rel = sanitizeArtifactPath(file?.name);
+        if (!rel || typeof file.content !== 'string') continue;
+        const bytes = Buffer.byteLength(file.content);
+        if (bytes > MAX_FILE_BYTES || total + bytes > MAX_TOTAL_BYTES) continue;
+        total += bytes;
+        out.push({ name: rel, content: file.content });
+    }
+    return out;
+}
+
 function writeArtifacts(files: ArtifactFile[]): { dir: string; written: string[] } {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-tool-'));
     const written: string[] = [];
-    for (const file of files.slice(0, MAX_FILES)) {
-        const rel = sanitizeArtifactPath(file?.name);
-        if (!rel || typeof file.content !== 'string' || Buffer.byteLength(file.content) > MAX_FILE_BYTES) continue;
-        const target = path.join(dir, rel);
+    for (const file of selectArtifacts(files)) {
+        const target = path.join(dir, file.name);
         if (!target.startsWith(dir + path.sep)) continue;
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, file.content);
-        written.push(rel);
+        written.push(file.name);
     }
     return { dir, written };
 }
-
 function cleanup(dir: string) {
     try {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -114,7 +129,84 @@ export async function run(
     }
 }
 
+/**
+ * Scans run in an ephemeral job on the runner (no network except `validate`, read-only root, no capabilities,
+ * memory/cpu/pid limits, non-root, no platform secrets) whenever RUNNER_URL is configured. SCAN_MODE=local forces
+ * the old in-process behaviour (development on a machine with the tools installed).
+ */
+function remoteScanner(): RemoteRunnerRuntime | null {
+    if (process.env.SCAN_MODE === 'local') return null;
+    const rt = getContainerRuntime();
+    return rt instanceof RemoteRunnerRuntime ? rt : null;
+}
+
+const unavailable = (tool: string, o: ScanOutcome): ExternalToolResult => ({
+    tool,
+    executed: false,
+    ok: null,
+    summary: `scanner job unavailable: ${(o.stderr.split('\n').find(Boolean) ?? 'unknown error').slice(0, 160)}`,
+});
+const timedOut = (tool: string): ExternalToolResult => ({ tool, executed: true, ok: null, summary: 'scanner job timed out' });
+
+function parseValidate(toolName: string, code: number, stdout: string): ExternalToolResult {
+    let parsed: any = {};
+    try {
+        parsed = JSON.parse(stdout || '{}');
+    } catch {
+        /* fall through */
+    }
+    const errors = Number(parsed.error_count ?? (code === 0 ? 0 : 1));
+    const warnings = Number(parsed.warning_count ?? 0);
+    return {
+        tool: `${toolName} validate`,
+        executed: true,
+        ok: errors === 0,
+        summary: errors === 0 ? `valid (${warnings} warnings)` : `${errors} error(s), ${warnings} warning(s)`,
+        details: { diagnostics: (parsed.diagnostics ?? []).slice(0, 10) },
+    };
+}
+
+function parseCheckov(code: number, stdout: string, stderr: string): ExternalToolResult {
+    let parsed: any = null;
+    try {
+        parsed = JSON.parse(stdout);
+    } catch {
+        /* fall through */
+    }
+    const reports = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    if (reports.length === 0 && code !== 0) {
+        return { tool: 'checkov', executed: true, ok: null, summary: `checkov failed to produce a report: ${stderr.slice(0, 160)}` };
+    }
+    const passed = reports.reduce((n: number, r: any) => n + Number(r?.summary?.passed ?? 0), 0);
+    const failed = reports.reduce((n: number, r: any) => n + Number(r?.summary?.failed ?? 0), 0);
+    const failedChecks = reports
+        .flatMap((r: any) => r?.results?.failed_checks ?? [])
+        .slice(0, 15)
+        .map((c: any) => ({ id: c.check_id, name: c.check_name, file: c.file_path }));
+    return { tool: 'checkov', executed: true, ok: failed === 0, summary: `${passed} passed, ${failed} failed`, details: { passed, failed, failedChecks } };
+}
+
+function parseHadolint(findings: unknown[]): ExternalToolResult {
+    return {
+        tool: 'hadolint',
+        executed: true,
+        ok: findings.length === 0,
+        summary: `${findings.length} finding(s)`,
+        details: { findings: findings.slice(0, 15) },
+    };
+}
+
 export async function runIacValidate(files: ArtifactFile[], binaries = ['tofu', 'terraform']): Promise<ExternalToolResult> {
+    const remote = remoteScanner();
+    if (remote) {
+        const tfFiles = selectArtifacts(files.filter((f) => /\.tf$/i.test(f?.name ?? '')));
+        if (tfFiles.length === 0) return { tool: 'tofu validate', executed: false, ok: null, summary: 'No .tf files supplied to validate' };
+        const o = await remote.scan('validate', tfFiles);
+        if (!o.available) return unavailable('tofu validate', o);
+        if (o.timedOut) return timedOut('tofu validate');
+        if (o.code === 10) return { tool: 'tofu', executed: true, ok: false, summary: `init failed: ${o.stderr.split('\n').find(Boolean) ?? 'unknown error'}` };
+        return parseValidate('tofu', o.code, o.stdout);
+    }
     const bin = findBinary(binaries);
     if (!bin) {
         return { tool: 'tofu/terraform validate', executed: false, ok: null, summary: 'OpenTofu/Terraform not installed on the API host' };
@@ -135,27 +227,22 @@ export async function runIacValidate(files: ArtifactFile[], binaries = ['tofu', 
             };
         }
         const validate = await run(bin, ['validate', '-json', '-no-color'], dir);
-        let parsed: any = {};
-        try {
-            parsed = JSON.parse(validate.stdout || '{}');
-        } catch {
-            /* fall through */
-        }
-        const errors = Number(parsed.error_count ?? (validate.code === 0 ? 0 : 1));
-        const warnings = Number(parsed.warning_count ?? 0);
-        return {
-            tool: `${path.basename(bin)} validate`,
-            executed: true,
-            ok: errors === 0,
-            summary: errors === 0 ? `valid (${warnings} warnings)` : `${errors} error(s), ${warnings} warning(s)`,
-            details: { diagnostics: (parsed.diagnostics ?? []).slice(0, 10) },
-        };
+        return parseValidate(path.basename(bin), validate.code, validate.stdout);
     } finally {
         cleanup(dir);
     }
 }
 
 export async function runCheckov(files: ArtifactFile[]): Promise<ExternalToolResult> {
+    const remote = remoteScanner();
+    if (remote) {
+        const selected = selectArtifacts(files);
+        if (selected.length === 0) return { tool: 'checkov', executed: false, ok: null, summary: 'No scannable files supplied' };
+        const o = await remote.scan('checkov', selected);
+        if (!o.available) return unavailable('checkov', o);
+        if (o.timedOut) return timedOut('checkov');
+        return parseCheckov(o.code, o.stdout, o.stderr);
+    }
     const bin = findBinary(['checkov']);
     if (!bin) {
         return { tool: 'checkov', executed: false, ok: null, summary: 'Checkov not installed on the API host' };
@@ -167,35 +254,26 @@ export async function runCheckov(files: ArtifactFile[]): Promise<ExternalToolRes
     }
     try {
         const res = await run(bin, ['-d', dir, '--quiet', '--compact', '-o', 'json'], dir);
-        let parsed: any = null;
-        try {
-            parsed = JSON.parse(res.stdout);
-        } catch {
-            /* fall through */
-        }
-        const reports = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
-        if (reports.length === 0 && res.code !== 0) {
-            return { tool: 'checkov', executed: true, ok: null, summary: `checkov failed to produce a report: ${res.stderr.slice(0, 160)}` };
-        }
-        const passed = reports.reduce((n: number, r: any) => n + Number(r?.summary?.passed ?? 0), 0);
-        const failed = reports.reduce((n: number, r: any) => n + Number(r?.summary?.failed ?? 0), 0);
-        const failedChecks = reports
-            .flatMap((r: any) => r?.results?.failed_checks ?? [])
-            .slice(0, 15)
-            .map((c: any) => ({ id: c.check_id, name: c.check_name, file: c.file_path }));
-        return {
-            tool: 'checkov',
-            executed: true,
-            ok: failed === 0,
-            summary: `${passed} passed, ${failed} failed`,
-            details: { passed, failed, failedChecks },
-        };
+        return parseCheckov(res.code, res.stdout, res.stderr);
     } finally {
         cleanup(dir);
     }
 }
 
 export async function runHadolint(files: ArtifactFile[]): Promise<ExternalToolResult> {
+    const remote = remoteScanner();
+    if (remote) {
+        const dockerfiles = selectArtifacts(files.filter((f) => /(^|\/)Dockerfile[^/]*$/i.test(f?.name ?? '')));
+        if (dockerfiles.length === 0) return { tool: 'hadolint', executed: false, ok: null, summary: 'No Dockerfile supplied' };
+        const o = await remote.scan('hadolint', dockerfiles);
+        if (!o.available) return unavailable('hadolint', o);
+        if (o.timedOut) return timedOut('hadolint');
+        try {
+            return parseHadolint(JSON.parse(o.stdout || '[]'));
+        } catch {
+            return { tool: 'hadolint', executed: true, ok: null, summary: `hadolint produced no parsable report: ${o.stderr.slice(0, 120)}` };
+        }
+    }
     const bin = findBinary(['hadolint']);
     if (!bin) {
         return { tool: 'hadolint', executed: false, ok: null, summary: 'Hadolint not installed on the API host' };
@@ -215,13 +293,7 @@ export async function runHadolint(files: ArtifactFile[]): Promise<ExternalToolRe
                 /* ignore unparsable output */
             }
         }
-        return {
-            tool: 'hadolint',
-            executed: true,
-            ok: findings.length === 0,
-            summary: `${findings.length} finding(s)`,
-            details: { findings: findings.slice(0, 15) },
-        };
+        return parseHadolint(findings);
     } finally {
         cleanup(dir);
     }

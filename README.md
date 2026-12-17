@@ -193,7 +193,7 @@ openssl rand -hex 32
 
 ## 🔧 Real tool execution (OpenTofu, Checkov, Hadolint)
 
-When an agent calls `iac.plan` or `security.scan` with generated files, Orbitron runs the real scanners if they are installed on the API host:
+When an agent calls `iac.plan` or `security.scan` with generated files, Orbitron runs the real scanners — **as ephemeral jobs on the [`runner`](runner/)** when `RUNNER_URL` is set (recommended), or as local child processes when the tools are installed on the API host (`SCAN_MODE=local`, development):
 
 | Tool | Binary | What runs |
 |------|--------|-----------|
@@ -203,12 +203,14 @@ When an agent calls `iac.plan` or `security.scan` with generated files, Orbitron
 
 Safety properties ([`external-tools.ts`](backend/src/agents/external-tools.ts)):
 
-- Files are written to a fresh temp directory; paths that are absolute or traverse (`..`) are dropped; size and count are capped.
+- Files are validated once (absolute or `..` paths dropped; ≤ 50 files, ≤ 256 KB each, ≤ 4 MB total) and the runner re-validates them.
+- **Runner jobs** (`scanner/` image: OpenTofu + Checkov + Hadolint): one tool per container, artifacts streamed in as a tar on stdin, then `--rm`, **non-root (uid 10001), read-only root filesystem, tmpfs workdir, all capabilities dropped, `no-new-privileges`, 1 GB / 2 CPU / 256 pids, no environment, no image pulls**. Checkov and Hadolint run with `--network none`; only `tofu validate` has network, because `init` downloads providers. Callers cannot influence any docker flag. Build the image with `docker compose --profile live build scanner`; if it is missing the result is `NOT RUN`, never a pass.
+- The local fallback runs via `execFile` (no shell), with a timeout and a **minimal environment** — tools never see `JWT_SECRET`, API keys or database URLs.
+- Runner jobs download providers on every `validate` (no shared cache across tenants, so a malicious provider cannot poison later runs); the local fallback keeps a shared plugin cache so only the first `init` is slow.
 - Tools run via `execFile` (no shell), with a timeout and a **minimal environment** — they never see `JWT_SECRET`, API keys or database URLs.
-- Provider binaries are cached in a shared plugin cache, so only the first `init` downloads them (~1 min); later runs take seconds.
 - The tool output is appended to the agent step as `REAL: … | NOT RUN: …`, and step metadata carries `realExecution: true|false`. A deterministic estimate is never shown as a real scan.
 
-Install the tools on the API host (or bake them into the backend image) to turn the 🟡 rows green:
+For local development without the runner, install the tools on your machine to turn the 🟡 rows green:
 
 ```bash
 brew install opentofu hadolint checkov     # macOS (all free / open source)
@@ -349,7 +351,7 @@ Highest-value gaps, in order:
 
 1. **Real provisioning** — run `tofu plan` / `apply` in an isolated runner (ephemeral container/job with scoped OIDC credentials) behind the approval gate.
 2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
-3. **Runner isolation (remaining part)** — the API no longer holds the Docker socket (live containers and remediation go through `runner/`); scans (`tofu`, Checkov, Hadolint) still run as isolated child processes of the API and should move to an ephemeral job.
+3. **Runner hardening** — the API holds no Docker socket and scans run as locked-down jobs; next: a pre-baked provider mirror for faster `validate`, and moving the LocalStack `tofu apply` (`PROVISION_MODE=localstack`) into the same job model.
 4. **Cloud-side incidents** — Prometheus signals and container remediation are real; add CloudWatch / Cloud Monitoring ingestion and remediation of cloud resources (via the approval-gated provisioning runner).
 5. **Test depth** — frontend tests and Cypress E2E in CI (backend integration coverage includes tenant isolation, auth, Stripe webhooks and the orchestrator loop).
 
