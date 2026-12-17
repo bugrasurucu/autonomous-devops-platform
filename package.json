@@ -16,7 +16,7 @@
         "docker:down": "docker compose down"
     },
     "devDependencies": {
-        "concurrently": "^9.2.0"
+        "concurrently": "^10.1.0"
     },
     "engines": {
         "node": ">=24"
