@@ -283,3 +283,75 @@ test('plan mounts an existing state volume read-only so it reports what apply al
     assert.ok(run.includes('-v orbitron-prov-DEP-1:/state:ro') && !run.includes('--tmpfs /state'), run);
     t.close();
 });
+
+test('validate jobs mount the provider mirror read-only when it exists; checkov/hadolint never do', async () => {
+    let t = await setup();
+    await t.call('POST', '/v1/scan', { tool: 'validate', files: [{ name: 'main.tf', content: 'x' }] });
+    await t.call('POST', '/v1/scan', { tool: 'checkov', files: [{ name: 'main.tf', content: 'x' }] });
+    await t.call('POST', '/v1/scan', { tool: 'hadolint', files: [{ name: 'Dockerfile', content: 'FROM x' }] });
+    const runs = t.calls().filter((c) => c.startsWith('run '));
+    assert.ok(runs[0].includes('-v orbitron-tf-mirror:/mirror:ro'));
+    assert.ok(!runs[1].includes('/mirror') && !runs[2].includes('/mirror'));
+    t.close();
+
+    process.env.FAKE_NOVOL = '1';
+    t = await setup();
+    await t.call('POST', '/v1/scan', { tool: 'validate', files: [{ name: 'main.tf', content: 'x' }] });
+    delete process.env.FAKE_NOVOL;
+    assert.ok(!t.calls().find((c) => c.startsWith('run ')).includes('/mirror'), 'no mirror volume yet => no mount');
+    t.close();
+});
+
+test('provisioning jobs mount the mirror read-only too; RUNNER_MIRROR=off disables the mount', async () => {
+    let t = await setup(PROV);
+    await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF });
+    assert.ok(t.calls().find((c) => c.startsWith('run ')).includes('-v orbitron-tf-mirror:/mirror:ro'));
+    t.close();
+    t = await setup({ ...PROV, mirrorEnabled: false });
+    await t.call('POST', '/v1/provision', { action: 'plan', deployId: 'DEP-1', files: TF });
+    assert.ok(!t.calls().find((c) => c.startsWith('run ')).includes('/mirror'));
+    t.close();
+});
+
+test('mirror refresh: needs the token, uses ONLY the runner-configured provider list, and is the only read-write mount', async () => {
+    const t = await setup({ mirrorProviders: 'hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0' });
+    assert.strictEqual((await t.call('POST', '/v1/mirror/refresh', {}, null)).status, 401);
+    assert.deepStrictEqual(t.calls(), []);
+    const r = await t.call('POST', '/v1/mirror/refresh', { providers: 'evil/backdoor=1.0', image: 'evil' });
+    assert.strictEqual(r.status, 200);
+    const run = t.calls().find((c) => c.startsWith('run '));
+    assert.ok(run.includes('-v orbitron-tf-mirror:/mirror ') && !run.includes('/mirror:ro'), run);
+    assert.ok(run.includes('-e MIRROR_PROVIDERS=hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0'));
+    assert.ok(run.includes('--entrypoint /usr/local/bin/mirror') && !run.includes('evil') && run.includes('--cap-drop ALL') && run.includes('--read-only'));
+    t.close();
+});
+
+test('mirror refresh is refused when the mirror is disabled; a malformed provider list stops the runner from starting', async () => {
+    const t = await setup({ mirrorEnabled: false });
+    assert.strictEqual((await t.call('POST', '/v1/mirror/refresh', {})).status, 403);
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+    for (const bad of ['', 'hashicorp/aws', 'aws=~> 5.0', 'hashicorp/aws=~> 5.0; evil/$(id)=1', '../x/y=1']) {
+        assert.throws(() => createRunner({ token: TOKEN, mirrorProviders: bad }), /MIRROR_PROVIDERS/, bad);
+    }
+});
+
+test('ensureMirror fills a missing mirror once and leaves an existing one alone', async () => {
+    process.env.FAKE_NOVOL = '1';
+    let t = await setup();
+    const filled = await t.server.ensureMirror();
+    assert.strictEqual(filled.refreshed, true);
+    assert.ok(t.calls().some((c) => c.startsWith('run ') && c.includes('/usr/local/bin/mirror')));
+    t.close();
+    delete process.env.FAKE_NOVOL;
+
+    t = await setup();
+    const kept = await t.server.ensureMirror();
+    assert.deepStrictEqual([kept.refreshed, kept.reason], [false, 'exists']);
+    assert.ok(!t.calls().some((c) => c.startsWith('run ')));
+    t.close();
+
+    t = await setup({ mirrorEnabled: false });
+    assert.strictEqual((await t.server.ensureMirror()).reason, 'disabled');
+    t.close();
+});

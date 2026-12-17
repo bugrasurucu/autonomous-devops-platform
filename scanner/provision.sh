@@ -10,6 +10,9 @@ STATE=/state/terraform.tfstate
 mkdir -p /work && cd /work || exit 70
 tail_err() { head -c 4000 "$1" >&2; }
 
+# use the runner-filled provider mirror when one is mounted (read-only); otherwise providers come from the registry
+if [ -f /mirror/tofurc ]; then export TF_CLI_CONFIG_FILE=/mirror/tofurc; else unset TF_CLI_CONFIG_FILE; fi
+
 case "$action" in
   plan|apply)
     tar -x -f - -C /work 2>/dev/null || { echo "could not read artifacts" >&2; exit 70; }

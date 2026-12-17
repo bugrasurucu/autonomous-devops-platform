@@ -88,6 +88,9 @@ services:
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}   # the runner refuses to start unless this is set (>= 16 chars)
       SCANNER_IMAGE: orbitron-scanner:latest
+      # Providers pre-fetched into a read-only mirror (filled on first start); see README. RUNNER_MIRROR=off disables it.
+      MIRROR_PROVIDERS: ${MIRROR_PROVIDERS:-hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0}
+      RUNNER_MIRROR: ${RUNNER_MIRROR:-}
       # LocalStack provisioning jobs (off unless you set RUNNER_PROVISION=localstack on the runner)
       RUNNER_PROVISION: ${RUNNER_PROVISION:-}
       PROVISION_ENDPOINT: http://localstack:4566

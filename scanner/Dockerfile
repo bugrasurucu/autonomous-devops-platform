@@ -7,8 +7,9 @@ COPY --from=ghcr.io/opentofu/opentofu:1.10 /usr/local/bin/tofu /usr/local/bin/to
 COPY --from=hadolint/hadolint:v2.12.0-alpine /bin/hadolint /usr/local/bin/hadolint
 COPY scan.sh /usr/local/bin/scan
 COPY provision.sh /usr/local/bin/provision
+COPY mirror.sh /usr/local/bin/mirror
 # /state is initialised from the image the first time a named volume is mounted, so uid 10001 can write to it
-RUN chmod 0755 /usr/local/bin/scan /usr/local/bin/provision && mkdir -p /state && chown 10001:10001 /state
+RUN chmod 0755 /usr/local/bin/scan /usr/local/bin/provision /usr/local/bin/mirror && mkdir -p /state /mirror && chown 10001:10001 /state /mirror
 ENV HOME=/tmp \
     TF_IN_AUTOMATION=1 TF_INPUT=0 CHECKPOINT_DISABLE=1 \
     BC_SKIP_MAPPING=TRUE CHECKOV_DISABLE_UPDATE_CHECK=1 PYTHONDONTWRITEBYTECODE=1

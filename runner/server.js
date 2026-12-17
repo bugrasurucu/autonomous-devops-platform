@@ -36,6 +36,9 @@ const PROVISION_HOSTS = new Set(['host.docker.internal', 'localstack']);
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const PROVISION_ACTIONS = new Set(['plan', 'apply', 'destroy']);
+const VOLUME_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
+const DEFAULT_MIRROR = 'hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0';
+const MIRROR_ITEM_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*=[~><=! 0-9.,-]{1,40}$/;
 
 function localstackOverride(endpoint, region) {
     const services = ['apigateway', 'cloudformation', 'cloudwatch', 'dynamodb', 'ec2', 'ecr', 'events', 'iam', 'kinesis', 'kms', 'lambda', 'logs', 'route53', 's3', 'secretsmanager', 'sns', 'sqs', 'ssm', 'sts'];
@@ -65,7 +68,16 @@ function createRunner({
     provision = process.env.RUNNER_PROVISION === 'localstack',
     provisionEndpoint = process.env.PROVISION_ENDPOINT || 'http://host.docker.internal:4566',
     provisionNetwork = process.env.PROVISION_NETWORK || 'bridge',
+    // Provider mirror: filled by a trusted job from THIS list (never from a request), mounted read-only into jobs.
+    mirrorProviders = process.env.MIRROR_PROVIDERS || DEFAULT_MIRROR,
+    mirrorEnabled = process.env.RUNNER_MIRROR !== 'off',
+    MIRROR_VOLUME = process.env.MIRROR_VOLUME || 'orbitron-tf-mirror',
 }) {
+    if (!VOLUME_RE.test(MIRROR_VOLUME)) throw new Error('MIRROR_VOLUME is not a valid volume name');
+    const mirrorItems = mirrorProviders.split(';').map((x) => x.trim()).filter(Boolean);
+    if (mirrorEnabled && (mirrorItems.length === 0 || !mirrorItems.every((x) => MIRROR_ITEM_RE.test(x)))) {
+        throw new Error('MIRROR_PROVIDERS must look like "hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0"');
+    }
     if (!token || token.length < 16) throw new Error('RUNNER_TOKEN must be set (at least 16 characters)');
     const tokenBuf = Buffer.from(token);
 
@@ -141,13 +153,33 @@ function createRunner({
     const lockedDown = (workMb) => ['--read-only', '--tmpfs', `/work:rw,exec,size=${workMb}m,uid=10001,gid=10001`, '--tmpfs', '/tmp:rw,size=256m,uid=10001,gid=10001',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '256', '--user', '10001:10001'];
 
-    /** One scanner tool: no network except `validate` (provider download), no env. */
-    const runScan = (tool, files, ctx) => runJob(files, (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never',
-        '--network', tool === 'validate' ? 'bridge' : 'none', ...lockedDown(tool === 'validate' ? 1536 : 512),
-        '--memory', tool === 'validate' ? '3g' : '1g', '--memory-swap', tool === 'validate' ? '3g' : '1g', '--cpus', '2', scannerImage, tool], scanTimeoutMs, ctx);
-
     const provisionLocks = new Set();
     const volumeExists = (vol) => new Promise((resolve) => execFile(dockerBin, ['volume', 'inspect', vol], (err) => resolve(!err)));
+    /** The provider mirror (filled by the trusted refresh job) is mounted READ-ONLY into jobs that run `tofu init`. */
+    const mirrorMount = async () => (mirrorEnabled && (await volumeExists(MIRROR_VOLUME)) ? ['-v', `${MIRROR_VOLUME}:/mirror:ro`] : []);
+
+    /** One scanner tool: no network except `validate` (provider download), no env. */
+    const runScan = async (tool, files, ctx) => {
+        const mirror = tool === 'validate' ? await mirrorMount() : [];
+        return runJob(files, (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never',
+            '--network', tool === 'validate' ? 'bridge' : 'none', ...lockedDown(tool === 'validate' ? 1536 : 512), ...mirror,
+            '--memory', tool === 'validate' ? '3g' : '1g', '--memory-swap', tool === 'validate' ? '3g' : '1g', '--cpus', '2', scannerImage, tool], scanTimeoutMs, ctx);
+    };
+
+    /**
+     * Trusted job: (re)fills the provider mirror from the runner's own MIRROR_PROVIDERS list. The only job that mounts
+     * the mirror read-write; callers send nothing, so they cannot choose what gets mirrored.
+     */
+    const refreshMirror = async (ctx) => {
+        if (!mirrorEnabled) throw Object.assign(new Error('provider mirror is disabled on this runner'), { status: 403 });
+        if (provisionLocks.has('__mirror__')) throw Object.assign(new Error('a mirror refresh is already running'), { status: 409 });
+        provisionLocks.add('__mirror__');
+        try {
+            return await runJob([], (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never', '--network', 'bridge',
+                ...lockedDown(512), '-v', `${MIRROR_VOLUME}:/mirror`, '--memory', '2g', '--memory-swap', '2g', '--cpus', '2',
+                '-e', `MIRROR_PROVIDERS=${mirrorItems.join(';')}`, '--entrypoint', '/usr/local/bin/mirror', scannerImage], provisionTimeoutMs, ctx);
+        } finally { provisionLocks.delete('__mirror__'); }
+    };
 
     /**
      * tofu plan/apply/destroy against LocalStack in an ephemeral job. The emulator endpoint, network, image,
@@ -165,11 +197,12 @@ function createRunner({
             }
             const artifacts = action === 'destroy' ? [] : [...files.filter((f) => f.name !== 'orbitron_override.tf'), { name: 'orbitron_override.tf', content: localstackOverride(endpoint.origin, region) }];
             // plan only READS existing state (read-only mount) so it reports real drift; with no state yet it gets an empty tmpfs
+            const mirror = await mirrorMount();
             const stateMount = action !== 'plan' ? ['-v', `${vol}:/state`]
                 : (await volumeExists(vol)) ? ['-v', `${vol}:/state:ro`] : ['--tmpfs', '/state:rw,size=256m,uid=10001,gid=10001'];
             const res = await runJob(artifacts, (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never',
                 '--network', provisionNetwork, ...(endpoint.hostname === 'host.docker.internal' ? ['--add-host', 'host.docker.internal:host-gateway'] : []),
-                ...lockedDown(1536), ...stateMount, '--memory', '3g', '--memory-swap', '3g', '--cpus', '2',
+                ...lockedDown(1536), ...stateMount, ...mirror, '--memory', '3g', '--memory-swap', '3g', '--cpus', '2',
                 '-e', 'AWS_ACCESS_KEY_ID=test', '-e', 'AWS_SECRET_ACCESS_KEY=test', '-e', `AWS_DEFAULT_REGION=${region}`,
                 '--entrypoint', '/usr/local/bin/provision', scannerImage, action], provisionTimeoutMs, ctx);
             if (action === 'destroy' && res.available && res.code === 0) await new Promise((r) => execFile(dockerBin, ['volume', 'rm', '-f', vol], () => r()));
@@ -226,6 +259,7 @@ function createRunner({
             }
             return runProvision(b.action, b.deployId, files, region, ctx);
         },
+        'POST /v1/mirror/refresh': async (_q, _b, ctx) => refreshMirror(ctx),
         'POST /v1/remove': async (_q, b) => { await docker(['rm', '-f', needName(b.name)]).catch(() => {}); return { ok: true }; },
         'POST /v1/restart': async (_q, b) => { await docker(['restart', '-t', '10', needName(b.name)]); return { ok: true }; },
         'POST /v1/update': async (_q, b) => {
@@ -261,7 +295,15 @@ function createRunner({
         },
     };
 
-    return http.createServer(async (req, res) => {
+    /** Fills the mirror only when it does not exist yet (used at start-up); an existing mirror is never touched. */
+    const ensureMirror = async () => {
+        if (!mirrorEnabled) return { refreshed: false, reason: 'disabled' };
+        if (await volumeExists(MIRROR_VOLUME)) return { refreshed: false, reason: 'exists' };
+        const r = await refreshMirror({ onAbort: () => {} });
+        return { refreshed: r.available && r.code === 0 && !r.timedOut, reason: r.available ? `job exited ${r.code}` : r.stderr, result: r };
+    };
+
+    const server = http.createServer(async (req, res) => {
         const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
         try {
             const url = new URL(req.url, 'http://runner');
@@ -277,11 +319,22 @@ function createRunner({
             send(e.status || 500, { error: e.message || 'error' });
         }
     });
+    server.ensureMirror = ensureMirror;
+    return server;
 }
 
 module.exports = { createRunner, LIVE_IMAGE };
 
 if (require.main === module) {
     const port = Number(process.env.RUNNER_PORT || 4600);
-    createRunner({ token: process.env.RUNNER_TOKEN || '' }).listen(port, '0.0.0.0', () => console.log(`orbitron-runner listening on :${port}`));
+    const server = createRunner({ token: process.env.RUNNER_TOKEN || '' });
+    server.listen(port, '0.0.0.0', () => {
+        console.log(`orbitron-runner listening on :${port}`);
+        // Warm the provider mirror in the background on first start (MIRROR_AUTO=off to skip); never blocks or crashes the runner.
+        if (process.env.MIRROR_AUTO !== 'off') {
+            server.ensureMirror()
+                .then((r) => console.log(r.refreshed ? 'provider mirror filled' : `provider mirror not refreshed (${r.reason})`))
+                .catch((e) => console.log(`provider mirror refresh failed: ${e.message}`));
+        }
+    });
 }

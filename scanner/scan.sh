@@ -5,6 +5,9 @@ set -u
 tool="${1:-}"
 mkdir -p /work && cd /work || exit 70
 tar -x -f - -C /work 2>/dev/null || { echo "could not read artifacts" >&2; exit 70; }
+# use the runner-filled provider mirror when one is mounted (read-only); otherwise providers come from the registry
+if [ -f /mirror/tofurc ]; then export TF_CLI_CONFIG_FILE=/mirror/tofurc; else unset TF_CLI_CONFIG_FILE; fi
+
 case "$tool" in
   validate)
     tofu init -backend=false -input=false -no-color >/tmp/init.out 2>&1 || { head -c 2000 /tmp/init.out >&2; exit 10; }

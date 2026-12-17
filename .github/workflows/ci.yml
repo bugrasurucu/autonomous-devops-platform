@@ -125,11 +125,14 @@ jobs:
           echo "::add-mask::$T"
           echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
           docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
-            -e RUNNER_TOKEN="$T" -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
+            -e RUNNER_TOKEN="$T" -e MIRROR_PROVIDERS='hashicorp/random=~> 3.0' -e MIRROR_VOLUME=orbitron-tf-mirror-e2e -e MIRROR_AUTO=off \
+            -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
 
-      - name: End-to-end - scans, validation, live container, rejections, no leftovers
+      - name: End-to-end - scans, validation, provider mirror (offline init), live container, rejections, no leftovers
         run: node runner/e2e.js
+        env:
+          MIRROR_VOLUME: orbitron-tf-mirror-e2e
 
       - name: Runner logs on failure
         if: failure()

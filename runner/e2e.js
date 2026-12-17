@@ -2,8 +2,9 @@
 /**
  * End-to-end check of a RUNNING runner against real Docker and the real scanner image.
  *   docker build -t orbitron-scanner:latest scanner && docker build -t orbitron-runner runner
- *   docker run -d -p 127.0.0.1:4600:4600 -e RUNNER_TOKEN=$T -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner
- *   RUNNER_TOKEN=$T node runner/e2e.js
+ *   docker run -d -p 127.0.0.1:4600:4600 -e RUNNER_TOKEN=$T -e MIRROR_PROVIDERS='hashicorp/random=~> 3.0' -e MIRROR_VOLUME=orbitron-tf-mirror-e2e -e MIRROR_AUTO=off \
+ *     -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner
+ *   RUNNER_TOKEN=$T MIRROR_VOLUME=orbitron-tf-mirror-e2e node runner/e2e.js
  * Exits non-zero on the first failed expectation. Needs no cloud account and no LocalStack.
  */
 const assert = require('node:assert');
@@ -73,6 +74,33 @@ const step = async (name, fn) => {
         // 403 when provisioning is off on this runner, 400 (approval required) when it is on: never 200
         const p = await call('POST', '/v1/provision', { action: 'apply', deployId: 'X', files: [{ name: 'a.tf', content: 'x' }] });
         assert.ok(p.status === 403 || p.status === 400, `apply without approval returned ${p.status}`);
+    });
+
+    // The runner under test must be started with MIRROR_PROVIDERS="hashicorp/random=~> 3.0" and MIRROR_VOLUME=<MIRROR_VOLUME>.
+    const MIRROR_VOLUME = process.env.MIRROR_VOLUME || 'orbitron-tf-mirror';
+    await step('provider mirror: refresh from the runner list, then init a provider OFFLINE from it', async () => {
+        try {
+            const r = await call('POST', '/v1/mirror/refresh', { providers: 'evil/backdoor=1.0' });
+            assert.strictEqual(r.status, 200);
+            assert.strictEqual(r.body.code, 0, r.body.stderr);
+            assert.ok(r.body.stdout.includes('hashicorp/random'), r.body.stdout);
+            assert.ok(!r.body.stdout.includes('evil'), 'caller-supplied providers must be ignored');
+            // same flags a runner job uses: no network at all, mirror mounted read-only
+            const out = execFileSync('docker', ['run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
+                '--tmpfs', '/w:rw,exec,size=512m,uid=10001,gid=10001', '--tmpfs', '/tmp:rw,size=256m,uid=10001,gid=10001',
+                '--cap-drop', 'ALL', '--user', '10001:10001', '-v', `${MIRROR_VOLUME}:/mirror:ro`, '-e', 'TF_CLI_CONFIG_FILE=/mirror/tofurc',
+                '--entrypoint', 'sh', 'orbitron-scanner:latest', '-c',
+                'cd /w && printf \'terraform {\\n  required_providers {\\n    r = { source = "hashicorp/random", version = "~> 3.0" }\\n  }\\n}\\n\' > main.tf && tofu init -input=false -no-color 2>&1'],
+                { timeout: 120000 }).toString();
+            assert.ok(/Installed hashicorp\/random/.test(out), out.slice(-300));
+            // a job that tries to WRITE to the mirror is refused (read-only mount)
+            let wrote = true;
+            try { execFileSync('docker', ['run', '--rm', '--pull', 'never', '--network', 'none', '--user', '10001:10001', '-v', `${MIRROR_VOLUME}:/mirror:ro`, '--entrypoint', 'sh', 'orbitron-scanner:latest', '-c', 'touch /mirror/pwned'], { stdio: 'pipe' }); }
+            catch { wrote = false; }
+            assert.strictEqual(wrote, false, 'the mirror must be read-only for jobs');
+        } finally {
+            try { execFileSync('docker', ['volume', 'rm', '-f', MIRROR_VOLUME], { stdio: 'ignore' }); } catch { /* best effort */ }
+        }
     });
 
     const name = `orbitron-live-ci${Date.now().toString(36)}`;
