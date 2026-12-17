@@ -74,7 +74,7 @@ function cleanup(dir: string) {
 /** Minimal environment: tools never see platform secrets (JWT_SECRET, API keys, DB URLs...). */
 export const PLUGIN_CACHE_DIR = path.join(os.tmpdir(), 'orbitron-tf-plugin-cache');
 
-function isolatedEnv(dir: string): NodeJS.ProcessEnv {
+export function isolatedEnv(dir: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     // Public provider binaries are cached across runs so `init` is fast after the first download.
     fs.mkdirSync(PLUGIN_CACHE_DIR, { recursive: true });
     return {
@@ -84,14 +84,21 @@ function isolatedEnv(dir: string): NodeJS.ProcessEnv {
         TF_IN_AUTOMATION: '1',
         TF_INPUT: '0',
         CHECKPOINT_DISABLE: '1',
+        ...extra,
     };
 }
 
-async function run(bin: string, args: string[], cwd: string, timeoutMs = DEFAULT_TIMEOUT_MS) {
+export async function run(
+    bin: string,
+    args: string[],
+    cwd: string,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    extraEnv: Record<string, string> = {},
+) {
     try {
         const { stdout, stderr } = await execFileAsync(bin, args, {
             cwd,
-            env: isolatedEnv(cwd),
+            env: isolatedEnv(cwd, extraEnv),
             timeout: timeoutMs,
             maxBuffer: 8 * 1024 * 1024,
         });

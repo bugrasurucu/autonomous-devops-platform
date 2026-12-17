@@ -20,7 +20,7 @@ Orbitron is a multi-agent DevOps platform. It analyzes a Git repository, produce
 3. [Architecture](#-architecture)
 4. [Quick start](#-quick-start)
 5. [Configuration](#-configuration)
-6. [Real tool execution](#-real-tool-execution-opentofu-checkov-hadolint)
+6. [Real tool execution](#-real-tool-execution-opentofu-checkov-hadolint) · [Provisioning](#-provisioning-free-localstack-mode)
 7. [Security model](#-security-model)
 8. [Multi-cloud matrix](#-multi-cloud-target-matrix)
 9. [API overview](#-api-overview)
@@ -79,7 +79,8 @@ You can also register your own agents (**BYOA**, `POST /api/agents/custom`); the
 | Security gate score, OPA-style FinOps gate | 🟠 | Deterministic rule model (`evaluateSecurityGate`) used alongside, not instead of, real scanners |
 | Multi-cloud cost comparison & 30-day projection | 🟠 | Static price model, **not** live Infracost/AWS pricing data |
 | OpenTofu plan diff (`+add ~change -destroy`) | 🟠 | Structured diff derived from the generated bundle, not from `tofu plan` against a real account |
-| Cloud provisioning (`tofu apply`) | 🔴 | Not executed by the platform. Bundles can be delivered as a GitHub Setup PR and applied by your own pipeline |
+| Provisioning (`tofu plan/apply/destroy`) against **LocalStack** | 🟡 | Real OpenTofu runs against a free local AWS emulator when `PROVISION_MODE=localstack`; apply/destroy need explicit approval. See [Provisioning](#-provisioning-free-localstack-mode) |
+| Provisioning against a **real cloud account** | 🔴 | Intentionally not implemented: needs scoped OIDC credentials and an isolated runner. Bundles can be delivered as a GitHub Setup PR and applied by your own pipeline |
 | Local Docker container deploy (dev mode) | 🟢 | `execFile` against the Docker socket, bound to `127.0.0.1` |
 | SAAV self-healing, runbooks, alarm webhooks | 🟠 | Runbook engine is real; `POST /incidents/simulate` and metric snapshots are simulated |
 | Natural-language infra mutation | 🟠 | Dry-run by default, requires confirmation |
@@ -203,6 +204,27 @@ Install the tools on the API host (or bake them into the backend image) to turn 
 ```bash
 brew install opentofu hadolint checkov     # macOS (all free / open source)
 ```
+
+---
+
+## 🧪 Provisioning (free, LocalStack mode)
+
+Orbitron can run **real** `tofu plan` / `apply` / `destroy` without a cloud account by targeting [LocalStack Community](https://github.com/localstack/localstack), a free AWS emulator.
+
+```bash
+docker compose --profile localstack up -d localstack      # AWS emulator on 127.0.0.1:4566
+export PROVISION_MODE=localstack                          # off by default
+```
+
+| Agent tool | Behavior |
+|------------|----------|
+| `iac.plan` | `tofu validate` + real `tofu plan`, resource counts from the plan JSON |
+| `iac.apply` | Plan + apply. **Refused unless `approvedByHuman: true`**, in every environment |
+| `cloud.destroy` | Real `tofu destroy` using the deployment's saved state. Same approval rule |
+
+Safety properties ([`provision-runner.ts`](backend/src/agents/provision-runner.ts)): the endpoint is restricted to local hosts, credentials are dummy values, a generated override retargets the `aws` provider, each deployment has its own state workspace, and `PROVISION_MODE=aws` is deliberately **not** a valid mode. Note the deterministic plan model and the real plan can disagree (the model counted 4 resources where tofu planned 3) — the real number wins and both are shown.
+
+Limits: LocalStack Community does not emulate every service (for example RDS and parts of ECS are paid features), so bundles using them will fail to plan there.
 
 ---
 

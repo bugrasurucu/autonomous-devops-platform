@@ -92,6 +92,15 @@ services:
     networks:
       - orbitron
 
+  # Optional free AWS emulator for real tofu plan/apply:  docker compose --profile localstack up -d localstack
+  localstack:
+    image: localstack/localstack:3.8
+    profiles: ["localstack"]
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: s3,ec2,iam,sts,logs,cloudwatch,dynamodb,sqs,sns,lambda,secretsmanager,ssm,kms,events
+
   prometheus:
     image: prom/prometheus:latest
     container_name: orbitron-prometheus

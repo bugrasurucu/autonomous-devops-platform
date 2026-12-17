@@ -20,6 +20,7 @@ _Last reviewed: 2026-12-17_
 - Multi-tenancy, RBAC, audit log, rate limiting (Redis with in-memory fallback)
 - Five-agent pipeline with tool guardrails, BYOA agents, retries/cancellation in the orchestrator
 - Real scanner execution (OpenTofu/Terraform validate, Checkov, Hadolint) when installed, with explicit `REAL` / `NOT RUN` reporting
+- Real `tofu plan/apply/destroy` against free LocalStack (`PROVISION_MODE=localstack`), approval-gated, verified end-to-end
 - Measured step durations (no random timings)
 - Health (`/api/health`, `/api/health/ready`), Prometheus metrics, Docker/Helm packaging, CI/CD, CodeQL
 
@@ -27,7 +28,7 @@ _Last reviewed: 2026-12-17_
 
 | Priority | Item | Why it matters |
 |:--:|------|----------------|
-| P0 | Real provisioning (`tofu plan/apply`) in an isolated runner with scoped OIDC credentials | The platform does not yet change real cloud infrastructure |
+| P0 | Provisioning against a **real** cloud account (isolated runner, scoped OIDC credentials, approval gate) | Real `tofu plan/apply/destroy` works against LocalStack only |
 | P0 | Remove the Docker socket from the API container (move builds/containers to a runner) | Socket access is root-equivalent on the host |
 | P1 | Live pricing (Infracost / cloud pricing APIs) | Cost gate currently uses a static price model |
 | P1 | Real incident signals for SAAV (CloudWatch / Cloud Monitoring / Prometheus) | Metrics and `POST /incidents/simulate` are simulated |

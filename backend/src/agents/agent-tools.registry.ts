@@ -5,6 +5,7 @@ import {
 } from '../deployments/devops-engine';
 import { buildStructuredPlanDiff, CloudProviderId } from '../providers/cloud-provider.registry';
 import { formatExternalResults, runCheckov, runHadolint, runIacValidate } from './external-tools';
+import { applyInfrastructure, destroyInfrastructure, planInfrastructure, provisionMode } from './provision-runner';
 
 export interface AgentToolDefinition {
     name: string;
@@ -41,6 +42,15 @@ export const AGENT_TOOLS_CATALOG: AgentToolDefinition[] = [
         destructive: false,
         requiresApprovalInProd: false,
         allowedAgents: ['infra-agent', 'bootstrap-agent', 'finops-agent'],
+    },
+    {
+        name: 'iac.apply',
+        aliases: ['tofu_apply', 'terraform_apply', 'provision_infra'],
+        category: 'iac',
+        description: 'Applies the generated OpenTofu bundle (LocalStack emulator mode only). Always requires explicit human approval.',
+        destructive: true,
+        requiresApprovalInProd: true,
+        allowedAgents: ['infra-agent'],
     },
     {
         name: 'security.scan',
@@ -379,10 +389,37 @@ export async function executeAgentTool(
     canonicalTool: string,
     input: Record<string, any> = {},
 ): Promise<{ output: string; metadata: Record<string, any> }> {
-    const base = executeDeterministicAgentTool(canonicalTool, input);
     const files = Array.isArray(input.files)
         ? input.files.filter((f: any) => f && typeof f.name === 'string' && typeof f.content === 'string')
         : [];
+    const deployId = String(input.deployId || input.projectName || 'adhoc');
+    const region = typeof input.region === 'string' && /^[a-z]{2}-[a-z]+-\d$/.test(input.region) ? input.region : 'us-east-1';
+
+    if (canonicalTool === 'iac.apply') {
+        // Real provisioning only — never a canned success message. Approval is enforced here too (defense in depth).
+        const res = await applyInfrastructure(deployId, files, input.approvedByHuman === true, region);
+        return { output: `iac.apply [${res.executed ? 'REAL' : 'NOT RUN'}, ${res.mode}]: ${res.summary}`, metadata: { realExecution: res.executed, provision: res } };
+    }
+
+    const base = executeDeterministicAgentTool(canonicalTool, input);
+    if (canonicalTool === 'cloud.destroy') {
+        const res = await destroyInfrastructure(deployId, input.approvedByHuman === true);
+        // Never claim a decommission that did not happen: the canned model text is dropped when nothing really ran.
+        return {
+            output: res.executed
+                ? `cloud.destroy [REAL, ${res.mode}]: ${res.summary}`
+                : `cloud.destroy [NOT RUN]: ${res.summary}`,
+            metadata: { ...base.metadata, destroyed: res.executed && res.ok === true, realExecution: res.executed, provision: res },
+        };
+    }
+    if (canonicalTool === 'iac.plan' && files.length > 0 && provisionMode() === 'localstack') {
+        const real = await planInfrastructure(deployId, files, region);
+        const validate = await runIacValidate(files);
+        return {
+            output: `${base.output} [${formatExternalResults([validate])} | tofu plan ${real.executed ? 'REAL' : 'NOT RUN'}: ${real.summary}]`,
+            metadata: { ...base.metadata, realExecution: real.executed || validate.executed, external: [validate], provision: real },
+        };
+    }
     if (files.length === 0 || (canonicalTool !== 'iac.plan' && canonicalTool !== 'security.scan')) {
         return { ...base, metadata: { ...base.metadata, realExecution: false } };
     }
