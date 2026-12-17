@@ -5,6 +5,7 @@
  * If a price cannot be found the report keeps its static ESTIMATE for that line and says so.
  */
 import { Logger } from '@nestjs/common';
+import { liveEnabled } from './live-pricing';
 
 export interface AwsRates {
     region: string;
@@ -106,7 +107,7 @@ let inflight: Promise<AwsRates | null> | null = null;
 
 /** Latest live rates, or null when live pricing is off / not fetched yet / failed (callers fall back to estimates). */
 export function getLiveAwsRates(): AwsRates | null {
-    if (process.env.LIVE_PRICING !== 'aws') return null;
+    if (!liveEnabled('aws')) return null;
     if (!cached || Date.now() - Date.parse(cached.fetchedAt) > 3 * TTL_MS) return null; // never serve week-old prices as live
     return cached;
 }
@@ -144,8 +145,8 @@ export async function refreshAwsRates(region = process.env.PRICING_REGION || 'us
 }
 
 /** Start background refresh when LIVE_PRICING=aws; never throws, never blocks start-up. */
-export function startLivePricing(): void {
-    if (process.env.LIVE_PRICING !== 'aws') return;
+export function startAwsPricing(): void {
+    if (!liveEnabled('aws')) return;
     void refreshAwsRates();
     setInterval(() => void refreshAwsRates(), TTL_MS).unref();
 }

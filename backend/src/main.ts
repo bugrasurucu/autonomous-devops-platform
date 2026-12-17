@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
-import { startLivePricing } from './deployments/aws-pricing';
+import { startAwsPricing } from './deployments/aws-pricing';
+import { startAzurePricing } from './deployments/azure-pricing';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import * as express from 'express';
@@ -150,7 +151,7 @@ async function bootstrap() {
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
-  startLivePricing(); // no-op unless LIVE_PRICING=aws; refreshes in the background and never blocks start-up
+  startAwsPricing(); startAzurePricing(); // no-ops unless LIVE_PRICING lists the provider (aws,azure); refreshes in the background and never blocks start-up
 
   logger.log(`Mission Control API running on http://localhost:${port}`);
   logger.log(`kagent API: ${process.env.KAGENT_API_URL ?? 'http://kagent-controller.kagent.svc.cluster.local:8083'}`);

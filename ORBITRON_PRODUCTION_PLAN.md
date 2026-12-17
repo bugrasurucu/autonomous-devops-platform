@@ -35,6 +35,6 @@ _Last reviewed: 2026-12-17_
 | Priority | Item | Why it matters |
 |:--:|------|----------------|
 | P0 | Provisioning against a **real** cloud account (isolated runner, scoped OIDC credentials, approval gate) | Real `tofu plan/apply/destroy` works against LocalStack only |
-| P1 | Live pricing for GCP (Cloud Billing Catalog) and Azure (Retail Prices API); NAT/data-transfer lines for AWS | AWS compute/DB/ALB are live (public Price List, no key); other providers still use the static model |
+| P1 | Live pricing for GCP (Cloud Billing Catalog, needs a user-created API key); NAT/data-transfer lines | AWS and Azure compute/DB/registry are live (public price APIs, no key); GCP and Kubernetes still use the static model |
 | P1 | Cloud-side incident signals and remediation of cloud resources | Prometheus detection and local-container remediation are real; CloudWatch/Cloud Monitoring ingestion and cloud-resource remediation are not |
 | P2 | PagerDuty / Opsgenie production alert wiring | Channel catalog exists, delivery untested |

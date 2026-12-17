@@ -259,3 +259,17 @@ describe('cost report live pricing', () => {
         expect(gcp.items.every((i) => i.source === 'estimate')).toBe(true);
     });
 });
+
+describe('cost report live pricing (azure)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const az = require('./azure-pricing');
+    afterEach(() => { az.setLiveAzureRatesForTest(null); delete process.env.LIVE_PRICING; });
+    it('prices Azure lines live only when azure is listed, leaving AWS as estimates', () => {
+        process.env.LIVE_PRICING = 'azure';
+        az.setLiveAzureRatesForTest({ region: 'eastus', fetchedAt: new Date().toISOString(), containerVcpuIdleSec: 0.000003, containerGibIdleSec: 0.000003, pgB1msHour: 0.017, pgStorageGbMonth: 0.115, acrBasicDay: 0.1666 });
+        const r = calculateMultiCloudCostReport('azure', 'production', 200, ['postgresql']);
+        expect(r.items.map((i) => [i.source, i.monthlyUsd])).toEqual([['live', 23.65], ['live', 16.09], ['live', 5.07]]);
+        expect(r.livePriced).toBe(true);
+        expect(calculateMultiCloudCostReport('aws', 'production', 200, ['postgresql']).livePriced).toBe(false);
+    });
+});

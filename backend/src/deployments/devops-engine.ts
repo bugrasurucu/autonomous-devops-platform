@@ -1,4 +1,5 @@
 import { getLiveAwsRates, priceAwsLines } from './aws-pricing';
+import { getLiveAzureRates, priceAzureLines } from './azure-pricing';
 
 export interface DeepRepoAnalysis {
     ownerRepo?: string;
@@ -542,6 +543,8 @@ export function calculateMultiCloudCostReport(
     // Live AWS prices (opt-in, LIVE_PRICING=aws) replace the static AWS lines; every line says which it is.
     const liveAws = getLiveAwsRates();
     if (liveAws) catalog.aws.items = priceAwsLines(liveAws, env, hasDb).map((l) => ({ ...l, source: 'live' as const }));
+    const liveAzure = getLiveAzureRates();
+    if (liveAzure) catalog.azure.items = priceAzureLines(liveAzure, env, hasDb).map((l) => ({ ...l, source: 'live' as const }));
     for (const entry of Object.values(catalog)) entry.items.forEach((i) => { i.source = i.source ?? 'estimate'; });
 
     const providerComparison = (['gcp', 'kubernetes', 'azure', 'aws'] as const).map((p) => {
