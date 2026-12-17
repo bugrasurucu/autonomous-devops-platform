@@ -318,7 +318,7 @@ npm test                 # unit tests (auth, engine, agent tools, provisioning, 
 npx tsc --noEmit && npm run build
 ```
 
-**Integration tests** run against a real, throw-away PostgreSQL and cover what unit tests with mocks cannot: tenant isolation (deployments, incidents, API keys), honest auto-heal, auth against real rows, the paid-plan gate, and Stripe webhook signature verification (forged, wrong-secret and tampered payloads are rejected; a correctly signed event updates the org).
+**Integration tests** run against a real, throw-away PostgreSQL and cover what unit tests with mocks cannot: tenant isolation (deployments, incidents, API keys), the deployment orchestrator's run loop (stage order and hand-off, failure and blocking, FinOps gate, cancellation mid-run; only the LLM call is stubbed), honest auto-heal, auth against real rows, the paid-plan gate, and Stripe webhook signature verification (forged, wrong-secret and tampered payloads are rejected; a correctly signed event updates the org).
 
 ```bash
 docker run -d --name orbitron-pg-test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
@@ -345,7 +345,7 @@ Highest-value gaps, in order:
 2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
 3. **Runner isolation** — move user-influenced work (scans, builds, live containers) off the API host so the API no longer needs the Docker socket.
 4. **Cloud-side incidents** — Prometheus signals and container remediation are real; add CloudWatch / Cloud Monitoring ingestion and remediation of cloud resources (via the approval-gated provisioning runner).
-5. **Test depth** — integration tests for the deployment orchestrator itself (tenant isolation, auth and Stripe webhooks are covered), plus frontend and Cypress E2E in CI.
+5. **Test depth** — frontend tests and Cypress E2E in CI (backend integration coverage includes tenant isolation, auth, Stripe webhooks and the orchestrator loop).
 
 The long-form plan (Turkish) is in [ORBITRON_MASTER_PLAN.md](ORBITRON_MASTER_PLAN.md); current status is tracked in [ORBITRON_PRODUCTION_PLAN.md](ORBITRON_PRODUCTION_PLAN.md).
 

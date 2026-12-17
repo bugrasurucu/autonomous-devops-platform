@@ -18,7 +18,7 @@ _Last reviewed: 2026-12-17_
 
 ### Platform
 - Multi-tenancy, RBAC, audit log, rate limiting (Redis with in-memory fallback)
-- Five-agent pipeline with tool guardrails, BYOA agents, retries/cancellation in the orchestrator
+- Five-agent pipeline with tool guardrails, BYOA agents, retries/cancellation in the orchestrator; orchestrator run loop covered by real-Postgres integration tests (stage hand-off, failure, FinOps gate, mid-run cancellation)
 - Real scanner execution (OpenTofu/Terraform validate, Checkov, Hadolint) when installed, with explicit `REAL` / `NOT RUN` reporting
 - Real `tofu plan/apply/destroy` against free LocalStack (`PROVISION_MODE=localstack`), approval-gated, verified end-to-end
 - Real incident detection from Prometheus (`SIGNALS_ENABLED=true`), debounced and verified against a real Prometheus
@@ -37,5 +37,4 @@ _Last reviewed: 2026-12-17_
 | P0 | Remove the Docker socket from the API container (move builds/containers to a runner) | Socket access is root-equivalent on the host |
 | P1 | Live pricing (Infracost / cloud pricing APIs) | Cost gate currently uses a static price model |
 | P1 | Cloud-side incident signals and remediation of cloud resources | Prometheus detection and local-container remediation are real; CloudWatch/Cloud Monitoring ingestion and cloud-resource remediation are not |
-| P1 | Integration tests for the deployment orchestrator | Tenant isolation, auth and Stripe webhooks are covered against real Postgres; the orchestrator run loop is not |
 | P2 | PagerDuty / Opsgenie production alert wiring | Channel catalog exists, delivery untested |
