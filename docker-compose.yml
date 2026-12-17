@@ -65,6 +65,8 @@ services:
       STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-price_pro_placeholder}
       STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-price_enterprise_placeholder}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      RUNNER_URL: ${RUNNER_URL:-}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
     ports:
       - "3001:3001"
     healthcheck:
@@ -74,8 +76,22 @@ services:
       retries: 3
     networks:
       - orbitron
+
+  # Live containers: the ONLY service with the Docker socket. Opt in with
+  #   RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600 docker compose --profile live up -d
+  # The API has no socket and no docker CLI; it can only ask the runner for the narrow operations it allows.
+  runner:
+    profiles: ["live"]
+    build:
+      context: ./runner
+    container_name: orbitron-runner
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}   # the runner refuses to start unless this is set (>= 16 chars)
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - orbitron
+    restart: unless-stopped
 
   frontend:
     build:

@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/c
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentsService } from '../agents/agents.service';
 import { KagentBridgeService } from '../kagent-bridge/kagent-bridge.service';
-import { execFile } from 'child_process';
+import { getContainerRuntime } from '../runtime/container-runtime';
 import { escapeHtml } from '../common/html';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -197,7 +197,7 @@ export class DeploymentsService implements OnModuleInit {
     private cleanupContainer(deployId: string) {
         const cleanId = deployId.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
         const containerName = `orbitron-live-${cleanId}`;
-        execFile('docker', ['rm', '-f', containerName], () => {});
+        getContainerRuntime().remove(containerName).catch(() => undefined);
     }
 
     async stop(userId: string, id: string) {
@@ -1067,49 +1067,15 @@ Create alarms for: CPU >80%, error rate >5%, latency p99 >2s.${ctx}`,
 </body>
 </html>`;
 
-        // Ensure temp folder exists
-        const tempDir = path.join(__dirname, '..', '..', 'temp');
-        if (!fs.existsSync(tempDir)) {
-            fs.mkdirSync(tempDir, { recursive: true });
+        const containerName = `orbitron-live-${cleanId}`;
+        try {
+            await getContainerRuntime().start({ name: containerName, port, html: indexHtml });
+        } catch (err: any) {
+            this.logger.error(`Failed to start live container: ${err.message}`);
+            throw new Error('Failed to start real container. Is the Orbitron runner (RUNNER_URL) or local Docker available?');
         }
-        const tempFilePath = path.join(tempDir, `orbitron-index-${cleanId}.html`);
-        fs.writeFileSync(tempFilePath, indexHtml);
-
-        // Run Docker commands safely using child_process.execFile (no shell interpolation)
-        return new Promise((resolve, reject) => {
-            const containerName = `orbitron-live-${cleanId}`;
-            execFile('docker', ['rm', '-f', containerName], () => {
-                execFile(
-                    'docker',
-                    ['run', '-d', '--name', containerName, '-p', `${port}:80`, 'nginx:alpine'],
-                    (err) => {
-                        if (err) {
-                            this.logger.error(`Failed to start Docker container: ${err.message}`);
-                            try { fs.unlinkSync(tempFilePath); } catch {}
-                            return reject(new Error('Failed to start real container. Make sure Docker is running on your machine.'));
-                        }
-
-                        execFile(
-                            'docker',
-                            ['cp', tempFilePath, `${containerName}:/usr/share/nginx/html/index.html`],
-                            (cpErr) => {
-                                try { fs.unlinkSync(tempFilePath); } catch {}
-                                if (cpErr) {
-                                    this.logger.error(`Failed to copy index.html to Docker container: ${cpErr.message}`);
-                                    return reject(new Error('Failed to configure container assets.'));
-                                }
-
-                                this.logger.log(`Successfully spun up live container for ${deployment.projectName} on port ${port}`);
-                                resolve({
-                                    port,
-                                    url: `http://localhost:${port}`,
-                                });
-                            },
-                        );
-                    },
-                );
-            });
-        });
+        this.logger.log(`Successfully spun up live container for ${deployment.projectName} on port ${port}`);
+        return { port, url: `http://localhost:${port}` };
     }
 
     async getContainerStatus(userId: string, id: string): Promise<{
@@ -1130,41 +1096,20 @@ Create alarms for: CPU >80%, error rate >5%, latency p99 >2s.${ctx}`,
         const containerName = `orbitron-live-${cleanId}`;
         const url = `http://localhost:${port}`;
 
-        return new Promise((resolve) => {
-            execFile(
-                'docker',
-                ['inspect', '--format', '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}', containerName],
-                (err, stdout) => {
-                    if (err || !stdout.trim()) {
-                        return resolve({
-                            running: false,
-                            containerName,
-                            port,
-                            url,
-                            logs: [],
-                        });
-                    }
-                    const [rawId, runningStr, startedAt, statusText] = stdout.trim().split('|');
-                    const isRunning = runningStr === 'true';
-                    execFile('docker', ['logs', '--tail', '35', containerName], (_logErr, logOut, logErrOut) => {
-                        const combined = `${logOut || ''}\n${logErrOut || ''}`;
-                        const logs = combined
-                            ? combined.split('\n').map((l) => l.trim()).filter(Boolean)
-                            : [];
-                        resolve({
-                            running: isRunning,
-                            containerName,
-                            containerId: rawId ? rawId.substring(0, 12) : undefined,
-                            port,
-                            url,
-                            startedAt,
-                            statusText,
-                            logs,
-                        });
-                    });
-                },
-            );
-        });
+        const runtime = getContainerRuntime();
+        const info = await runtime.inspect(containerName);
+        if (!info) return { running: false, containerName, port, url, logs: [] };
+        const logs = await runtime.logs(containerName, 35);
+        return {
+            running: info.running,
+            containerName,
+            containerId: info.id ? info.id.substring(0, 12) : undefined,
+            port,
+            url,
+            startedAt: info.startedAt,
+            statusText: info.status,
+            logs,
+        };
     }
 
     async stopLiveContainer(userId: string, id: string): Promise<{ stopped: boolean; containerName: string }> {

@@ -65,6 +65,10 @@ jobs:
       - name: Unit tests (all suites)
         run: npx jest --ci --runInBand --forceExit
 
+      - name: Runner tests (docker allow-list, auth)
+        working-directory: runner
+        run: node --test
+
       - name: Integration tests (real PostgreSQL - tenant isolation, auth, Stripe webhook)
         run: npm run test:integration
 

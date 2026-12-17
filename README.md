@@ -81,7 +81,7 @@ You can also register your own agents (**BYOA**, `POST /api/agents/custom`); the
 | OpenTofu plan diff (`+add ~change -destroy`) | 🟠 | Structured diff derived from the generated bundle, not from `tofu plan` against a real account |
 | Provisioning (`tofu plan/apply/destroy`) against **LocalStack** | 🟡 | Real OpenTofu runs against a free local AWS emulator when `PROVISION_MODE=localstack`; apply/destroy need explicit approval. See [Provisioning](#-provisioning-free-localstack-mode) · [Incident signals](#-incident-signals-free-prometheus) |
 | Provisioning against a **real cloud account** | 🔴 | Intentionally not implemented: needs scoped OIDC credentials and an isolated runner. Bundles can be delivered as a GitHub Setup PR and applied by your own pipeline |
-| Local Docker container deploy (dev mode) | 🟢 | `execFile` against the Docker socket, bound to `127.0.0.1` |
+| Local Docker container deploy (dev mode) | 🟢 | Through the `runner` service (the only holder of the Docker socket) or, in development, the local docker CLI; fixed image, ports 4500–4899 |
 | Incident detection from **real Prometheus metrics** | 🟡 | `SIGNALS_ENABLED=true` polls Prometheus (CPU, memory, event-loop lag, target down) and opens debounced incidents. See [Incident signals](#-incident-signals-free-prometheus) |
 | SAAV remediation of Orbitron-run containers | 🟢 | Real `docker restart` / raise memory / raise CPU on `orbitron-live-*` containers, ceilings enforced, result **verified** before an incident is resolved. See [Remediation](#-remediation-what-auto-heal-really-does) |
 | SAAV remediation of cloud resources (ECS, RDS, …) | 🔴 | Not executed. Such incidents stay **open** with a "manual action required" note — they are never reported as healed |
@@ -155,7 +155,13 @@ cd ../frontend && npm install && npm run dev   # http://localhost:3000
 4. **Deployments**: inspect the generated bundle, plan diff, security gate and cost report.
 
 > [!WARNING]
-> Live-container mode needs the Docker socket. Mounting `/var/run/docker.sock` is root-equivalent access to the host — use it on a development machine only, never on a shared or production host.
+> **Live containers and the Docker socket.** The API container has **no** Docker socket and **no** docker CLI. Live containers run through the small [`runner`](runner/) service — the only component that mounts `/var/run/docker.sock` — which accepts a narrow, token-protected API: a fixed `nginx:alpine` image, `orbitron-live-*` names, host ports 4500–4899, memory ≤ 2048 MB and cpus ≤ 4. A compromised API cannot ask it for arbitrary containers, images, mounts or flags. The socket is still root-equivalent on the host that runs the runner, so treat that host accordingly.
+>
+> ```bash
+> RUNNER_TOKEN=$(openssl rand -hex 24) RUNNER_URL=http://runner:4600 docker compose --profile live up -d
+> ```
+>
+> Without `RUNNER_URL` the API uses the local docker CLI, which is only meant for `npm run start:dev` on your own machine.
 
 ---
 
@@ -343,7 +349,7 @@ Highest-value gaps, in order:
 
 1. **Real provisioning** — run `tofu plan` / `apply` in an isolated runner (ephemeral container/job with scoped OIDC credentials) behind the approval gate.
 2. **Live pricing** — replace the static cost model with Infracost/cloud pricing APIs.
-3. **Runner isolation** — move user-influenced work (scans, builds, live containers) off the API host so the API no longer needs the Docker socket.
+3. **Runner isolation (remaining part)** — the API no longer holds the Docker socket (live containers and remediation go through `runner/`); scans (`tofu`, Checkov, Hadolint) still run as isolated child processes of the API and should move to an ephemeral job.
 4. **Cloud-side incidents** — Prometheus signals and container remediation are real; add CloudWatch / Cloud Monitoring ingestion and remediation of cloud resources (via the approval-gated provisioning runner).
 5. **Test depth** — frontend tests and Cypress E2E in CI (backend integration coverage includes tenant isolation, auth, Stripe webhooks and the orchestrator loop).
 

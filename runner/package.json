@@ -1,0 +1,8 @@
+{
+  "name": "orbitron-runner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Narrow Docker runner for Orbitron live containers (the only component with the Docker socket)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node --test" }
+}

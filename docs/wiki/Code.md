@@ -14,7 +14,7 @@ autonomous-devops-platform/
 ├── backend/                 # NestJS Web API gateway service node
 │   ├── src/
 │   │   ├── auth/            # JWT token generation, OAuth handlers, database registers
-│   │   ├── deployments/     # Local Host Docker orchestrator (with docker socket binding)
+│   │   ├── deployments/     # Deployment orchestrator; live containers go through the runner service
 │   │   ├── agents/          # AgentExecution polling services, simulations
 │   │   └── finops/          # AWS Pricing API integrations
 │   ├── prisma/              # PostgreSQL ORM schema definitions and migrations
@@ -36,11 +36,11 @@ autonomous-devops-platform/
 
 ## ⚙️ Core Backend Services
 
-### 🐳 Deployments & Host Socket Orchestrator (`deployments.service.ts`)
-This service interfaces with the Docker socket `/var/run/docker.sock` to orchestrate actual host container lifetimes. When a user requests a real local container:
-1.  It verifies the deployment schema inside the PostgreSQL database.
-2.  It contacts the Docker daemon utilizing standard Docker CLI executors.
-3.  It allocates a free host port and launches a container configured with a custom nginx/alpine chatbot interface.
+### 🐳 Deployments & Live Containers (`deployments.service.ts`, `runtime/container-runtime.ts`, `runner/`)
+The API never touches the Docker socket. When a user requests a real local container, the service calls a `ContainerRuntime`:
+1.  It verifies the deployment inside PostgreSQL.
+2.  With `RUNNER_URL` set it sends a token-authenticated request to the `runner` service — the only component with `/var/run/docker.sock` — which only accepts a fixed `nginx:alpine` image, `orbitron-live-*` names, ports 4500–4899 and resource ceilings. Without it (development) the local docker CLI is used.
+3.  A host port is allocated and the container serves a generated page. Incident remediation (restart / raise memory / raise CPU) uses the same runtime.
 
 ### 🔑 Security & Authentication Gateway (`auth.service.ts`)
 Validates user claims via enterprise-grade JSON Web Tokens (JWT). Admin rights are decorated via specific database attributes. Admin users like **Buğrahan Sürücü** bypass the standard subscription limits, gaining the gold-neon badge and unlimited host Docker allocations.

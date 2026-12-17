@@ -35,7 +35,7 @@ flowchart TB
         GCP["GCP Provider (Cloud Run v2, Cloud SQL, Artifact Registry)"]
         AZ["Azure Provider (Container Apps, Flexible Server, ACR)"]
         K8S["Kubernetes Provider (EKS/GKE/AKS/k3s, Helm, HPA)"]
-        DOCKER["Local Host Docker (/var/run/docker.sock :4500-4900)"]
+        DOCKER["Local Docker via runner service (:4500-4899)"]
     end
 
     UI <-->|REST + Socket.IO| API

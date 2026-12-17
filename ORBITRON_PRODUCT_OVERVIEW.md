@@ -16,7 +16,7 @@
   * **Google Cloud (GCP):** Cloud Run v2, Cloud SQL, Artifact Registry, Cloud Monitoring (`hashicorp/google`)
   * **Microsoft Azure:** Azure Container Apps, Azure Database for PostgreSQL Flexible Server, ACR, Azure Monitor (`hashicorp/azurerm`)
   * **Kubernetes (Any Cluster):** Deployment, Service, Ingress, HorizontalPodAutoscaler (`k8s/manifest.yaml`)
-  * **Local Docker Runtime:** Live container spawning on ports `4500–4900` via `/var/run/docker.sock`
+  * **Local Docker Runtime:** Live container spawning on ports `4500–4899` via the narrow `runner` service (only component with the Docker socket)
 
 ### 2. 5-Stage Autonomous Agent Fleet + Custom BYOA Agents
 1. **Auto-Bootstrap Agent (`bootstrap-agent`):** Inspects GitHub/GitLab/Bitbucket repositories to detect languages, frameworks, databases, and Dockerfiles.
