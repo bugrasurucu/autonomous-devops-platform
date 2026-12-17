@@ -65,7 +65,7 @@ jobs:
       - name: Unit tests (all suites)
         run: npx jest --ci --runInBand --forceExit
 
-      - name: Integration tests (real PostgreSQL: tenant isolation, auth, Stripe webhook)
+      - name: Integration tests (real PostgreSQL - tenant isolation, auth, Stripe webhook)
         run: npm run test:integration
 
       - name: Build
