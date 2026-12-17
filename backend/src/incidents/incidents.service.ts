@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
+import { chooseAction, parseDeployTag, remediateContainer } from './remediation';
 import { AgentsService } from '../agents/agents.service';
 
 const SIMULATED_INCIDENTS = [
@@ -99,6 +100,10 @@ export class IncidentsService {
 
     private async executeSreAgentRemediation(userId: string, incidentId: string, title: string, severity: string) {
         const matchedRunbook = this.matchRunbookForIncident(title);
+        const incident = await this.prisma.incident.findFirst({ where: { id: incidentId, userId } });
+        const deployId = parseDeployTag(incident?.description);
+        const isSimulated = (incident?.description ?? '').startsWith('[Simulated]');
+
         const execResult = await this.agentsService.executeAgent(userId, 'sre-agent', {
             task: `[incident:${incidentId}] SAAV Remediation (${severity}) via runbook ${matchedRunbook.id}: ${title}`,
             context: {
@@ -113,22 +118,49 @@ export class IncidentsService {
                 toReplicas: 4,
             },
         });
-
-        const baseSummary = this.buildRemediationSummary(title, severity);
         const toolTrace = execResult.toolCalls.map((tc) => `${tc.tool}`).join(' → ');
         const durationSec = Math.max(1, Math.round((execResult.durationMs || 1000) / 1000));
-        const resolution = `${baseSummary} | SRE Agent (${execResult.model}) tools: ${toolTrace || matchedRunbook.tool} [MTTR: ${durationSec}s${execResult.executionId ? `, exec: ${execResult.executionId.slice(0, 8)}` : ''}]`;
+        const meta = `SRE Agent (${execResult.model}) tools: ${toolTrace || matchedRunbook.tool} [MTTR: ${durationSec}s${execResult.executionId ? `, exec: ${execResult.executionId.slice(0, 8)}` : ''}]`;
 
-        const resolved = await this.resolve(userId, incidentId, resolution);
+        // 1) A real, addressable target: act on it for real and only resolve if the result is verified.
+        if (deployId) {
+            const real = await remediateContainer(deployId, chooseAction(title));
+            if (real.executed && real.ok) {
+                const resolved = await this.resolve(userId, incidentId, `REAL remediation: ${real.summary} | ${meta}`);
+                this.eventEmitter.emit('activity.new', {
+                    userId, text: `✅ SRE Agent remediated: ${title} — ${real.summary}`, color: '#34d399',
+                    type: 'incident_resolved', agentId: 'sre-agent',
+                });
+                return { resolved, agentExecution: execResult, remediation: real };
+            }
+            const note = `Remediation attempted but NOT resolved: ${real.summary} | ${meta}`;
+            const updated = await this.prisma.incident.update({ where: { id: incidentId }, data: { resolution: note } });
+            this.eventEmitter.emit('activity.new', {
+                userId, text: `⚠️ SRE Agent could not remediate: ${title} — ${real.summary}`, color: '#f59e0b',
+                type: 'incident_remediation_failed', agentId: 'sre-agent',
+            });
+            return { resolved: updated, agentExecution: execResult, remediation: real };
+        }
+
+        // 2) Demo incidents (POST /incidents/simulate): keep the guided demo, but label it.
+        if (isSimulated) {
+            const resolution = `[SIMULATED] ${this.buildRemediationSummary(title, severity)} | ${meta}`;
+            const resolved = await this.resolve(userId, incidentId, resolution);
+            this.eventEmitter.emit('activity.new', {
+                userId, text: `✅ [Simulated] SRE Agent self-healed: ${title}`, color: '#34d399',
+                type: 'incident_resolved', agentId: 'sre-agent',
+            });
+            return { resolved, agentExecution: execResult, remediation: null };
+        }
+
+        // 3) Real incident without an executable target: never claim it was fixed.
+        const note = `No executable target (no [deploy:<id>] tag) — runbook ${matchedRunbook.id} recommended, manual action required | ${meta}`;
+        const updated = await this.prisma.incident.update({ where: { id: incidentId }, data: { resolution: note } });
         this.eventEmitter.emit('activity.new', {
-            userId,
-            text: `✅ SRE Agent Self-Healed: ${title} (${toolTrace || matchedRunbook.tool})`,
-            color: '#34d399',
-            type: 'incident_resolved',
-            agentId: 'sre-agent',
+            userId, text: `🛠️ SRE Agent analysed: ${title} — runbook ${matchedRunbook.id} recommended, manual action required`,
+            color: '#f59e0b', type: 'incident_needs_action', agentId: 'sre-agent',
         });
-
-        return { resolved, agentExecution: execResult };
+        return { resolved: updated, agentExecution: execResult, remediation: null };
     }
 
     private scheduleAutonomousRemediation(userId: string, incidentId: string, title: string, severity: string) {
@@ -165,7 +197,7 @@ export class IncidentsService {
 
     async simulate(userId: string) {
         const template = SIMULATED_INCIDENTS[Math.floor(Math.random() * SIMULATED_INCIDENTS.length)];
-        return this.create(userId, template.title, template.description, template.severity);
+        return this.create(userId, template.title, `[Simulated] ${template.description}`, template.severity);
     }
 
     async resolve(userId: string, id: string, resolution?: string) {
@@ -414,6 +446,8 @@ spec:
             ? rawSeverity
             : 'high';
 
-        return this.create(userId, title, `[Webhook:${normProvider}] ${description}`, severity);
+        const rawDeploy = payload.deployId || payload.alerts?.[0]?.labels?.deployId || payload.detail?.deployId;
+        const deployTag = typeof rawDeploy === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(rawDeploy) ? ` [deploy:${rawDeploy}]` : '';
+        return this.create(userId, title, `[Webhook:${normProvider}] ${description}${deployTag}`, severity);
     }
 }

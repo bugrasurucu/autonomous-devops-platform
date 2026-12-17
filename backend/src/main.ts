@@ -28,7 +28,7 @@ async function bootstrap() {
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error('Not allowed by CORS'));
+        callback(null, false); // no CORS headers: the browser blocks it, the server does not 500
       }
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
