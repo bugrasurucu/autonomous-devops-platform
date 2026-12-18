@@ -16,7 +16,9 @@ const STAGE: Record<StageStatus, [string, string]> = {
     running: ['running', 'live'],
     waiting: ['waiting', 'held'],
 };
-export function StageStamp({ status }: { status: StageStatus }) {
+/** `ended`: the run is over, so a stage it never reached did not run rather than wait its turn. */
+export function StageStamp({ status, ended = false }: { status: StageStatus; ended?: boolean }) {
+    if (ended && status === 'pending') return <span className="stamp notrun">not run</span>;
     const [label, cls] = STAGE[status] ?? [status, 'notrun'];
     return <span className={`stamp ${cls}`}>{label}</span>;
 }

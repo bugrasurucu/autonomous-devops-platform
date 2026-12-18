@@ -144,7 +144,7 @@ export default function DeploymentPage() {
             <div className="grid-main">
                 <div className="stack">
                     <Panel title="Pipeline" actions={d.active ? <span className="stamp live">running</span> : undefined} flush>
-                        <Ledger stages={d.pipeline ?? []} />
+                        <Ledger stages={d.pipeline ?? []} ended={!moving && ['failed', 'cancelled', 'success'].includes(d.status)} />
                     </Panel>
                     {d.bundle && <BundleView d={d} />}
                     {d.analysis && <AnalysisView d={d} />}
@@ -175,7 +175,7 @@ export default function DeploymentPage() {
 
 /* ── The ledger: one row per stage, opened to show what actually ran ── */
 
-function Ledger({ stages }: { stages: Stage[] }) {
+function Ledger({ stages, ended }: { stages: Stage[]; ended: boolean }) {
     const [open, setOpen] = useState<Record<string, boolean>>({});
     // the stage that needs attention starts open; once the user toggles a stage, their choice wins
     const focus = stages.find((s) => ['failed', 'waiting', 'running', 'warning'].includes(s.status))?.id;
@@ -192,7 +192,7 @@ function Ledger({ stages }: { stages: Stage[] }) {
                         <button className="ledger-row" aria-expanded={hasDetail ? expanded : undefined} onClick={() => hasDetail && setOpen((o) => ({ ...o, [s.id]: !expanded }))} style={{ cursor: hasDetail ? 'pointer' : 'default' }}>
                             <span className="ledger-n">{String(i + 1).padStart(2, '0')}</span>
                             <span>
-                                <StageStamp status={s.status} />
+                                <StageStamp status={s.status} ended={ended} />
                             </span>
                             <span style={{ minWidth: 0 }}>
                                 <span className="ledger-title">{s.title}</span>

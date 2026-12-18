@@ -11,6 +11,7 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 | `runner/` | The service that talks to Docker. No dependencies; tests use `node --test` |
 | `scanner/` | The job image with OpenTofu, Checkov and Hadolint |
 | `charts/orbitron/` | Helm chart |
+| `e2e/` | Browser tests of the web console with Playwright and axe |
 | `docs/` | Getting started, architecture, the keyless cloud guide and the design plan |
 
 ## Set up
@@ -52,6 +53,17 @@ The runner's end-to-end test uses real Docker and builds two images:
 docker build -t orbitron-scanner:latest scanner
 docker build -t orbitron-runner:e2e runner
 node runner/e2e.js    # see the header of the file for the environment it expects
+```
+
+Browser tests (Playwright) need an empty PostgreSQL on port 55433 and both apps built; they start the API and the console themselves. Interface changes should keep them passing, including the accessibility scan:
+
+```bash
+docker run -d --name orbitron-e2e-pg -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=orbitron_e2e -p 127.0.0.1:55433:5432 postgres:16-alpine
+npm --prefix backend run build
+BACKEND_URL=http://127.0.0.1:3101 npm --prefix frontend run build
+npm install --prefix e2e && npm --prefix e2e exec -- playwright install chromium
+npm run test:e2e
 ```
 
 ## Database changes

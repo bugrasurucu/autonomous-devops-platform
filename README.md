@@ -290,9 +290,20 @@ npm --prefix backend exec prisma migrate deploy
 npm --prefix backend run test:integration
 ```
 
+Browser tests drive the web console in Chromium against the real API and an empty PostgreSQL: sign-up and sign-in, a pipeline run that fails honestly at analysis, an Alertmanager alert opening and closing an incident, notification channels refusing private addresses and hiding webhook secrets, agent settings, and an accessibility scan (axe, WCAG 2.1 AA) of every main page. No runner and no model key are needed.
+
+```bash
+docker run -d --name orbitron-e2e-pg -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=orbitron_e2e -p 127.0.0.1:55433:5432 postgres:16-alpine
+npm --prefix backend run build
+BACKEND_URL=http://127.0.0.1:3101 npm --prefix frontend run build
+npm install --prefix e2e && npm --prefix e2e exec -- playwright install chromium
+npm run test:e2e               # starts the API on :3101 and the console on :3100 itself
+```
+
 | Workflow | What it does |
 |----------|--------------|
-| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker |
+| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: the Playwright suite above |
 | `cd.yml` | Publishes the four images with SBOM, provenance and a keyless signature |
 | `codeql.yml` | Code scanning for TypeScript and the workflows |
 
@@ -301,7 +312,7 @@ npm --prefix backend run test:integration
 1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
 2. **Releases to Kubernetes** from the generated manifests, next to the Docker releases.
 3. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
-4. **Frontend tests** and a browser run of the main flow in CI.
+4. **A browser run of a full release** in CI, with the runner, from analysis to a probed container.
 
 The reasoning behind the current design, and what was removed, is in [docs/plan.md](docs/plan.md).
 

@@ -171,3 +171,66 @@ jobs:
       - name: Runner logs on failure
         if: failure()
         run: docker logs orbitron-runner || true
+
+  # ─── Web console in a real browser, against the real API and database ─
+  browser:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: orbitron_e2e
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      E2E_DATABASE_URL: postgresql://test:test@127.0.0.1:55433/orbitron_e2e
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+            e2e/package-lock.json
+
+      - name: Build the API
+        working-directory: backend
+        run: npm ci && npx prisma generate && npm run build
+
+      - name: Build the web console (pointed at the test API)
+        working-directory: frontend
+        run: npm ci && npm run build
+        env:
+          BACKEND_URL: http://127.0.0.1:3101
+
+      - name: Install Playwright and Chromium, type-check the tests
+        working-directory: e2e
+        run: npm ci && npm run typecheck && npx playwright install --with-deps chromium
+
+      - name: Run the browser tests (auth, pipeline failure, incidents, notifications, agents, accessibility)
+        working-directory: e2e
+        run: npx playwright test
+
+      - name: Keep the report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7

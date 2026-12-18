@@ -39,7 +39,7 @@
 
     --text-primary:   #ece9e2;  /* bone */
     --text-secondary: #a2a9b1;  /* ash */
-    --text-muted:     #6e7680;
+    --text-muted:     #8a929b;  /* 4.8:1 or better on every dark surface */
 
     --radius: 6px;
 }
@@ -69,7 +69,7 @@
 
     --text-primary:   #15181c;
     --text-secondary: #46505a;
-    --text-muted:     #6b7580;
+    --text-muted:     #5a636e;  /* 4.7:1 or better on every light surface */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -367,6 +367,15 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
 @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
 @keyframes float   { 0%, 100% { transform: none; } }
 @keyframes scanline { from { opacity: 1; } to { opacity: 1; } }
+
+/* Toasts: one short line about what just happened, bottom right */
+.toasts { position: fixed; right: 20px; bottom: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 40px)); pointer-events: none; }
+.toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 11px 14px; background: var(--bg-card); border: 1px solid var(--border-glow); border-left: 3px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); animation: toast-in 0.18s ease-out; }
+.toast-title { font-size: 13px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.toast-message { font-size: 12.5px; color: var(--text-secondary); margin-top: 3px; line-height: 1.5; overflow-wrap: anywhere; }
+.toast-close { flex: none; display: inline-flex; padding: 3px; margin: -2px -4px 0 0; background: none; border: 0; border-radius: 4px; color: var(--text-muted); cursor: pointer; }
+.toast-close:hover { color: var(--text-primary); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
