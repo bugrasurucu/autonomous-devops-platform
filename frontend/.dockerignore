@@ -4,3 +4,4 @@ coverage
 .env*
 *.tsbuildinfo
 AGENTS.md
+.docs

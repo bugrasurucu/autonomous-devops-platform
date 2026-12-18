@@ -114,7 +114,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Build
+      - name: Documentation renderer tests (links, anchors, escaping, diagrams)
+        run: npm test
+
+      - name: Build (renders docs/ into the /docs pages first)
         run: npm run build
         env:
           BACKEND_URL: http://localhost:3001

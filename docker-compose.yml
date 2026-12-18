@@ -132,6 +132,8 @@ services:
   frontend:
     build:
       context: ./frontend
+      additional_contexts:
+        docs: ./docs
       dockerfile: Dockerfile
       args:
         BACKEND_URL: http://backend:3001

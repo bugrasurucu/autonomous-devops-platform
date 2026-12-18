@@ -9,7 +9,7 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
-    "test": "npm --prefix backend test && node --test runner/server.test.js",
+    "test": "npm --prefix backend test && npm --prefix frontend test && node --test runner/server.test.js",
     "test:e2e": "npm --prefix e2e test",
     "db:migrate": "npm --prefix backend exec prisma migrate deploy",
     "db:generate": "npm --prefix backend exec prisma generate",

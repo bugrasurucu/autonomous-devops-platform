@@ -33,6 +33,7 @@ jobs:
             context: backend
           - image: web
             context: frontend
+            build-contexts: docs=./docs
           - image: runner
             context: runner
           - image: scanner
@@ -64,6 +65,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
+          build-contexts: ${{ matrix.build-contexts }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

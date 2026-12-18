@@ -1,39 +1,18 @@
 # Architecture
 
-How Orbitron is put together, what each part may do, and where the boundaries are. The [README](../README.md) covers setup and the feature list.
+How Orbitron is put together, what each part may do, and where the boundaries are. [Getting started](getting-started.md) covers setup, and [The pipeline](pipeline.md) what each stage does.
 
 ## Components
 
 ```mermaid
 flowchart TB
-    subgraph browser["Browser"]
-        WEB["Web console<br/>Next.js 16, React 19"]
-    end
-    subgraph core["API process (NestJS 11, Node.js 24)"]
-        HTTP["REST controllers"]
-        PIPE["Pipeline service"]
-        AG["Agent runtime"]
-        WATCH["Release watcher"]
-        SIG["Signal poller"]
-        NOTE["Notifications"]
-        GW["Socket.IO gateway"]
-    end
-    DB[("PostgreSQL 16")]
-    RD[("Redis, optional")]
-    RUN["Runner"]
-    DOCKER["Docker engine"]
-    WEB -->|"/api, /socket.io"| HTTP
-    WEB <-->|"live events"| GW
-    HTTP --> PIPE --> AG
-    PIPE --> RUN
-    WATCH --> RUN
-    RUN --> DOCKER
-    core --> DB
-    HTTP -.->|"rate limits"| RD
-    AG -.-> LLM["Model providers"]
-    PIPE --> GIT["Git hosts"]
-    NOTE --> OUT["Slack, webhooks, SMTP, PagerDuty"]
-    SIG --> PROM["Prometheus"]
+    accTitle: Components of Orbitron and how they connect
+    WEB["Web console"] -->|"REST, Socket.IO"| API["API process<br/>pipeline, agents, watcher"]
+    PROM["Prometheus"] -->|"/api/metrics"| API
+    API --> DB[("PostgreSQL<br/>Redis, optional")]
+    API -->|"token, a short list of calls"| RUN["Runner<br/>the only Docker socket"]
+    RUN --> JOBS["Scan jobs and released apps"]
+    API --> EXT["Git hosts, model providers,<br/>notification channels"]
 ```
 
 | Component | Responsibility | Must not |
@@ -50,23 +29,31 @@ The pipeline and the watcher run inside the API process. That is why the Helm ch
 ## A deployment, step by step
 
 ```mermaid
+---
+config:
+  sequence:
+    actorMargin: 20
+    width: 100
+    mirrorActors: false
+---
 sequenceDiagram
+    accTitle: A deployment from request to running app
     participant U as Person
     participant A as API
     participant G as Git host
     participant R as Runner
     participant M as Model
-    U->>A: POST /api/deployments
-    A->>G: read manifests and files at the default branch
-    A->>A: generate and store the bundle
-    A->>R: /v1/scan (validate, checkov, hadolint)
-    A->>A: price the architecture, compare with the budget
-    A-->>M: optional review of each stage's results
-    A-->>U: production: waiting for approval
-    U->>A: POST /api/deployments/:id/approve
-    A->>R: /v1/provision (LocalStack, when enabled)
-    A->>R: /v1/release (build at the analyzed commit, run, probe)
-    A-->>U: running at http://host:port
+    U->>A: start a deployment
+    A->>G: read the repository
+    A->>A: write the bundle
+    A->>R: scan
+    A->>A: price, check budget
+    A-->>M: review (optional)
+    A-->>U: production waits
+    U->>A: approve
+    A->>R: provision (LocalStack)
+    A->>R: build, run, probe
+    A-->>U: running at host:port
 ```
 
 - **The bundle is written once** and stored on the deployment. Scans, the plan, the pull request and the console read the same files.
@@ -95,6 +82,7 @@ The checks in each stage run whether or not a model is configured. With a model,
 
 ```mermaid
 stateDiagram-v2
+    accTitle: How the watcher recovers a release
     [*] --> Healthy
     Healthy --> Suspect: probe fails
     Suspect --> Healthy: probe passes
@@ -143,4 +131,4 @@ Migrations live in `backend/prisma/migrations` and are applied with `prisma migr
 - **Releases run on Docker**, not Kubernetes, even though the bundle includes manifests.
 - **One API replica.** Moving runs to a queue would allow more; at the current scale one process is simpler and correct.
 
-Why the design ended up this way, and what was removed, is in [plan.md](plan.md).
+Why the design ended up this way, and what was removed, is in the [design notes](design-notes.md).

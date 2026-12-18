@@ -2,8 +2,6 @@ import Link from 'next/link';
 import { BrandIcon } from '@/components/Logo';
 import { Icon, type IconName } from '@/components/Icon';
 
-const REPO = 'https://github.com/bugrasurucu/autonomous-devops-platform';
-
 type Stamp = 'real' | 'held' | 'notrun';
 
 /* A sample run. Every line here is something the platform really does; durations are from real runs against LocalStack. */
@@ -55,7 +53,7 @@ export default function Landing() {
                     </p>
                     <div className="ln-cta">
                         <Link href="/login" className="ln-btn">Start free</Link>
-                        <a href={REPO} className="ln-btn outline">Read the source</a>
+                        <Link href="/docs" className="ln-btn outline">Read the docs</Link>
                     </div>
 
                     <div className="ln-slab" style={{ marginTop: 64 }} role="figure" aria-label="Sample run record">
@@ -82,8 +80,8 @@ export default function Landing() {
                 <div className="ln-wrap">
                     <h2>What runs, and how sure we are.</h2>
                     <p className="intro">
-                        A DevOps tool that quietly simulates things is worse than none. Here is every capability and its real status.
-                        The README keeps the same table.
+                        A DevOps tool that quietly simulates things is worse than none. Here is every capability and its real status,
+                        with notes for each row in <Link href="/docs/what-is-real">What is real</Link>.
                     </p>
                     <div className="body ln-white">
                         <table className="ln-table">
@@ -176,7 +174,10 @@ export default function Landing() {
                     <div>
                         <h2>Run it on your own machine.</h2>
                         <p className="intro">Everything above works locally with Docker. No cloud account is needed to try plan and apply, because the target is LocalStack.</p>
-                        <div className="ln-cta"><a href={REPO} className="ln-btn">Open the repository</a></div>
+                        <div className="ln-cta">
+                            <Link href="/docs/getting-started" className="ln-btn">Read the setup guide</Link>
+                            <Link href="/docs/self-hosting" className="ln-btn outline">Run it for a team</Link>
+                        </div>
                         <div className="ln-built" aria-label="Built on">
                             <span><BrandIcon name="postgresql" size={18} />PostgreSQL</span>
                             <span><BrandIcon name="prometheus" size={18} />Prometheus</span>

@@ -1,6 +1,6 @@
 # Getting started
 
-This gets Orbitron running on your machine and takes one repository from analysis to a running app. The [README](../README.md) is the full reference.
+This gets Orbitron running on your machine and takes one repository from analysis to a running app. [Configuration](configuration.md) lists every setting, and [What is real](what-is-real.md) what each part does today.
 
 ## Requirements
 

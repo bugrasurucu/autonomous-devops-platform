@@ -1,6 +1,6 @@
-# Plan: one honest, end-to-end pipeline
+# Design notes
 
-Status: the pipeline below is built and verified end to end (December 2026). This document replaced the earlier master and production plans, which were removed.
+Why Orbitron is built the way it is, what was taken out, and what is deliberately left for later. The pipeline described in these pages is built and verified end to end, in CI and against real Docker (December 2026).
 
 ## Why
 
@@ -21,35 +21,16 @@ An audit of the code found that much of what the product showed was produced by 
 | The preview container served a placeholder page with a canned chat bot | `spinUpRealContainer` | "Deploy" did not run the user's code |
 | Every organization owner had unlimited deployments | `create()` quota check | Plan limits were not enforced |
 
-## Target
+## Rules that hold everywhere
 
-```
-Analyze → Infrastructure → Pipeline → Cost gate → Approval → Apply → Release → Observe
-```
+The stages themselves are described in [The pipeline](pipeline.md). These rules came out of the audit above:
 
-| Stage | Agent | Real work | Gate |
-|-------|-------|-----------|------|
-| Analyze | bootstrap | Read the repo through the GitHub, GitLab or Bitbucket API (with the user's token when connected). Detect runtime, framework, port, package manager, databases | Fails if the repo cannot be read. No invented stack |
-| Infrastructure | infra | Generate OpenTofu for the target cloud. `tofu validate`, Checkov, and `tofu plan` against LocalStack when enabled | Fails on invalid IaC. Production fails on Checkov findings |
-| Pipeline | pipeline | Generate Dockerfile (only when the repo has none), `.dockerignore`, GitHub Actions workflow with OIDC and pinned actions. Hadolint | Fails on Hadolint errors |
-| Cost gate | finops | Price the plan (live AWS and Azure prices when enabled) | Fails when the monthly total exceeds the budget |
-| Approval | person | Production deployments stop here until someone approves | Reject ends the run |
-| Apply | infra | `tofu apply` against LocalStack when enabled, otherwise `NOT RUN` | Fails if apply fails |
-| Release | pipeline | Runner downloads the source, builds the image, runs it with limits, probes it over HTTP | Fails if the build fails or the app does not answer |
-| Observe | sre | Register the release with the health watcher | |
-
-Rules that hold everywhere:
-
-- The bundle is generated once per deployment and stored with it. Scans, plan, apply, the pull request and the UI all use those same files.
-- Every check records `executed`, `ok`, a summary and the raw output. Nothing is appended that a tool did not produce.
-- The LLM is optional. When configured, an agent reviews the real stage results and writes a short assessment; its token usage is recorded from the provider's response. Without a model, summaries are built from the results and no tokens are charged.
-- Agent tool calls use a real loop: the model asks for a tool, the tool runs, the model sees the output, and so on, up to a step limit.
-
-## Self-healing
-
-- A watcher checks every released container every 30 seconds: running state and an HTTP probe.
-- Two consecutive failures open an incident tagged with the deployment. The watcher restarts the container, or raises its memory limit after an out-of-memory kill, then rolls back to the last healthy image if that did not help. Each attempt is verified with a probe and recorded as it happened.
-- Rollback runs the image of the previous successful release of the same deployment. The last ten releases are remembered.
+- The bundle is generated once per deployment and stored with it. Scans, plan, apply, the pull request and the console all use those same files.
+- Every check records whether it ran, whether it passed, a summary and the tool's raw output. Nothing is appended that a tool did not produce.
+- A failed stage stops the run and is recorded as failed. The stages after it are shown as not run, never as passed.
+- The model is optional. With one, an agent reviews the real stage results and its token use is recorded from the provider's response. Without one, summaries are built from the results and no tokens are charged.
+- Agent tool calls use a real loop: the model asks for a tool, the tool runs, the model sees the output, up to a step limit.
+- Recovery after a release is verified with a probe after every attempt, and recorded as it happened.
 
 ## Removed
 
@@ -81,6 +62,9 @@ Rules that hold everywhere:
 | Prisma 7 | Needs driver adapters and the new generator; the query engine change deserves its own measured change |
 | TypeScript 7 | The native compiler is new; wait until NestJS and ts-jest support it |
 | Tailwind 4 | The console uses few utilities on top of its own CSS; the move would be churn |
+| ESLint 10 | Moves together with typescript-eslint and eslint-config-next, once all three support it |
+| `@willsoto/nestjs-prometheus` 7 | It moves from `prom-client` to `@prometheus-io/client`, while the API's own metrics are written against `prom-client` |
+| `@types/node` above 24 | Type definitions follow the Node.js line the images run, which is 24 LTS |
 
 ### Not verified
 

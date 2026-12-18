@@ -1,5 +1,5 @@
 import {
-    Activity, Ban, Clock, CreditCard, Info, LogOut, Menu, Moon, Sun, X, Bell, Bot, Boxes, Brain, CircleCheck, CircleDollarSign, CirclePlay, CircleX, Cloud, CloudUpload, Cpu, Database,
+    Activity, Ban, BookOpen, Clock, CreditCard, Info, LogOut, Menu, Moon, Sun, X, Bell, Bot, Boxes, Brain, CircleCheck, CircleDollarSign, CirclePlay, CircleX, Cloud, CloudUpload, Cpu, Database,
     Download, Eye, FileCheck2, FileText, Flame, Folder, FolderOpen, Gauge, Gem, GitBranch, Globe, HardDrive, Key, Layers, Leaf,
     Lightbulb, Link as LinkIcon, Lock, Network, Package, Plug, Puzzle, Radar, RefreshCw, Rocket, ScanSearch, Search, Server, Settings,
     Shield, ShieldCheck, Siren, Star, Tag, Terminal, Trash2, TriangleAlert, Upload, User, Users, Wrench, Zap,
@@ -15,7 +15,7 @@ const ICONS = {
     folder: Folder, 'folder-open': FolderOpen, leaf: Leaf, plug: Plug, disk: HardDrive, trash: Trash2, ban: Ban, puzzle: Puzzle, tag: Tag,
     idea: Lightbulb, user: User, users: Users, radar: Radar, fire: Flame, siren: Siren, link: LinkIcon, settings: Settings, up: Upload,
     down: Download, play: CirclePlay, ok: CircleCheck, fail: CircleX, db: Database, scan: ScanSearch, lint: FileCheck2, model: Gauge,
-    deploy: CloudUpload, clock: Clock, info: Info, card: CreditCard, logout: LogOut, menu: Menu, moon: Moon, sun: Sun, close: X, terminal: Terminal, server: Server, network: Network, cpu: Cpu, zap: Zap,
+    deploy: CloudUpload, clock: Clock, info: Info, card: CreditCard, logout: LogOut, menu: Menu, moon: Moon, sun: Sun, close: X, book: BookOpen, terminal: Terminal, server: Server, network: Network, cpu: Cpu, zap: Zap,
 } as const;
 
 export type IconName = keyof typeof ICONS;

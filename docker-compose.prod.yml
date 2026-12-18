@@ -21,6 +21,8 @@ services:
   frontend:
     build:
       context: ./frontend
+      additional_contexts:
+        docs: ./docs
       args:
         BACKEND_URL: http://backend:3001
     restart: unless-stopped

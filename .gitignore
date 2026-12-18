@@ -49,3 +49,6 @@ logs/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# rendered documentation (frontend/scripts/build-docs.mjs)
+frontend/.docs/

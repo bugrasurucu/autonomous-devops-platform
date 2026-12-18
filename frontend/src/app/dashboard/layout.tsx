@@ -31,6 +31,10 @@ const NAV: Array<{ group?: string; items: Array<{ href: string; label: string; i
             { href: '/dashboard/billing', label: 'Plan and billing', icon: 'card' },
         ],
     },
+    {
+        group: 'Help',
+        items: [{ href: '/docs', label: 'Documentation', icon: 'book' }],
+    },
 ];
 
 function isActive(pathname: string, href: string) {

@@ -12,7 +12,7 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 | `scanner/` | The job image with OpenTofu, Checkov and Hadolint |
 | `charts/orbitron/` | Helm chart |
 | `e2e/` | Browser tests of the web console with Playwright and axe |
-| `docs/` | Getting started, architecture, the keyless cloud guide and the design plan |
+| `docs/` | The documentation. The web console serves the same pages at `/docs` |
 
 ## Set up
 
@@ -33,7 +33,7 @@ Run these before you open a pull request. CI runs the same ones.
 ```bash
 npm run lint                                   # ESLint for both apps
 npm --prefix backend exec prettier -- --check "src/**/*.ts" "test/**/*.ts"
-npm test                                       # backend unit tests and runner tests
+npm test                                       # backend unit tests, docs renderer tests and runner tests
 npm run build
 ```
 
@@ -65,6 +65,19 @@ BACKEND_URL=http://127.0.0.1:3101 npm --prefix frontend run build
 npm install --prefix e2e && npm --prefix e2e exec -- playwright install chromium
 npm run test:e2e
 ```
+
+## Documentation
+
+The pages in `docs/` are the documentation in both places: GitHub shows the Markdown, and the web console renders the same files at `/docs` when it is built. Write links between pages as relative `.md` links, as GitHub expects; they become site routes, and links to other repository files point to the repository. Mermaid diagrams are drawn to SVG at build time, so give each one an `accTitle:` line for screen readers.
+
+A new page goes into `PAGES` in `frontend/scripts/build-docs.mjs`, which sets its place in the page list. To check your changes:
+
+```bash
+npm --prefix frontend run docs    # stops on a page missing from PAGES, a broken link or an anchor that does not exist
+npm --prefix frontend run dev     # renders the docs first, then serves them at http://localhost:3000/docs
+```
+
+The web image needs the folder as a named build context: `docker build --build-context docs=./docs frontend`. Docker Compose and the CD workflow pass it already.
 
 ## Database changes
 

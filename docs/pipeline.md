@@ -1,0 +1,52 @@
+# The pipeline
+
+Each deployment runs these stages in order. Each stage belongs to one agent. The checks run whether or not a model is configured; with a model, the agent also reviews the results and writes a short assessment.
+
+| Stage | Agent | What runs | Stops the run when |
+|-------|-------|-----------|--------------------|
+| Analyze | Analyst | Reads the repository through the GitHub, GitLab or Bitbucket API: runtime, framework, port, package manager, databases, existing Dockerfile | The repository cannot be read. No stack is invented |
+| Generate | Infrastructure | Writes the bundle once and stores it with the deployment: Dockerfile (only if the repository has none), `.dockerignore`, OpenTofu or manifests, a GitHub Actions workflow | |
+| Validate and scan | Delivery | `tofu validate`, Checkov and Hadolint as throw-away container jobs on the runner | IaC is invalid or Hadolint reports an error. Checkov findings are listed for the approver |
+| Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled) | The monthly estimate is above the budget |
+| Approval | a person | Production waits here. Staging and development go straight through | Someone rejects it |
+| Provision | Infrastructure | `tofu apply` against LocalStack when enabled, otherwise `NOT RUN` | Apply fails |
+| Build, run and probe | Reliability | The runner downloads the repository at the analyzed commit, builds the image, runs it with limits and probes it over HTTP | The build fails or the app does not answer |
+
+Scans, the plan, the pull request and the run page all read the same stored bundle. A failed stage is recorded as failed, the stages after it show `NOT RUN`, and a server restart marks an interrupted run as such.
+
+## Approval
+
+A production deployment stops at the approval stage. The approver sees the Checkov findings, the Hadolint warnings and the cost lines before deciding. `apply` and `destroy` are refused unless the deployment is approved, by the API and again by the runner.
+
+## After the release
+
+A watcher probes every running app, every 30 seconds by default. Two failed checks in a row open an incident; the watcher restarts the container, raises the memory limit after an out-of-memory kill, then rolls back to the last healthy image. The incident closes only when the app answers again, and every attempt is recorded as it happened. How each step is chosen: [Architecture](architecture.md#self-healing).
+
+From a deployment you can restart it, roll back to one of its last ten images, run it again from the latest commit, or open a pull request that puts the generated files into your own repository.
+
+## Agents and models
+
+| Agent | Tools |
+|-------|-------|
+| Analyst | `repo.analyze`, `bundle.show` |
+| Infrastructure | `bundle.show`, `scan.validate`, `iac.plan` |
+| Delivery | `bundle.show`, `scan.validate`, `scan.checkov`, `scan.hadolint` |
+| Cost | `cost.estimate`, `cost.compare`, `bundle.show` |
+| Reliability | `release.status`, `release.logs`, `release.restart`, `incidents.list` |
+
+Each agent can be given a model, extra instructions, or be switched off on the Agents page. The providers are Gemini, Claude, OpenAI and a local Ollama model; the operator sets keys in the environment, and each user can add their own in Settings, where they are stored encrypted.
+
+A review is short, asks the model for little reasoning and gives up after 45 seconds, so a slow provider never holds a deployment. Agent runs from the Agents page call real tools in a loop of at most eight steps, and every step is shown live.
+
+## What the generated bundle contains
+
+Every target gets a Dockerfile (only when the repository has none), a `.dockerignore` and a GitHub Actions workflow, next to its infrastructure:
+
+| Target | Infrastructure |
+|--------|----------------|
+| AWS | VPC with public and private subnets, NAT, Application Load Balancer, ECS Fargate, ECR with a lifecycle policy, RDS PostgreSQL when the app needs it, KMS, flow logs, CloudWatch logs |
+| Google Cloud | Cloud Run, Artifact Registry, Cloud SQL for PostgreSQL when needed, a dedicated service account |
+| Azure | Container Apps, Container Registry, PostgreSQL flexible server in a private network when needed, managed identity, Log Analytics |
+| Kubernetes | Namespace, ServiceAccount, Deployment, Service, HorizontalPodAutoscaler, PodDisruptionBudget, NetworkPolicy |
+
+The workflow signs in to the cloud with OIDC (no stored keys), pins every action to a commit, builds with an SBOM, scans the image with Trivy and runs `tofu plan` and `apply` with state in your own bucket. The cloud side is set up once: [Keyless cloud access](keyless-cloud-access.md).
