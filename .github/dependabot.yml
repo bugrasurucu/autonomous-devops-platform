@@ -17,6 +17,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/client"
         update-types: ["version-update:semver-major"]
+      # 7.x moves from prom-client to @prometheus-io/client, which the API's own metrics do not use yet
+      - dependency-name: "@willsoto/nestjs-prometheus"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directories: ["/backend", "/frontend", "/runner", "/scanner"]
