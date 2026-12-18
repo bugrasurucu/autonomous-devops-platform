@@ -9,6 +9,14 @@ updates:
       # one pull request for minor and patch releases; majors arrive one by one
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # deferred on purpose, see docs/plan.md: NestJS 12 is ESM-only, Prisma 7 needs driver adapters
+      - dependency-name: "@nestjs/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: prisma
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/client"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directories: ["/backend", "/frontend", "/runner", "/scanner"]
