@@ -11,9 +11,10 @@ test('a repository that cannot be read fails at analysis and nothing else runs',
 
     const ledger = page.locator('ol.ledger > li');
     await expect(ledger).toHaveCount(7);
-    // the analysis fails honestly: no stack is invented for a repository nobody could read
+    // the analysis fails honestly: no stack is invented for a repository nobody could read. Without a token the
+    // host may also answer with its rate limit, which must be named as such
     await expect(ledger.first()).toContainText('failed', { timeout: 30_000 });
-    await expect(ledger.first()).toContainText(/not found|could not|cannot/i);
+    await expect(ledger.first()).toContainText(/not found|rate limit is used up/i);
     // stages the run never reached say so instead of waiting their turn
     for (let i = 1; i < 7; i++) await expect(ledger.nth(i)).toContainText('not run');
     await expect(page.getByText('Not released.')).toBeVisible();

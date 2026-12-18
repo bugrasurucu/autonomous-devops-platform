@@ -81,19 +81,40 @@ type Fetch = typeof fetch;
 const TIMEOUT_MS = 10_000;
 const MAX_FILE_BYTES = 256 * 1024;
 
+/**
+ * A used-up rate limit is not a permission problem: GitHub answers 403 (or 429) with x-ratelimit-remaining: 0,
+ * GitLab and Bitbucket answer 429. Saying "access denied" would send people to fix the wrong thing.
+ */
+export function rateLimitMessage(res: Response, now = Date.now()): string | null {
+    const h = res.headers;
+    const exhausted = h.get('x-ratelimit-remaining') === '0' || h.get('ratelimit-remaining') === '0';
+    if (res.status !== 429 && !(res.status === 403 && (exhausted || h.has('retry-after')))) return null;
+    const resetAt = Number(h.get('x-ratelimit-reset') ?? h.get('ratelimit-reset'));
+    const retryAfter = Number(h.get('retry-after'));
+    const at = Number.isFinite(resetAt) && resetAt > 0 ? resetAt * 1000 : Number.isFinite(retryAfter) && retryAfter > 0 ? now + retryAfter * 1000 : null;
+    const when = at ? `; it resets at ${new Date(at).toISOString().slice(11, 16)} UTC` : '';
+    return `The repository host's rate limit is used up${when}. Connect your account to use its own limit, or run it again later.`;
+}
+
+function failure(res: Response): RepoAccessError {
+    const limited = rateLimitMessage(res);
+    if (limited) return new RepoAccessError(limited);
+    if (res.status === 401 || res.status === 403) return new RepoAccessError(`Repository access denied (${res.status}). Connect an account that can read it.`);
+    return new RepoAccessError(`Repository host returned ${res.status}`);
+}
+
 async function getJson(f: Fetch, url: string, headers: Record<string, string>): Promise<any | null> {
     const res = await f(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (res.status === 404) return null;
-    if (res.status === 401 || res.status === 403) {
-        throw new RepoAccessError(`Repository access denied (${res.status}). Connect an account that can read it.`);
-    }
-    if (!res.ok) throw new RepoAccessError(`Repository host returned ${res.status}`);
+    if (!res.ok) throw failure(res);
     return res.json();
 }
 
+/** A missing file is null; any other failure stops the analysis rather than leave a file silently unread. */
 async function getText(f: Fetch, url: string, headers: Record<string, string>): Promise<string | null> {
     const res = await f(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!res.ok) return null;
+    if (res.status === 404) return null;
+    if (!res.ok) throw failure(res);
     const text = await res.text();
     return text.length > MAX_FILE_BYTES ? text.slice(0, MAX_FILE_BYTES) : text;
 }

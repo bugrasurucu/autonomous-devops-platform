@@ -137,6 +137,28 @@ describe('analyzeRepository', () => {
         await expect(analyzeRepository('acme/missing', { fetchImpl: fake })).rejects.toThrow(RepoAccessError);
     });
 
+    it('names a used-up rate limit as such, with its reset time, instead of calling it access denied', async () => {
+        const limited = (async () =>
+            new Response('{"message":"API rate limit exceeded"}', {
+                status: 403,
+                headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Date.UTC(2026, 11, 18, 20, 5) / 1000) },
+            })) as unknown as typeof fetch;
+        await expect(analyzeRepository('acme/api', { fetchImpl: limited })).rejects.toThrow(/rate limit is used up; it resets at 20:05 UTC/);
+
+        const denied = (async () => new Response('', { status: 403 })) as unknown as typeof fetch;
+        await expect(analyzeRepository('acme/api', { fetchImpl: denied })).rejects.toThrow(/access denied \(403\)/);
+    });
+
+    it('stops when a file cannot be read, rather than analyze a partial repository', async () => {
+        const fake = async (url: string) => {
+            if (url.endsWith('/repos/acme/api')) return json({ default_branch: 'main', description: '' });
+            if (url.includes('/commits/main')) return json({ sha: 'abc' });
+            if (url.includes('/contents/?ref=main')) return json([{ name: 'package.json', type: 'file' }]);
+            return new Response('', { status: 429, headers: { 'retry-after': '60' } });
+        };
+        await expect(analyzeRepository('acme/api', { fetchImpl: fake })).rejects.toThrow(/rate limit is used up/);
+    });
+
     it('rejects input that is not a repository', async () => {
         await expect(analyzeRepository('not a repo')).rejects.toThrow(/not a repository reference/);
     });
