@@ -36,6 +36,13 @@ export async function api<T = unknown>(page: Page, method: string, path: string,
  * and live events from other tests on the shared account can show one mid-animation.
  */
 export async function expectAccessible(page: Page) {
+    // colours are measured as they end up: an entrance animation caught halfway reads as low contrast.
+    // Animations that never end (a live indicator) are left running
+    await page.waitForFunction(
+        () => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
+        undefined,
+        { timeout: 15_000 },
+    );
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).exclude('.toasts').analyze();
     const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
     expect(
