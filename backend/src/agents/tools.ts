@@ -2,7 +2,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 import { Bundle, infraFilesForJobs } from '../pipeline/bundle';
 import { verifyBundle } from '../pipeline/checks';
 import { compareProviders, estimateCost } from '../pipeline/cost';
-import { analyzeRepository } from '../pipeline/repo-analyzer';
+import { analyzeRepository, publicReadToken } from '../pipeline/repo-analyzer';
 import { localstackFiles } from '../pipeline/provision';
 import type { ReleaseState } from '../pipeline/types';
 import { ContainerRuntime } from '../runtime/container-runtime';
@@ -40,9 +40,15 @@ export const TOOLS: ToolSpec[] = [
     {
         name: 'repo.analyze',
         description: 'Reads a GitHub, GitLab or Bitbucket repository and reports runtime, framework, port, databases and build files.',
-        input: { repo: 'repository URL or owner/name (required)', ref: 'branch or commit' },
+        input: { repo: 'repository URL or owner/name (required)', ref: 'branch or commit', directory: 'folder of one service in a monorepo, such as apps/api' },
         needsDeployment: false,
-        run: async (i, ctx) => analyzeRepository(String(i.repo ?? ''), { ref: i.ref, token: ctx.githubToken ?? undefined }),
+        run: async (i, ctx) =>
+            analyzeRepository(String(i.repo ?? ''), {
+                ref: i.ref,
+                directory: typeof i.directory === 'string' ? i.directory : undefined,
+                token: ctx.githubToken ?? undefined,
+                publicToken: publicReadToken(),
+            }),
     },
     {
         name: 'bundle.show',

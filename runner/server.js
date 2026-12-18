@@ -50,6 +50,8 @@ const REPO_RE = /^[A-Za-z0-9_.-]{1,100}(\/[A-Za-z0-9_.-]{1,100}){1,4}$/;
 const REF_RE = /^[A-Za-z0-9._\/-]{1,120}$/;
 const IMAGE_RE = /^orbitron-app-[a-z0-9]{1,64}:[a-z0-9][a-z0-9._-]{0,63}$/;
 const TAG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// a folder inside the repository (one service of a monorepo): relative, plain segments, no `.` or `..`
+const DIR_RE = /^[A-Za-z0-9_.-]{1,100}(\/[A-Za-z0-9_.-]{1,100}){0,7}$/;
 const PROBE_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,100}$/;
 const MAX_SOURCE_BYTES = 200 * 1024 * 1024;
 const MAX_DOCKERFILE = 64 * 1024;
@@ -212,6 +214,24 @@ function createRunner({
         return size;
     };
 
+    /**
+     * The folder to build: the unpacked source, or a folder in it. Its real path must stay inside the source, so a
+     * symbolic link in the repository cannot point the build at the runner's own files.
+     */
+    const buildContext = (root, directory) => {
+        if (!directory) return root;
+        const fail = () => Object.assign(new Error(`the repository has no folder ${directory}`), { status: 422 });
+        let real;
+        try {
+            real = fs.realpathSync(path.join(root, directory));
+        } catch {
+            throw fail();
+        }
+        const base = fs.realpathSync(root);
+        if (!real.startsWith(base + path.sep) || !fs.statSync(real).isDirectory()) throw fail();
+        return real;
+    };
+
     const releaseLocks = new Set();
     /**
      * Builds the repository at `ref` (its own Dockerfile, or the generated one when it has none) and runs it as
@@ -225,6 +245,7 @@ function createRunner({
         if (typeof b.repo !== 'string' || !REPO_RE.test(b.repo) || b.repo.split('/').some((x) => x === '.' || x === '..')) throw bad('Invalid repo');
         if (typeof b.ref !== 'string' || !REF_RE.test(b.ref) || b.ref.includes('..')) throw bad('Invalid ref');
         if (typeof b.tag !== 'string' || !TAG_RE.test(b.tag)) throw bad('Invalid tag');
+        if (b.directory !== undefined && (typeof b.directory !== 'string' || !DIR_RE.test(b.directory) || b.directory.split('/').some((x) => x === '.' || x === '..'))) throw bad('Invalid directory');
         if (b.token !== undefined && (typeof b.token !== 'string' || b.token.length > 512 || /\s/.test(b.token))) throw bad('Invalid token');
         if (b.dockerfile !== undefined && (typeof b.dockerfile !== 'string' || Buffer.byteLength(b.dockerfile) > MAX_DOCKERFILE)) throw bad('Invalid dockerfile');
         if (b.dockerignore !== undefined && (typeof b.dockerignore !== 'string' || Buffer.byteLength(b.dockerignore) > MAX_DOCKERFILE)) throw bad('Invalid dockerignore');
@@ -235,12 +256,13 @@ function createRunner({
         const started = Date.now();
         try {
             const bytes = await fetchSource(b.host, b.repo, b.ref, b.token, dir);
-            const hasOwn = fs.existsSync(path.join(dir, 'Dockerfile'));
+            const ctx = buildContext(dir, b.directory);
+            const hasOwn = fs.existsSync(path.join(ctx, 'Dockerfile'));
             if (!hasOwn && !b.dockerfile) throw Object.assign(new Error('the repository has no Dockerfile and none was supplied'), { status: 422 });
-            if (!hasOwn) fs.writeFileSync(path.join(dir, 'Dockerfile'), b.dockerfile);
-            if (b.dockerignore && !fs.existsSync(path.join(dir, '.dockerignore'))) fs.writeFileSync(path.join(dir, '.dockerignore'), b.dockerignore);
+            if (!hasOwn) fs.writeFileSync(path.join(ctx, 'Dockerfile'), b.dockerfile);
+            if (b.dockerignore && !fs.existsSync(path.join(ctx, '.dockerignore'))) fs.writeFileSync(path.join(ctx, '.dockerignore'), b.dockerignore);
             const image = `orbitron-app-${id}:${b.tag}`;
-            const build = await dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, dir], buildTimeoutMs);
+            const build = await dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, ctx], buildTimeoutMs);
             const buildSeconds = Math.round((Date.now() - started) / 1000);
             if (build.code !== 0) {
                 return { ok: false, stage: 'build', image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, timedOut: build.timedOut, log: build.out.slice(-6000) };

@@ -14,10 +14,12 @@ export interface PullRequestResult {
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export async function openPullRequest(
-    opts: { repo: string; base: string; branch: string; title: string; body: string; files: BundleFile[]; token: string },
+    opts: { repo: string; base: string; branch: string; title: string; body: string; files: BundleFile[]; token: string; directory?: string | null },
     fetchImpl: FetchLike = fetch,
 ): Promise<PullRequestResult> {
-    const files = opts.files.filter((f) => f.origin === 'generated');
+    // for a service in a monorepo the files belong in its folder; GitHub reads workflows only from .github/workflows
+    const at = (path: string) => (opts.directory && !path.startsWith('.github/') ? `${opts.directory}/${path}` : path);
+    const files = opts.files.filter((f) => f.origin === 'generated').map((f) => ({ ...f, path: at(f.path) }));
     if (files.length === 0) throw new Error('There are no generated files to propose');
     const api = `https://api.github.com/repos/${opts.repo}`;
     const call = async (path: string, init?: { method?: string; body?: unknown }) => {

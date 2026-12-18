@@ -4,6 +4,7 @@
   "description": "Browser tests of the web console against a real API and database",
   "scripts": {
     "test": "playwright test",
+    "test:release": "playwright test -c playwright.release.config.ts",
     "report": "playwright show-report",
     "typecheck": "tsc -p tsconfig.json"
   },

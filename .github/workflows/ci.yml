@@ -197,6 +197,8 @@ jobs:
 
     env:
       E2E_DATABASE_URL: postgresql://test:test@127.0.0.1:55433/orbitron_e2e
+      # GitHub allows 60 anonymous API requests an hour per address, and runners share addresses
+      GITHUB_READ_TOKEN: ${{ github.token }}
 
     steps:
       - uses: actions/checkout@v7
@@ -233,6 +235,98 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
+  # ─── One full release from the browser: runner on real Docker, no cloud ─
+  release:
+    name: Full release from the browser (runner, real Docker)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: orbitron_e2e
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      E2E_DATABASE_URL: postgresql://test:test@127.0.0.1:55433/orbitron_e2e
+      # the runner downloads examples/node-service of this commit
+      E2E_REPO: ${{ github.repository }}
+      E2E_REF: ${{ github.sha }}
+      GITHUB_READ_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+            e2e/package-lock.json
+
+      - name: Build scanner and runner images
+        run: |
+          docker build -t orbitron-scanner:latest scanner
+          docker build -t orbitron-runner:ci runner
+
+      - name: Start the runner (the only container with the Docker socket)
+        run: |
+          T=$(openssl rand -hex 24)
+          echo "::add-mask::$T"
+          echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
+          docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
+            -e RUNNER_TOKEN="$T" -e RUNNER_RELEASE=on -e MIRROR_AUTO=off \
+            -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
+            -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
+          for _ in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
+
+      - name: Build the API
+        working-directory: backend
+        run: npm ci && npx prisma generate && npm run build
+
+      - name: Build the web console (pointed at the test API)
+        working-directory: frontend
+        run: npm ci && npm run build
+        env:
+          BACKEND_URL: http://127.0.0.1:3101
+
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+
+      - name: Deploy examples/node-service from the console, scan, build, run, probe, open it, delete it
+        working-directory: e2e
+        run: npx playwright test -c playwright.release.config.ts
+
+      - name: Nothing is left running after the test
+        run: |
+          left=$(docker ps -aq --filter label=orbitron.release)
+          if [ -n "$left" ]; then docker ps -a --filter label=orbitron.release; exit 1; fi
+
+      - name: Runner logs on failure
+        if: failure()
+        run: docker logs orbitron-runner || true
+
+      - name: Keep the report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-release-report
           path: |
             e2e/playwright-report
             e2e/test-results

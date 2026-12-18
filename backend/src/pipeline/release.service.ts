@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult } from '../runtime/container-runtime';
 import type { Bundle } from './bundle';
 import { DOCKERIGNORE } from './bundle/dockerfile';
-import type { RepoAnalysis } from './repo-analyzer';
+import { publicReadToken, type RepoAnalysis } from './repo-analyzer';
 import type { Check, ReleaseEntry, ReleaseState, StageStatus } from './types';
 
 export interface ReleaseOutcome {
@@ -122,10 +122,11 @@ export class ReleaseService {
                 host: analysis.host,
                 repo: analysis.repo,
                 ref: d.commit ?? analysis.ref,
+                directory: analysis.directory || undefined,
                 tag,
                 port,
                 containerPort: analysis.port,
-                token: token && analysis.host === 'github' ? token : undefined,
+                token: analysis.host !== 'github' ? undefined : (token ?? (analysis.private === false ? (publicReadToken() ?? undefined) : undefined)),
                 dockerfile: generated?.content,
                 dockerignore: ignore ? DOCKERIGNORE : undefined,
             });

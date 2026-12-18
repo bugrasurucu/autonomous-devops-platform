@@ -18,6 +18,10 @@ export type Runtime = 'node' | 'python' | 'go' | 'rust' | 'java' | 'static' | 'u
 export interface RepoAnalysis {
     host: GitHost;
     repo: string;
+    /** the folder that was analyzed and is built, for one service in a monorepo; empty or missing means the root */
+    directory?: string | null;
+    /** whether the host reported the repository as private (missing in analyses made before this was recorded) */
+    private?: boolean;
     ref: string;
     commit: string | null;
     description: string;
@@ -68,10 +72,36 @@ export function parseRepoRef(input: string | null | undefined): RepoRef | null {
     return { host, path: parts.join('/') };
 }
 
+/**
+ * A folder inside the repository, such as `apps/api`, for deploying one service of a monorepo. Returns '' for the
+ * root and null for anything that is not a plain relative path (absolute paths, `..`, odd characters).
+ */
+export function parseDirectory(input: unknown): string | null {
+    if (input === undefined || input === null) return '';
+    if (typeof input !== 'string') return null;
+    const raw = input
+        .trim()
+        .replace(/^\.\/+/, '')
+        .replace(/\/+$/, '');
+    if (!raw || raw === '.') return '';
+    if (raw.length > 200 || raw.startsWith('/')) return null;
+    const parts = raw.split('/');
+    return parts.length <= 8 && parts.every((p) => SEGMENT.test(p) && p !== '.' && p !== '..') ? parts.join('/') : null;
+}
+
+/**
+ * An operator's token for reading public GitHub repositories (GITHUB_READ_TOKEN). Without a token GitHub allows 60
+ * requests an hour from one address, which a shared server uses up quickly. It is never used for a private
+ * repository: those need the user's own connected account.
+ */
+export function publicReadToken(): string | null {
+    return process.env.GITHUB_READ_TOKEN?.trim() || null;
+}
+
 // ─── Host access ──────────────────────────────────────────────────────────────
 
 export interface RepoReader {
-    meta(): Promise<{ defaultBranch: string; description: string }>;
+    meta(): Promise<{ defaultBranch: string; description: string; private: boolean }>;
     commit(ref: string): Promise<string | null>;
     list(ref: string, dir?: string): Promise<string[]>;
     read(ref: string, file: string): Promise<string | null>;
@@ -130,7 +160,7 @@ export function createRepoReader(ref: RepoRef, token?: string | null, f: Fetch =
             meta: async () => {
                 const d = await getJson(f, base, h);
                 if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
-                return { defaultBranch: d.default_branch || 'main', description: d.description || '' };
+                return { defaultBranch: d.default_branch || 'main', description: d.description || '', private: d.private !== false };
             },
             commit: async (r) => {
                 const d = await getJson(f, `${base}/commits/${encodeURIComponent(r)}`, h).catch(() => null);
@@ -150,7 +180,11 @@ export function createRepoReader(ref: RepoRef, token?: string | null, f: Fetch =
             meta: async () => {
                 const d = await getJson(f, base, h);
                 if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
-                return { defaultBranch: d.default_branch || 'main', description: d.description || '' };
+                return {
+                    defaultBranch: d.default_branch || 'main',
+                    description: d.description || '',
+                    private: d.visibility ? d.visibility !== 'public' : !token,
+                };
             },
             commit: async (r) => {
                 const d = await getJson(f, `${base}/repository/commits/${encodeURIComponent(r)}`, h).catch(() => null);
@@ -170,7 +204,7 @@ export function createRepoReader(ref: RepoRef, token?: string | null, f: Fetch =
         meta: async () => {
             const d = await getJson(f, base, h);
             if (!d) throw new RepoAccessError(`Repository ${ref.path} not found (or private and not connected)`);
-            return { defaultBranch: d.mainbranch?.name || 'main', description: d.description || '' };
+            return { defaultBranch: d.mainbranch?.name || 'main', description: d.description || '', private: d.is_private !== false };
         },
         commit: async (r) => {
             const d = await getJson(f, `${base}/commit/${encodeURIComponent(r)}`, h).catch(() => null);
@@ -484,22 +518,38 @@ export async function detectStack(
     };
 }
 
-export async function analyzeRepository(input: string, opts: { ref?: string | null; token?: string | null; fetchImpl?: Fetch } = {}): Promise<RepoAnalysis> {
+export async function analyzeRepository(
+    input: string,
+    opts: { ref?: string | null; token?: string | null; directory?: string | null; publicToken?: string | null; fetchImpl?: Fetch } = {},
+): Promise<RepoAnalysis> {
     const ref = parseRepoRef(input);
     if (!ref) throw new RepoAccessError(`"${input}" is not a repository reference (expected owner/name or a GitHub, GitLab or Bitbucket URL)`);
-    const reader = createRepoReader(ref, opts.token, opts.fetchImpl);
+    const directory = parseDirectory(opts.directory);
+    if (directory === null) throw new RepoAccessError(`"${String(opts.directory)}" is not a folder of the repository (expected a path such as apps/api)`);
+    // the operator's token reads public GitHub repositories only; a private one needs the user's own account
+    const operator = !opts.token && Boolean(opts.publicToken) && ref.host === 'github';
+    const reader = createRepoReader(ref, opts.token || (operator ? opts.publicToken : null), opts.fetchImpl);
     const meta = await reader.meta();
+    if (operator && meta.private) throw new RepoAccessError(`${ref.path} is private. Connect a GitHub account that can read it.`);
     const branch = opts.ref && opts.ref !== 'upload' ? opts.ref : meta.defaultBranch;
-    const [rootFiles, commit] = await Promise.all([reader.list(branch), reader.commit(branch)]);
-    if (rootFiles.length === 0) throw new RepoAccessError(`Branch "${branch}" of ${ref.path} is empty or does not exist`);
+    const at = (p: string) => (directory ? `${directory}/${p}` : p);
+    const [rootFiles, commit] = await Promise.all([reader.list(branch, directory), reader.commit(branch)]);
+    if (rootFiles.length === 0)
+        throw new RepoAccessError(
+            directory
+                ? `There is no folder "${directory}" on "${branch}" of ${ref.path}, or it is empty`
+                : `Branch "${branch}" of ${ref.path} is empty or does not exist`,
+        );
     const d = await detectStack(
         rootFiles,
-        (p) => reader.read(branch, p),
-        (dir) => reader.list(branch, dir),
+        (p) => reader.read(branch, at(p)),
+        (dir) => reader.list(branch, at(dir)),
     );
     return {
         host: ref.host,
         repo: ref.path,
+        directory: directory || null,
+        private: meta.private,
         ref: branch,
         commit,
         description: meta.description,

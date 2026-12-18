@@ -11,6 +11,7 @@
     "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
     "test": "npm --prefix backend test && npm --prefix frontend test && node --test runner/server.test.js",
     "test:e2e": "npm --prefix e2e test",
+    "test:e2e:release": "npm --prefix e2e run test:release",
     "db:migrate": "npm --prefix backend exec prisma migrate deploy",
     "db:generate": "npm --prefix backend exec prisma generate",
     "docker:up": "docker compose up -d --build",

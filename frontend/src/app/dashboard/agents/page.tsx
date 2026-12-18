@@ -218,7 +218,7 @@ function StepView({ s }: { s: AgentStep }) {
                         <summary className="small muted" style={{ cursor: 'pointer' }}>
                             What the tool returned
                         </summary>
-                        <pre className="code-view" style={{ marginTop: 6, maxHeight: 220, borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        <pre className="code-view" tabIndex={0} style={{ marginTop: 6, maxHeight: 220, borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                             {s.observation}
                         </pre>
                     </details>

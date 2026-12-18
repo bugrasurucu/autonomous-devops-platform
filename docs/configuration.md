@@ -14,7 +14,8 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
 | `METRICS_TOKEN` | Bearer token for `/api/metrics`. Leave empty only on a private network |
 | `ALLOW_PRIVATE_URLS` | Keep `false`. It stops webhooks and model addresses from pointing into your own network |
-| `STRIPE_*`, `SMTP_*`, `GITHUB_*` | Billing, email and GitHub sign-in, all optional |
+| `GITHUB_READ_TOKEN` | Reads public GitHub repositories with 5,000 requests an hour instead of 60 per address. Never used for a private repository, which needs the user's own connected account |
+| `STRIPE_*`, `SMTP_*`, `GITHUB_CLIENT_*` | Billing, email and GitHub sign-in, all optional |
 
 ## The runner
 

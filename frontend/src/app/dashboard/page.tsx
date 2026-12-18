@@ -144,6 +144,7 @@ export default function OverviewPage() {
                                                 </Link>
                                                 <div className="mono muted" style={{ fontSize: 12 }}>
                                                     {repoLabel(d.githubRepo)}
+                                                    {d.repoDirectory ? `/${d.repoDirectory}` : ''}
                                                 </div>
                                             </td>
                                             <td>

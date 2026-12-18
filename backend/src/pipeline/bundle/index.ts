@@ -37,7 +37,10 @@ export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bu
     if (!analysis.hasDockerignore && df.origin !== 'missing')
         files.push({ path: '.dockerignore', content: DOCKERIGNORE, language: 'text', origin: 'generated' });
 
-    const image = `ghcr.io/${analysis.repo.toLowerCase()}`;
+    // a service of a monorepo gets an image of its own under the repository's name
+    const image = `ghcr.io/${analysis.repo.toLowerCase()}${analysis.directory ? `/${c.slug}` : ''}`;
+    if (analysis.directory)
+        notes.push(`Built from the folder ${analysis.directory}. A pull request puts these files in that folder, and the workflow in .github/workflows.`);
     switch (target.provider) {
         case 'aws':
             files.push(...awsFiles(c));

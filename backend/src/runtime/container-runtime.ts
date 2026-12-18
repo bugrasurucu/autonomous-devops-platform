@@ -24,6 +24,8 @@ export interface ReleaseRequest {
     host: 'github' | 'gitlab' | 'bitbucket';
     repo: string;
     ref: string;
+    /** folder of the repository to build, for one service of a monorepo */
+    directory?: string;
     tag: string;
     port: number;
     containerPort: number;

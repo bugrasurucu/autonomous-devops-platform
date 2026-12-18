@@ -11,7 +11,7 @@ import { CostReport, estimateCost } from './cost';
 import { deploymentCostUsd, deploymentsTotal, stageSeconds } from './metrics';
 import { localstackFiles } from './provision';
 import { ReleaseService } from './release.service';
-import { analyzeRepository, RepoAnalysis } from './repo-analyzer';
+import { analyzeRepository, publicReadToken, RepoAnalysis } from './repo-analyzer';
 import { Check, freshPipeline, Review, STAGES, StageId, StageRecord, StageStatus } from './types';
 
 interface StageResult {
@@ -195,7 +195,12 @@ export class PipelineService implements OnModuleInit {
         if (!d.githubRepo) return { status: 'failed', summary: 'No repository was given', checks: [] };
         const token = await this.github.getRepoToken(d.userId);
         const t0 = Date.now();
-        const a = await analyzeRepository(d.githubRepo, { ref: d.githubBranch || undefined, token: token ?? undefined });
+        const a = await analyzeRepository(d.githubRepo, {
+            ref: d.githubBranch || undefined,
+            directory: d.repoDirectory,
+            token: token ?? undefined,
+            publicToken: publicReadToken(),
+        });
         await this.prisma.deployment.update({ where: { id: d.id }, data: { analysis: a as any, commit: a.commit, githubBranch: a.ref } });
         const stack =
             [a.framework, a.runtime !== 'unknown' ? `${a.runtime}${a.runtimeVersion ? ` ${a.runtimeVersion}` : ''}` : null].filter(Boolean).join(' on ') ||
@@ -207,7 +212,7 @@ export class PipelineService implements OnModuleInit {
             executed: true,
             ok: a.runtime !== 'unknown' || a.hasDockerfile,
             blocking: false,
-            summary: `${a.repo}@${a.ref}${a.commit ? ` (${a.commit.slice(0, 7)})` : ''}: ${a.rootFiles.length} entries at the root`,
+            summary: `${a.repo}${a.directory ? `/${a.directory}` : ''}@${a.ref}${a.commit ? ` (${a.commit.slice(0, 7)})` : ''}: ${a.rootFiles.length} entries at the root`,
             durationMs: Date.now() - t0,
         };
         return {

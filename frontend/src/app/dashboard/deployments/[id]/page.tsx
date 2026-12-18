@@ -97,6 +97,7 @@ export default function DeploymentPage() {
                 lead={
                     <span className="mono small">
                         {repoLabel(d.githubRepo)}
+                        {d.repoDirectory ? `/${d.repoDirectory}` : ''}
                         {d.commit ? ` @ ${d.commit.slice(0, 7)}` : d.githubBranch ? ` @ ${d.githubBranch}` : ''} to {providerName[d.provider]} {d.region}, {d.environment}. {d.deployId}, started {ago(d.createdAt)}
                         {d.duration ? `, took ${duration(d.duration)}` : ''}
                     </span>
@@ -348,7 +349,7 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
             )}
             {logsError && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{logsError}</p>}
             {logs && (
-                <pre className="code-view" style={{ marginTop: 12, maxHeight: 280, borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                <pre className="code-view" tabIndex={0} style={{ marginTop: 12, maxHeight: 280, borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                     {logs.length ? logs.join('\n') : 'The container has written nothing yet.'}
                 </pre>
             )}
@@ -357,7 +358,7 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
                     <summary className="small secondary" style={{ cursor: 'pointer' }}>
                         Build output
                     </summary>
-                    <pre className="code-view" style={{ marginTop: 8, maxHeight: 320, borderRadius: 5, whiteSpace: 'pre-wrap' }}>
+                    <pre className="code-view" tabIndex={0} style={{ marginTop: 8, maxHeight: 320, borderRadius: 5, whiteSpace: 'pre-wrap' }}>
                         {r.log}
                     </pre>
                 </details>
@@ -493,7 +494,7 @@ function BundleView({ d }: { d: Deployment }) {
                     </button>
                 ))}
             </div>
-            <pre className="code-view" role="tabpanel" aria-label={file.path}>
+            <pre className="code-view" tabIndex={0} role="tabpanel" aria-label={file.path}>
                 {file.content}
             </pre>
             {d.bundle!.notes.length > 0 && (
@@ -548,10 +549,16 @@ function AnalysisView({ d }: { d: Deployment }) {
                         </dd>
                     </>
                 )}
+                {a.directory && (
+                    <>
+                        <dt>Folder</dt>
+                        <dd className="mono">{a.directory}</dd>
+                    </>
+                )}
                 {a.monorepo && (
                     <>
                         <dt>Layout</dt>
-                        <dd>Looks like a monorepo: the root is built.</dd>
+                        <dd>Looks like a monorepo: the root is built. To deploy one service, start a deployment with its folder as the directory.</dd>
                     </>
                 )}
             </dl>

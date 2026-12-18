@@ -110,6 +110,7 @@ export default function DeploymentsPage() {
                                             </Link>
                                             <div className="mono muted" style={{ fontSize: 12 }}>
                                                 {repoLabel(d.githubRepo)}
+                                                {d.repoDirectory ? `/${d.repoDirectory}` : ''}
                                                 {d.commit ? ` @ ${d.commit.slice(0, 7)}` : d.githubBranch ? ` @ ${d.githubBranch}` : ''}
                                             </div>
                                         </td>

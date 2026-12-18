@@ -86,13 +86,14 @@ The documentation lives in [`docs/`](docs/README.md), and the web console serves
 npm run lint
 npm test               # backend unit tests, docs renderer tests and runner tests
 npm run test:e2e       # browser tests; see CONTRIBUTING.md for the database they need
+npm run test:e2e:release   # one full release from the browser, with a runner on real Docker
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the integration tests against PostgreSQL, the runner's end-to-end test against real Docker and the browser tests with Playwright.
 
 | Workflow | What it does |
 |----------|--------------|
-| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: Playwright against the real API, with an accessibility scan |
+| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: Playwright against the real API, with an accessibility scan. Release: deploys `examples/node-service` from the console with a runner on real Docker, scans it, builds it, runs it and checks that it answers |
 | `cd.yml` | Publishes the four images with SBOM, provenance and a keyless signature |
 | `codeql.yml` | Code scanning for TypeScript and the workflows |
 
@@ -101,7 +102,6 @@ npm run test:e2e       # browser tests; see CONTRIBUTING.md for the database the
 1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
 2. **Releases to Kubernetes** from the generated manifests, next to the Docker releases.
 3. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
-4. **A browser run of a full release** in CI, with the runner, from analysis to a probed container.
 
 The reasoning behind the current design, and what was removed, is in the [design notes](docs/design-notes.md).
 

@@ -66,6 +66,16 @@ npm install --prefix e2e && npm --prefix e2e exec -- playwright install chromium
 npm run test:e2e
 ```
 
+The full release test does the same with a runner: it deploys `examples/node-service` of this repository from the console and checks that the app answers. The runner downloads that folder from GitHub at `E2E_REF` (default `main`), so test a branch by pushing it first. With the two images built as above:
+
+```bash
+export RUNNER_TOKEN=$(openssl rand -hex 24)
+docker run -d --name orbitron-runner-e2e -p 127.0.0.1:4600:4600 -e RUNNER_TOKEN=$RUNNER_TOKEN -e RUNNER_RELEASE=on \
+  -e MIRROR_AUTO=off -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
+  -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:e2e
+npm run test:e2e:release    # E2E_REF=<branch> to test a pushed branch
+```
+
 ## Documentation
 
 The pages in `docs/` are the documentation in both places: GitHub shows the Markdown, and the web console renders the same files at `/docs` when it is built. Write links between pages as relative `.md` links, as GitHub expects; they become site routes, and links to other repository files point to the repository. Mermaid diagrams are drawn to SVG at build time, so give each one an `accTitle:` line for screen readers.

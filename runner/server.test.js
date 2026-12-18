@@ -54,12 +54,13 @@ test('healthz is open; everything else needs the bearer token', async () => {
 });
 
 // A fake source host: serves a gzip tarball with a top-level directory, like GitHub's tarball endpoint.
-function fakeSource({ withDockerfile = true, status = 200 } = {}) {
+function fakeSource({ withDockerfile = true, status = 200, extra } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-src-'));
     const top = path.join(dir, 'acme-api-abc123');
     fs.mkdirSync(top);
     fs.writeFileSync(path.join(top, 'index.js'), 'console.log(1)');
     if (withDockerfile) fs.writeFileSync(path.join(top, 'Dockerfile'), 'FROM node:24-alpine\n');
+    if (extra) extra(top);
     require('child_process').execFileSync('tar', ['-czf', path.join(dir, 'src.tgz'), '-C', dir, 'acme-api-abc123']);
     const body = fs.readFileSync(path.join(dir, 'src.tgz'));
     const seen = [];
@@ -133,11 +134,46 @@ test('release is off unless the runner enables it, and validates every field bef
         { ...REL, memoryMb: 99999 },
         { ...REL, name: 'nginx' },
         { ...REL, token: 'has space' },
+        { ...REL, directory: '../outside' },
+        { ...REL, directory: '/etc' },
+        { ...REL, directory: 'apps/./api' },
+        { ...REL, directory: 'apps/api/' },
+        { ...REL, directory: 'has space' },
+        { ...REL, directory: 7 },
     ];
     for (const b of bad) assert.strictEqual((await t.call('POST', '/v1/release', b)).status, 400, JSON.stringify(b));
     assert.deepStrictEqual(src.seen, []);
     assert.deepStrictEqual(t.calls(), []);
     t.close();
+});
+
+test('release builds one folder of a monorepo; a missing folder or a link out of the source is refused', async () => {
+    const src = fakeSource({
+        withDockerfile: false,
+        extra: (top) => {
+            fs.mkdirSync(path.join(top, 'apps', 'api'), { recursive: true });
+            fs.writeFileSync(path.join(top, 'apps', 'api', 'server.js'), 'console.log(1)');
+            fs.symlinkSync('/etc', path.join(top, 'apps', 'escape'));
+        },
+    });
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    try {
+        const dockerfile = 'FROM node:24-alpine\nCMD ["node","server.js"]\n';
+        const r = await t.call('POST', '/v1/release', { ...REL, directory: 'apps/api', dockerfile });
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.strictEqual(r.body.dockerfile, 'generated');
+        const build = t.calls().find((c) => c.startsWith('build '));
+        assert.ok(build.endsWith(`${path.sep}apps${path.sep}api`), build);
+
+        const missing = await t.call('POST', '/v1/release', { ...REL, directory: 'apps/web', dockerfile });
+        assert.strictEqual(missing.status, 422);
+        assert.match(missing.body.error, /no folder apps\/web/);
+        const escape = await t.call('POST', '/v1/release', { ...REL, directory: 'apps/escape', dockerfile });
+        assert.strictEqual(escape.status, 422);
+        assert.strictEqual(t.calls().filter((c) => c.startsWith('build ')).length, 1);
+    } finally {
+        t.close();
+    }
 });
 
 test('a missing or private source archive is explained', async () => {

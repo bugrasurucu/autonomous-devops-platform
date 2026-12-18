@@ -1,4 +1,4 @@
-import { analyzeRepository, detectStack, parseRepoRef, RepoAccessError } from './repo-analyzer';
+import { analyzeRepository, detectStack, parseDirectory, parseRepoRef, RepoAccessError } from './repo-analyzer';
 
 const reader = (files: Record<string, string>) => async (p: string) => (p in files ? files[p] : null);
 
@@ -15,6 +15,23 @@ describe('parseRepoRef', () => {
 
     it.each(['', 'just-a-name', 'a/b/c', '../etc/passwd', 'acme/..', 'acme/re po'])('rejects %p', (input) => {
         expect(parseRepoRef(input)).toBeNull();
+    });
+});
+
+describe('parseDirectory', () => {
+    it.each([
+        [undefined, ''],
+        ['', ''],
+        ['.', ''],
+        ['apps/api', 'apps/api'],
+        ['./apps/api/', 'apps/api'],
+        [' services/billing-v2 ', 'services/billing-v2'],
+    ])('reads %p as %p', (input, expected) => {
+        expect(parseDirectory(input)).toBe(expected);
+    });
+
+    it.each(['/etc', '../outside', 'apps/../..', 'apps/./api', 'has space', 'a/b/c/d/e/f/g/h/i', 7])('rejects %p', (input) => {
+        expect(parseDirectory(input)).toBeNull();
     });
 });
 
@@ -157,6 +174,54 @@ describe('analyzeRepository', () => {
             return new Response('', { status: 429, headers: { 'retry-after': '60' } });
         };
         await expect(analyzeRepository('acme/api', { fetchImpl: fake })).rejects.toThrow(/rate limit is used up/);
+    });
+
+    it('analyzes one folder of a monorepo, reading its files under that path', async () => {
+        const urls: string[] = [];
+        const fake = async (url: string) => {
+            urls.push(url);
+            if (url.endsWith('/repos/acme/mono')) return json({ default_branch: 'main', description: '', private: false });
+            if (url.includes('/commits/main')) return json({ sha: 'def456' });
+            if (url.includes('/contents/?ref=main'))
+                return json([
+                    { name: 'package.json', type: 'file' },
+                    { name: 'apps', type: 'dir' },
+                ]);
+            if (url.includes('/contents/apps/api?ref=main')) return json([{ name: 'package.json', type: 'file' }]);
+            if (url.includes('/contents/apps/api/package.json')) return new Response('{"scripts":{"start":"node server.js"},"dependencies":{"fastify":"5"}}');
+            if (url.includes('/contents/package.json')) return new Response('{"workspaces":["apps/*"]}');
+            return new Response('', { status: 404 });
+        };
+
+        const a = await analyzeRepository('acme/mono', { directory: 'apps/api/', fetchImpl: fake });
+        expect(a).toMatchObject({ directory: 'apps/api', private: false, framework: 'Fastify', monorepo: false, rootFiles: ['package.json'] });
+        expect(urls.some((u) => u.includes('/contents/package.json'))).toBe(false);
+
+        await expect(analyzeRepository('acme/mono', { directory: 'apps/web', fetchImpl: fake })).rejects.toThrow(/no folder "apps\/web" on "main"/);
+        await expect(analyzeRepository('acme/mono', { directory: '../x', fetchImpl: fake })).rejects.toThrow(/not a folder of the repository/);
+    });
+
+    it('reads public repositories with the operator token, and never private ones', async () => {
+        const seen: Array<string | undefined> = [];
+        const repo = (isPrivate: boolean) =>
+            (async (url: string, init: any) => {
+                seen.push(init?.headers?.Authorization);
+                if (/\/repos\/acme\/(api|secret)$/.test(url)) return json({ default_branch: 'main', description: '', private: isPrivate });
+                if (url.includes('/commits/main')) return json({ sha: 'abc' });
+                if (url.includes('/contents/?ref=main')) return json([{ name: 'Dockerfile', type: 'file' }]);
+                if (url.includes('/contents/Dockerfile')) return new Response('FROM nginx\nEXPOSE 80\n');
+                return new Response('', { status: 404 });
+            }) as unknown as typeof fetch;
+
+        const a = await analyzeRepository('acme/api', { publicToken: 'ops', fetchImpl: repo(false) });
+        expect(a.private).toBe(false);
+        expect(seen.every((h) => h === 'Bearer ops')).toBe(true);
+
+        await expect(analyzeRepository('acme/secret', { publicToken: 'ops', fetchImpl: repo(true) })).rejects.toThrow(/is private. Connect a GitHub account/);
+
+        seen.length = 0;
+        await analyzeRepository('acme/secret', { token: 'mine', publicToken: 'ops', fetchImpl: repo(true) });
+        expect(seen.every((h) => h === 'Bearer mine')).toBe(true);
     });
 
     it('rejects input that is not a repository', async () => {

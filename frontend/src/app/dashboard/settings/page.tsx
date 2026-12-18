@@ -516,11 +516,11 @@ function Security() {
                 {setup && (
                     <div style={{ marginBottom: 14 }}>
                         <p className="small">Add this secret to your authenticator app, then enter the code it shows.</p>
-                        <pre className="code-view" style={{ margin: '8px 0', borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                        <pre className="code-view" tabIndex={0} style={{ margin: '8px 0', borderRadius: 5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                             {setup.secret}
                         </pre>
                         <p className="small secondary">Recovery codes, shown once. Keep them somewhere safe:</p>
-                        <pre className="code-view" style={{ margin: '8px 0', borderRadius: 5 }}>
+                        <pre className="code-view" tabIndex={0} style={{ margin: '8px 0', borderRadius: 5 }}>
                             {setup.recoveryCodes.join('\n')}
                         </pre>
                     </div>

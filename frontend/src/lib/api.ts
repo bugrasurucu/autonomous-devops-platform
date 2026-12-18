@@ -65,6 +65,8 @@ export interface NewDeployment {
     projectName?: string;
     repo: string;
     branch?: string;
+    /** a folder of the repository, for one service of a monorepo */
+    directory?: string;
     provider: Provider;
     region?: string;
     environment: string;

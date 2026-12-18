@@ -4,7 +4,7 @@ Each deployment runs these stages in order. Each stage belongs to one agent. The
 
 | Stage | Agent | What runs | Stops the run when |
 |-------|-------|-----------|--------------------|
-| Analyze | Analyst | Reads the repository through the GitHub, GitLab or Bitbucket API: runtime, framework, port, package manager, databases, existing Dockerfile | The repository cannot be read. No stack is invented |
+| Analyze | Analyst | Reads the repository, or one folder of it for a service in a monorepo, through the GitHub, GitLab or Bitbucket API: runtime, framework, port, package manager, databases, existing Dockerfile | The repository cannot be read. No stack is invented |
 | Generate | Infrastructure | Writes the bundle once and stores it with the deployment: Dockerfile (only if the repository has none), `.dockerignore`, OpenTofu or manifests, a GitHub Actions workflow | |
 | Validate and scan | Delivery | `tofu validate`, Checkov and Hadolint as throw-away container jobs on the runner | IaC is invalid or Hadolint reports an error. Checkov findings are listed for the approver |
 | Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled) | The monthly estimate is above the budget |
@@ -50,3 +50,5 @@ Every target gets a Dockerfile (only when the repository has none), a `.dockerig
 | Kubernetes | Namespace, ServiceAccount, Deployment, Service, HorizontalPodAutoscaler, PodDisruptionBudget, NetworkPolicy |
 
 The workflow signs in to the cloud with OIDC (no stored keys), pins every action to a commit, builds with an SBOM, scans the image with Trivy and runs `tofu plan` and `apply` with state in your own bucket. The cloud side is set up once: [Keyless cloud access](keyless-cloud-access.md).
+
+For a service in a monorepo, the deployment names its folder. The analysis reads only that folder, the runner builds it as the image's context, and a pull request puts the generated files there. The workflow is `.github/workflows/deploy-<name>.yml`: it runs only for changes in that folder, its commands run inside it, and the image is published under the service's own name, so each service of the repository can have one.

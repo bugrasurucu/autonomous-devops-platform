@@ -55,6 +55,9 @@ describe('tenant isolation (real PostgreSQL)', () => {
             await expect(deployments.create(alice.id, { repo: 'not a repo', provider: 'aws' })).rejects.toThrow(/repository/);
             await expect(deployments.create(alice.id, { repo: 'acme/api', provider: 'heroku' })).rejects.toThrow(/Provider/);
             await expect(deployments.create(alice.id, { repo: 'acme/api', provider: 'aws', budget: -1 })).rejects.toThrow(/Budget/);
+            await expect(deployments.create(alice.id, { repo: 'acme/api', provider: 'aws', directory: '../outside' })).rejects.toThrow(/directory/);
+            const service = await deployments.create(alice.id, { repo: 'acme/mono', provider: 'kubernetes', directory: './apps/billing/' });
+            expect(service).toMatchObject({ repoDirectory: 'apps/billing', projectName: 'billing' });
             const d = await deployments.create(alice.id, {
                 repo: 'https://github.com/acme/api',
                 provider: 'gcp',

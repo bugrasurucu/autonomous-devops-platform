@@ -23,6 +23,7 @@ export default function NewDeploymentPage() {
 
     const [repo, setRepo] = useState('');
     const [branch, setBranch] = useState('');
+    const [directory, setDirectory] = useState('');
     const [projectName, setProjectName] = useState('');
     const [provider, setProvider] = useState<Provider>('aws');
     const [region, setRegion] = useState('');
@@ -61,6 +62,7 @@ export default function NewDeploymentPage() {
             const { deployId } = await api.deployments.create({
                 repo: repo.trim(),
                 branch: branch.trim() || undefined,
+                directory: directory.trim() || undefined,
                 projectName: projectName.trim() || undefined,
                 provider,
                 region: chosenRegion,
@@ -157,6 +159,24 @@ export default function NewDeploymentPage() {
                                 </label>
                                 <input id="name" className="input-field" placeholder="from the repository" value={projectName} onChange={(e) => setProjectName(e.target.value)} maxLength={80} />
                             </div>
+                        </div>
+                        <div className="field" style={{ marginTop: 16 }}>
+                            <label className="label" htmlFor="directory">
+                                Directory
+                            </label>
+                            <input
+                                id="directory"
+                                className="input-field mono"
+                                placeholder="the repository root"
+                                value={directory}
+                                onChange={(e) => setDirectory(e.target.value)}
+                                aria-describedby="directory-hint"
+                                autoComplete="off"
+                                spellCheck={false}
+                            />
+                            <p className="hint" id="directory-hint">
+                                For a monorepo: the folder of the one service to deploy, such as apps/api. It is analyzed, built and run on its own.
+                            </p>
                         </div>
                     </Panel>
 

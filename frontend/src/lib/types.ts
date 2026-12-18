@@ -70,6 +70,8 @@ export interface ReleaseState {
 export interface RepoAnalysis {
     host: 'github' | 'gitlab' | 'bitbucket';
     repo: string;
+    directory?: string | null;
+    private?: boolean;
     ref: string;
     commit: string | null;
     runtime: string;
@@ -129,6 +131,8 @@ export interface DeploymentSummary {
     projectName: string;
     githubRepo: string | null;
     githubBranch: string | null;
+    /** folder of the repository that is built; null is the root */
+    repoDirectory: string | null;
     commit: string | null;
     status: DeployStatus;
     provider: Provider;

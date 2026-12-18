@@ -39,7 +39,7 @@ Without the `live` profile everything except scans and releases still works, and
 ## 3. Your first deployment
 
 1. Open http://localhost:3000 and create an account.
-2. Choose **New deployment**. Enter a public repository (for example `https://github.com/heroku/node-js-getting-started`), or connect GitHub in Settings to pick a private one.
+2. Choose **New deployment**. Enter a public repository (for example `https://github.com/heroku/node-js-getting-started`), or connect GitHub in Settings to pick a private one. For one service of a monorepo, also give its folder as the **Directory**. This repository has a small service to try: repository `bugrasurucu/autonomous-devops-platform`, directory `examples/node-service`.
 3. Pick the target cloud, the environment and a monthly budget, then **Start the pipeline**.
 4. The run page fills in as each stage finishes: what the analysis found, the generated files, the scan results with each tool's own output, the cost lines with `LIVE` or `ESTIMATE`.
 5. A production deployment stops at **Approval**. Read the findings and the cost, then **Approve** or **Reject**.
@@ -89,4 +89,6 @@ npm run dev                # API on :3001 and the web console on :3000, both rel
 | `tofu init` fails with `no available releases match` | The configuration pins a provider version the mirror does not have. Refresh the mirror, or set `RUNNER_MIRROR=off` |
 | The console shows "Offline" | The socket cannot reach the API. Check `FRONTEND_URL` lists the address you opened |
 | An agent review says the model timed out | The provider was slow. The stage keeps its tool results; reviews give up after 45 seconds |
+| Analysis says the host's rate limit is used up | GitHub allows 60 requests an hour without a token. Set `GITHUB_READ_TOKEN`, or connect GitHub in Settings |
+| A monorepo says it has no root Dockerfile | Give the service's folder as the **Directory**, or add a Dockerfile |
 | A released app answers locally but not from another machine | Set `RELEASE_PUBLIC_HOST` to the host name, and keep `RELEASE_BIND=0.0.0.0` |

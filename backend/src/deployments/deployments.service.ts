@@ -9,7 +9,7 @@ import { Bundle, Provider, resolveTarget } from '../pipeline/bundle';
 import { needsApproval, PipelineService } from '../pipeline/pipeline.service';
 import { openPullRequest } from '../pipeline/pull-request';
 import { ReleaseService } from '../pipeline/release.service';
-import { parseRepoRef, RepoAnalysis } from '../pipeline/repo-analyzer';
+import { parseDirectory, parseRepoRef, RepoAnalysis } from '../pipeline/repo-analyzer';
 import { ENVIRONMENTS, TARGETS } from '../pipeline/targets';
 import type { ReleaseState } from '../pipeline/types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,6 +19,8 @@ export interface CreateDeploymentInput {
     projectName?: string;
     repo: string;
     branch?: string;
+    /** a folder of the repository, for one service of a monorepo */
+    directory?: string;
     provider: string;
     region?: string;
     environment?: string;
@@ -63,6 +65,8 @@ export class DeploymentsService {
         if (!Number.isFinite(budget) || budget < 0 || budget > 1_000_000) throw new BadRequestException('Budget must be between 0 and 1,000,000 USD a month');
         const branch = input.branch?.trim() || undefined;
         if (branch && !/^[A-Za-z0-9._/-]{1,120}$/.test(branch)) throw new BadRequestException('Invalid branch name');
+        const directory = parseDirectory(input.directory);
+        if (directory === null) throw new BadRequestException('The directory must be a folder of the repository, such as apps/api');
         const { region } = resolveTarget(input.region, provider);
 
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
@@ -73,7 +77,7 @@ export class DeploymentsService {
             if (used >= limit) throw new ForbiddenException(`Your ${user.plan} plan allows ${limit} deployments a month and ${used} were used`);
         }
 
-        const projectName = (input.projectName?.trim() || ref.path.split('/').pop() || 'app').slice(0, 60);
+        const projectName = (input.projectName?.trim() || (directory || ref.path).split('/').pop() || 'app').slice(0, 60);
         const d = await this.prisma.deployment.create({
             data: {
                 userId,
@@ -81,6 +85,7 @@ export class DeploymentsService {
                 projectName,
                 githubRepo: ref.host === 'github' ? ref.path : `https://${ref.host === 'gitlab' ? 'gitlab.com' : 'bitbucket.org'}/${ref.path}`,
                 githubBranch: branch ?? null,
+                repoDirectory: directory || null,
                 provider: provider as Provider,
                 region,
                 environment,
@@ -104,6 +109,7 @@ export class DeploymentsService {
                 projectName: true,
                 githubRepo: true,
                 githubBranch: true,
+                repoDirectory: true,
                 commit: true,
                 status: true,
                 provider: true,
@@ -230,11 +236,12 @@ export class DeploymentsService {
                     `Scans: ${checks}`,
                     d.cost ? `Estimated cost: $${d.cost.toFixed(2)}/month` : '',
                     '',
-                    'Before merging, set the repository variables the workflow reads (see `.github/workflows/deploy.yml`).',
+                    `Before merging, set the repository variables the workflow reads (see \`${bundle.files.find((f) => f.path.startsWith('.github/workflows/'))?.path ?? '.github/workflows/deploy.yml'}\`).`,
                 ]
                     .filter((l) => l !== '')
                     .join('\n'),
                 files: bundle.files,
+                directory: a.directory,
                 token,
             });
         } catch (e: any) {

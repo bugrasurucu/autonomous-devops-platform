@@ -180,6 +180,8 @@ model Deployment {
   projectName  String        @map("project_name")
   githubRepo   String?       @map("github_repo")
   githubBranch String?       @map("github_branch")
+  /// folder of the repository that is built, for one service of a monorepo; null is the root
+  repoDirectory String?      @map("repo_directory")
   status       DeployStatus  @default(pending)
   provider     CloudProvider @default(aws)
   region       String        @default("us-east-1")
