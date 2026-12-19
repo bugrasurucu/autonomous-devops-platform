@@ -153,7 +153,7 @@ export class AgentRuntimeService {
 
         try {
             for (let n = 1; n <= MAX_STEPS && answer === null; n++) {
-                const res = await this.llm.complete({ model: prep.model, system, messages, maxTokens: 4000, effort: 'medium' }, prep.keys);
+                const res = await this.llm.complete({ model: prep.model, system, messages, maxTokens: 4000, effort: 'medium', json: true }, prep.keys);
                 inputTokens += res.inputTokens;
                 outputTokens += res.outputTokens;
                 usedModel = res.model;

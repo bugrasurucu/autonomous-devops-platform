@@ -24,6 +24,12 @@ export interface LlmRequest {
      * gets two thirds of it at most. The reply names the model that answered and why.
      */
     fallbackModel?: string;
+    /**
+     * The reply must be one JSON object. Gemini, OpenAI and Ollama are put in JSON mode; Claude follows the prompt.
+     * Without it, Gemini 3 models asked to "call a tool" in text answer with a native function call that no tool was
+     * declared for, and the API returns MALFORMED_FUNCTION_CALL with no text.
+     */
+    json?: boolean;
 }
 export interface LlmResponse {
     text: string;
@@ -277,6 +283,7 @@ async function completeOnce(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchLike
                 contents: req.messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
                 generationConfig: {
                     maxOutputTokens: maxTokens,
+                    ...(req.json ? { responseMimeType: 'application/json' } : {}),
                     ...(gemini3 ? {} : { temperature }),
                     ...(gemini3 && req.effort ? { thinkingConfig: { thinkingLevel: req.effort } } : {}),
                 },
@@ -332,7 +339,12 @@ async function completeOnce(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchLike
             'https://api.openai.com/v1/chat/completions',
             { authorization: `Bearer ${keys.openai}` },
             // current OpenAI models reject non-default temperatures, so it is not sent
-            { model: req.model, max_completion_tokens: maxTokens, messages: [{ role: 'system', content: req.system }, ...req.messages] },
+            {
+                model: req.model,
+                max_completion_tokens: maxTokens,
+                messages: [{ role: 'system', content: req.system }, ...req.messages],
+                ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+            },
             'OpenAI',
             timeoutMs,
         );
@@ -350,7 +362,13 @@ async function completeOnce(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchLike
         fetchImpl,
         `${keys.ollamaUrl.replace(/\/+$/, '')}/api/chat`,
         {},
-        { model: name, stream: false, messages: [{ role: 'system', content: req.system }, ...req.messages], options: { temperature, num_predict: maxTokens } },
+        {
+            model: name,
+            stream: false,
+            messages: [{ role: 'system', content: req.system }, ...req.messages],
+            options: { temperature, num_predict: maxTokens },
+            ...(req.json ? { format: 'json' } : {}),
+        },
         'Ollama',
         timeoutMs,
     );

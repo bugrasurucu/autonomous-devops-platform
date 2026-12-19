@@ -72,6 +72,22 @@ describe('complete', () => {
         expect(r.text).toBe('y');
     });
 
+    it('asks Gemini, OpenAI and Ollama for a JSON reply when the caller needs one, and only then', async () => {
+        const body = (f: jest.Mock) => JSON.parse(f.mock.calls[0][1].body);
+        const g = jest.fn(reply({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }));
+        await complete({ model: 'gemini-3.5-flash-lite', system: 's', messages: [], json: true }, { gemini: 'g' }, g as any);
+        expect(body(g).generationConfig.responseMimeType).toBe('application/json');
+        const o = jest.fn(reply({ choices: [{ message: { content: '{}' } }], usage: {} }));
+        await complete({ model: 'gpt-5.6-luna', system: 's', messages: [], json: true }, { openai: 'o' }, o as any);
+        expect(body(o).response_format).toEqual({ type: 'json_object' });
+        const l = jest.fn(reply({ message: { content: '{}' } }));
+        await complete({ model: 'ollama:qwen3', system: 's', messages: [], json: true }, { ollamaUrl: 'http://ollama:11434' }, l as any);
+        expect(body(l).format).toBe('json');
+        const plain = jest.fn(reply({ candidates: [{ content: { parts: [{ text: 'hi' }] } }] }));
+        await complete({ model: 'gemini-3.5-flash-lite', system: 's', messages: [] }, { gemini: 'g' }, plain as any);
+        expect(body(plain).generationConfig.responseMimeType).toBeUndefined();
+    });
+
     it('explains a missing key and a provider error instead of returning made-up text', async () => {
         await expect(complete({ model: 'claude-haiku-5-5', system: '', messages: [] }, {})).rejects.toThrow(/No anthropic API key/);
         const f = jest.fn(reply({ error: { message: 'invalid api key' } }, 401));

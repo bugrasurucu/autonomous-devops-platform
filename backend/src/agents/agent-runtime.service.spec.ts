@@ -40,3 +40,34 @@ describe('AgentRuntimeService.review', () => {
         expect(r.model).toBe('gemini-3.5-flash');
     });
 });
+
+describe('AgentRuntimeService.runTask', () => {
+    it('asks the model for JSON replies and finishes on an answer', async () => {
+        const prisma: any = {
+            agentConfig: { findUnique: jest.fn(async () => null) },
+            agentExecution: {
+                create: jest.fn(async () => ({ id: 'exec-1' })),
+                update: jest.fn(async ({ data }: any) => ({ id: 'exec-1', ...data })),
+            },
+            deployment: { findFirst: jest.fn(async () => null) },
+        };
+        const replies = ['{"thought": "look first", "tool": "not.a.tool", "input": {}}', '{"thought": "done", "answer": "Azure is cheapest."}'];
+        const llm: any = {
+            modelFor: jest.fn(async () => ({ model: 'gemini-3.5-flash-lite', keys: { gemini: 'k' } })),
+            complete: jest.fn(async () => ({ provider: 'gemini', model: 'gemini-3.5-flash-lite', inputTokens: 10, outputTokens: 5, text: replies.shift() })),
+        };
+        const tokenBudget: any = { checkBudget: jest.fn(async () => undefined), recordUsage: jest.fn(async () => undefined) };
+        const tenants: any = { getOrCreateOrgForUser: jest.fn(async () => ({ id: 'org-1' })) };
+        const github: any = { getRepoToken: jest.fn(async () => null) };
+        const svc = new AgentRuntimeService(prisma, llm, tokenBudget, tenants, github, { emit: jest.fn() } as any);
+
+        const run: any = await svc.runTask('user-1', 'finops-agent', 'Which cloud is cheapest?');
+        // JSON mode: without it Gemini 3 answers with a native function call and no text (MALFORMED_FUNCTION_CALL)
+        expect(llm.complete.mock.calls.every((c: any[]) => c[0].json === true)).toBe(true);
+        expect(run.status).toBe('completed');
+        expect(run.result).toBe('Azure is cheapest.');
+        const steps = JSON.parse(run.steps);
+        expect(steps[0].error).toBe("not.a.tool is not one of this agent's tools");
+        expect(steps[1].answer).toBe('Azure is cheapest.');
+    });
+});
