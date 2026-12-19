@@ -98,7 +98,7 @@ export default function LoginPage() {
                         {isRegister ? 'Create your account' : 'Sign in'}
                     </h2>
                     <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-                        {isRegister ? 'The free plan includes 3 deployments a month. No card needed.' : 'Use the email you registered with, or GitHub.'}
+                        {isRegister ? 'The free plan includes 10 deployments a month. No card needed.' : 'Use the email you registered with, or GitHub.'}
                     </p>
                 </div>
 
