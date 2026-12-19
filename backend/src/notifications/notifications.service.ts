@@ -193,7 +193,7 @@ export class NotificationsService {
         try {
             await assertPublicHttpsUrl(url);
         } catch (e: any) {
-            throw new Error(`refused to send: ${e.message}`);
+            throw new Error(`refused to send: ${e.message}`, { cause: e });
         }
         const res = await fetch(url, {
             method: 'POST',

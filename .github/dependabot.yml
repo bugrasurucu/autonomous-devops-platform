@@ -23,7 +23,7 @@ updates:
       # type definitions follow the Node.js line the images run (24 LTS)
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-      # ESLint moves as one step with typescript-eslint and eslint-config-next
+      # ESLint majors move by hand: the console waits for eslint-config-next's plugins
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
       - dependency-name: "@eslint/js"

@@ -239,7 +239,7 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
             if (!res.ok) throw new Error(`runner ${route.split('?')[0]} failed (${res.status}): ${String(data?.error ?? 'unknown error').slice(0, 200)}`);
             return data;
         } catch (e: any) {
-            if (e?.name === 'AbortError') throw new Error(`runner ${route.split('?')[0]} timed out`);
+            if (e?.name === 'AbortError') throw new Error(`runner ${route.split('?')[0]} timed out`, { cause: e });
             throw e;
         } finally {
             clearTimeout(timer);

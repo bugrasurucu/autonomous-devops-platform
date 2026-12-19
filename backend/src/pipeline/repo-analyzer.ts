@@ -266,7 +266,7 @@ interface Detected {
 
 async function detectNode(files: string[], read: (p: string) => Promise<string | null>): Promise<Detected> {
     const pkgText = await read('package.json');
-    let pkg: any = {};
+    let pkg: any;
     try {
         pkg = JSON.parse(pkgText || '{}');
     } catch {
