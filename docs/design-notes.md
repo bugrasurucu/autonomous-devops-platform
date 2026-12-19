@@ -62,7 +62,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | Upgrade | Why not now |
 |---------|-------------|
 | Prisma 8 | Still a release candidate. The CLI, the client and the pg adapter move together once it is released |
-| TypeScript 7 | typescript-eslint, ts-jest and eslint-config-next accept TypeScript up to 6.0 |
+| TypeScript 7 | Released (7.1), but typescript-eslint, ts-jest, eslint-config-next and the Nest schematics accept TypeScript up to 6.0 |
 | ESLint 10 in the console | The React, import and accessibility plugins that eslint-config-next uses accept ESLint up to 9. The API is on ESLint 10 |
 | `@types/node` above 24 | Type definitions follow the Node.js line the images run, which is 24 LTS |
 
