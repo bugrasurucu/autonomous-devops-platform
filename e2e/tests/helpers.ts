@@ -1,11 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 export const PASSWORD = 'e2e-password-0000';
 
+/** Pages anyone can open, and the dashboard's pages, for checks that visit them all. */
+export const PUBLIC_PAGES = ['/', '/login', '/docs', '/docs/self-hosting'];
+export const DASHBOARD_PAGES = [
+    '/dashboard',
+    '/dashboard/deployments',
+    '/dashboard/deployments/new',
+    '/dashboard/incidents',
+    '/dashboard/agents',
+    '/dashboard/costs',
+    '/dashboard/settings',
+    '/dashboard/billing',
+    '/dashboard/audit',
+];
+
 /** A fresh address per call, so runs never collide with earlier accounts in the same database. */
 export function uniqueEmail(tag: string) {
-    return `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`;
+    return `${tag}-${Date.now()}-${randomUUID().slice(0, 8)}@example.test`;
 }
 
 export async function register(page: Page, email: string, name = 'Test Person') {
@@ -24,7 +39,10 @@ export async function api<T = unknown>(page: Page, method: string, path: string,
     const token = await page.evaluate(() => localStorage.getItem('token'));
     const res = await page.request.fetch(`/api${path}`, {
         method,
-        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: {
+            Authorization: `Bearer ${token}`,
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
         data: body,
     });
     const text = await res.text();

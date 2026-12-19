@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { metricsAuth } from './common/metrics-auth';
+import { trustProxySetting } from './common/trust-proxy';
 import { startAwsPricing } from './pricing/aws-pricing';
 import { startAzurePricing } from './pricing/azure-pricing';
 import { startGcpPricing } from './pricing/gcp-pricing';
@@ -13,6 +14,9 @@ async function bootstrap() {
     // rawBody: the Stripe webhook verifies its signature against the raw payload
     const app = await NestFactory.create(AppModule, { rawBody: true });
     app.enableShutdownHooks();
+    const http = app.getHttpAdapter().getInstance();
+    // behind nginx or an ingress controller: read the client's address from X-Forwarded-For (see trust-proxy.ts)
+    http.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
 
     // JSON API only: no inline content to allow, so the strictest policy fits
     app.use(
@@ -35,7 +39,6 @@ async function bootstrap() {
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     app.setGlobalPrefix('api');
 
-    const http = app.getHttpAdapter().getInstance();
     const about = (_req: Request, res: Response) =>
         res.json({
             service: 'Orbitron API',

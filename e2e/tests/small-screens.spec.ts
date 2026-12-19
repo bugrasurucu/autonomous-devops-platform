@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { DASHBOARD_PAGES, PUBLIC_PAGES } from './helpers';
 
 // a phone held upright
 test.use({ viewport: { width: 375, height: 812 } });
@@ -13,7 +14,10 @@ async function expectFitsTheScreen(page: Page) {
         const wide = [...document.querySelectorAll('body *')]
             .filter((el) => sticksOut(el) && !(el.parentElement && sticksOut(el.parentElement)))
             .slice(0, 5)
-            .map((el) => `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''}`);
+            .map(
+                (el) =>
+                    `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''}`,
+            );
         return { scrollWidth: document.documentElement.scrollWidth, width, wide };
     });
     expect(fit.scrollWidth, `${page.url()} scrolls sideways; sticking out: ${fit.wide.join(', ')}`).toBeLessThanOrEqual(fit.width);
@@ -22,7 +26,7 @@ async function expectFitsTheScreen(page: Page) {
 test.describe('signed out', () => {
     test.use({ storageState: { cookies: [], origins: [] } });
 
-    for (const path of ['/', '/login', '/docs', '/docs/self-hosting']) {
+    for (const path of PUBLIC_PAGES) {
         test(`${path} fits a phone screen`, async ({ page }) => {
             await page.goto(path);
             await expectFitsTheScreen(page);
@@ -30,17 +34,7 @@ test.describe('signed out', () => {
     }
 });
 
-for (const path of [
-    '/dashboard',
-    '/dashboard/deployments',
-    '/dashboard/deployments/new',
-    '/dashboard/incidents',
-    '/dashboard/agents',
-    '/dashboard/costs',
-    '/dashboard/settings',
-    '/dashboard/billing',
-    '/dashboard/audit',
-]) {
+for (const path of DASHBOARD_PAGES) {
     test(`${path} fits a phone screen`, async ({ page }) => {
         await page.goto(path);
         await expectFitsTheScreen(page);

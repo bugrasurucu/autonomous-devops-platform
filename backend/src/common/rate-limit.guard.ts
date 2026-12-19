@@ -1,27 +1,37 @@
-import { Injectable, CanActivate, ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
+import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import Redis from 'ioredis';
 
+/** Requests a minute for each signed-in user's changes, by plan. */
 const PLAN_LIMITS: Record<string, number> = {
-    free: 5000, // 5000 req / min
-    starter: 10000, // 10000 req / min
-    pro: 50000, // 50000 req / min
-    enterprise: 500000, // effectively unlimited
+    free: 5000,
+    starter: 10000,
+    pro: 50000,
+    enterprise: 500000,
 };
 
+/**
+ * Requests a minute. Sign-in and the other brute-force targets are counted per client address in every environment;
+ * in production everything else is counted per signed-in user (per address when signed out). Route guards have not
+ * run yet when this does, so it reads the user from the bearer token itself. The client address survives a proxy
+ * through the `trust proxy` setting (trust-proxy.ts). Counts live in Redis when REDIS_URL is set and answers, in
+ * memory otherwise.
+ */
 @Injectable()
-export class RateLimitGuard implements CanActivate {
+export class RateLimitGuard implements CanActivate, OnModuleDestroy {
     private redis: Redis | null = null;
     private redisAvailable = false;
     private memoryCounters = new Map<string, { count: number; expiresAt: number }>();
 
-    constructor(private reflector: Reflector) {
+    constructor(private readonly jwt: JwtService) {
+        const url = process.env.REDIS_URL;
+        if (!url) return;
         try {
-            const client = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', {
+            const client = new Redis(url, {
                 lazyConnect: true,
                 maxRetriesPerRequest: 1,
                 enableOfflineQueue: false,
-                retryStrategy: () => null, // Do not endlessly retry when running without Redis
+                retryStrategy: () => null, // without Redis, count in memory instead of retrying forever
             });
             client.on('ready', () => {
                 this.redisAvailable = true;
@@ -38,7 +48,10 @@ export class RateLimitGuard implements CanActivate {
         }
     }
 
-    /** Brute-force sensitive endpoints — always rate-limited per IP, in every environment. */
+    onModuleDestroy() {
+        this.redis?.disconnect();
+    }
+
     private static readonly AUTH_PATHS = [
         '/api/auth/login',
         '/api/auth/register',
@@ -53,36 +66,48 @@ export class RateLimitGuard implements CanActivate {
         const request = context.switchToHttp().getRequest();
         if (!request?.url) return true;
 
-        const ip = request.ip || request.connection?.remoteAddress || 'unknown';
+        const ip = request.ip || request.socket?.remoteAddress || 'unknown';
         const path: string = String(request.url).split('?')[0];
 
-        // 1) Auth endpoints: strict per-IP limit, never bypassed (prevents credential / TOTP brute force).
+        // 1) brute-force targets: a strict limit per address, never skipped (passwords and TOTP codes)
         if (request.method === 'POST' && RateLimitGuard.AUTH_PATHS.includes(path)) {
             await this.hit(`ratelimit:auth:${ip}:${path}`, RateLimitGuard.AUTH_LIMIT_PER_MIN);
             return true;
         }
 
-        // 2) Unmetered infrastructure endpoints (webhooks are signature-verified, probes are cheap).
+        // 2) not metered: webhooks are signature-verified, probes are cheap
         if (path.startsWith('/api/billing/webhook') || path.startsWith('/api/health') || path.startsWith('/api/logs/stream')) {
             return true;
         }
 
-        // 3) Local development: skip metering so dashboard polling never gets throttled.
+        // 3) development, and calls from this machine: not metered, so dashboard polling is never throttled
         const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
         if (process.env.NODE_ENV !== 'production' || isLoopback) {
             return true;
         }
 
-        // 4) Production: GET polling gets a generous but finite budget; mutations are plan-metered.
+        // 4) production: reads get a generous budget, changes the user's plan limit; both per user when signed in,
+        // so people behind one office address do not share a budget
+        const user = this.userOf(request);
+        const who = user ? `user:${user.id}` : `ip:${ip}`;
         if (request.method === 'GET') {
-            await this.hit(`ratelimit:get:${ip}`, RateLimitGuard.GET_LIMIT_PER_MIN);
+            await this.hit(`ratelimit:get:${who}`, RateLimitGuard.GET_LIMIT_PER_MIN);
             return true;
         }
-        const user = request.user;
-        const plan = user?.plan || 'free';
-        const identifier = user ? `user:${user.id}` : `ip:${ip}`;
-        await this.hit(`ratelimit:${identifier}`, PLAN_LIMITS[plan] || PLAN_LIMITS.free);
+        await this.hit(`ratelimit:${who}`, PLAN_LIMITS[user?.plan ?? 'free'] ?? PLAN_LIMITS.free);
         return true;
+    }
+
+    /** The user of a valid bearer token, or null: an invalid or forged token is counted by address. */
+    private userOf(request: { headers?: Record<string, unknown> }): { id: string; plan?: string } | null {
+        const header = request.headers?.authorization;
+        if (typeof header !== 'string' || !header.startsWith('Bearer ')) return null;
+        try {
+            const payload = this.jwt.verify<{ sub?: string; plan?: string }>(header.slice('Bearer '.length));
+            return payload?.sub ? { id: payload.sub, plan: payload.plan } : null;
+        } catch {
+            return null;
+        }
     }
 
     private async hit(key: string, limit: number, windowInSeconds = 60): Promise<void> {
@@ -102,7 +127,7 @@ export class RateLimitGuard implements CanActivate {
             }
         }
 
-        // In-memory fallback when Redis is not running
+        // in memory, when Redis is not set or not answering
         const now = Date.now();
         if (this.memoryCounters.size > 10_000) {
             for (const [k, v] of this.memoryCounters) if (now > v.expiresAt) this.memoryCounters.delete(k);

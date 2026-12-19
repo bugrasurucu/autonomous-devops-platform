@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
+const TAG_LENGTH = 16;
 const V2_PREFIX = 'v2:';
 
 function deriveKey(rawSecret: string): Buffer {
@@ -37,7 +38,11 @@ export function decryptSecret(ciphertext: string, rawSecret: string): string {
         const iv = Buffer.from(ivHex, 'hex');
         const authTag = Buffer.from(authTagHex, 'hex');
         const encrypted = Buffer.from(encryptedHex, 'hex');
-        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+        // GCM accepts tags as short as 4 bytes unless told the length: a short tag is far easier to forge
+        if (iv.length !== IV_LENGTH || authTag.length !== TAG_LENGTH) {
+            throw new Error('Malformed v2 encrypted payload');
+        }
+        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: TAG_LENGTH });
         decipher.setAuthTag(authTag);
         const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
         return decrypted.toString('utf8');

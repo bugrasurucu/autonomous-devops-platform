@@ -24,6 +24,7 @@ import { EmailModule } from '../email/email.module';
     ],
     controllers: [AuthController],
     providers: [AuthService, JwtStrategy],
-    exports: [AuthService],
+    // JwtModule: the app-wide rate limiter reads the user from the bearer token before the route guards run
+    exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

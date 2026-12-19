@@ -2,13 +2,14 @@
 
 | Area | Control |
 |------|---------|
-| Secrets | Required and at least 32 characters in production. Stored keys and tokens are encrypted with AES-256-GCM and never returned |
+| Secrets | Required and at least 32 characters in production. Stored keys and tokens are encrypted with AES-256-GCM, with full 16-byte authentication tags required on decryption, and never returned |
 | Tenancy | Every query is scoped to the signed-in user; the integration tests check this against a real database |
 | Outbound calls | Webhook, Slack and Ollama addresses must be public `https` (Ollama may use `http`), checked against private, loopback, link-local and metadata ranges after DNS resolution |
 | Inbound webhooks | Alertmanager addresses carry an HMAC token per account; Stripe webhooks are verified against the raw body |
 | Audit log | Records who did what and whether it worked. Request bodies are redacted: anything that looks like a password, token, key or code is replaced |
 | Account deletion | Stops and removes the user's released containers and images, then deletes the data |
-| Transport | Helmet headers with a strict content policy, CORS and socket origin allow-lists |
+| Sign-in limits | 20 attempts a minute per client address on sign-in, registration, 2FA and password changes, read through the deployment's proxy (`TRUST_PROXY`), so one client cannot use up everyone's attempts |
+| Transport | API: Helmet headers with a `default-src 'none'` content policy. Console: a content policy that allows scripts, styles, fonts and connections only from its own origin (and the API's, when separate), no plugins, no framing and no forms posting elsewhere. CORS and socket origin allow-lists |
 | Supply chain | CodeQL, Dependabot, SBOM and provenance on every published image, keyless Sigstore signatures |
 
 ## Jobs and the runner

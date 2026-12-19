@@ -15,6 +15,8 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
 | `RUNNER_KUBERNETES` | `on` (on the runner) to release the Kubernetes target to a cluster. See [Kubernetes releases](#kubernetes-releases) |
 | `METRICS_TOKEN` | Bearer token for `/api/metrics`. Leave empty only on a private network |
+| `REDIS_URL` | Shares rate-limit counts between API replicas. Without it each replica counts in memory |
+| `TRUST_PROXY` | Which proxies may name the client in `X-Forwarded-For`. The default trusts loopback and private addresses, which fits nginx in the compose file and an ingress controller. Set `false` when the API takes traffic straight from the internet on a private address, or list your proxies' addresses |
 | `ALLOW_PRIVATE_URLS` | Keep `false`. It stops webhooks and model addresses from pointing into your own network |
 | `GITHUB_READ_TOKEN` | Reads public GitHub repositories with 5,000 requests an hour instead of 60 per address. Never used for a private repository, which needs the user's own connected account |
 | `STRIPE_*`, `SMTP_*`, `GITHUB_CLIENT_*` | Billing, email and GitHub sign-in, all optional |

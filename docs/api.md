@@ -16,4 +16,4 @@ Routes are under `/api` and need `Authorization: Bearer <token>` unless marked p
 
 Live updates arrive over Socket.IO at `/socket.io/`, authenticated with the same token.
 
-Sign-in and registration allow 20 attempts a minute per address; other requests have a higher limit. A request over the limit gets `429`.
+Sign-in, registration and the 2FA and password endpoints allow 20 attempts a minute per client address. In production other requests are counted per signed-in user (per address when signed out): 1,200 reads a minute, and changes by plan, from 5,000 a minute on Free. A request over the limit gets `429`. Behind a proxy the address comes from `X-Forwarded-For`; see `TRUST_PROXY` in [Configuration](configuration.md).
