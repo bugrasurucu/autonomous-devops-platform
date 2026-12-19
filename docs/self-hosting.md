@@ -1,6 +1,6 @@
 # Self-hosting
 
-Orbitron runs on one Docker host or on Kubernetes. Either way, releases and scans need the runner on a host with Docker.
+Orbitron runs on one Docker host or on Kubernetes. Either way, releases and scans need the runner on a host with Docker. The runner can also release apps to a Kubernetes cluster; see [Kubernetes releases](#kubernetes-releases).
 
 ## One host with Docker Compose
 
@@ -26,6 +26,20 @@ helm install orbitron charts/orbitron --set ingress.enabled=true --set ingress.h
 ```
 
 Releases and scans still need a runner on a Docker host; set `api.env.RUNNER_URL` to reach it. With the ingress on, add `METRICS_TOKEN` to the Secret.
+
+## Kubernetes releases
+
+The runner applies the Kubernetes target to a cluster when it is started with `RUNNER_KUBERNETES=on` and has a kubeconfig. Give it a cluster made for this, not one that runs anything else: the kubeconfig needs to create namespaces and the objects in them. A local cluster with [kind](https://kind.sigs.k8s.io) on the runner's Docker host is the simplest:
+
+```bash
+kind create cluster --name orbitron
+# the kubectl jobs run as uid 10001 with a read-only root, so the file is written into the volume as root, then handed over
+kind get kubeconfig --name orbitron --internal | docker run --rm -i --user 0 -v orbitron-kube:/kube \
+  --entrypoint sh orbitron-scanner:latest -c 'cat > /kube/config && chown 10001:10001 /kube/config && chmod 0400 /kube/config'
+RUNNER_KUBERNETES=on KUBE_NETWORK=kind KUBE_IMAGES=kind:orbitron docker compose --profile live up -d
+```
+
+`--internal` writes the address the nodes have on the `kind` Docker network, which the kubectl jobs join. For another cluster, put its kubeconfig in the volume the same way, set `KUBE_NETWORK` to a network that reaches its API server, and set `KUBE_IMAGES=registry:<host>` with a registry the cluster can pull from and the runner's Docker can push to. Every setting is in [Configuration](configuration.md#kubernetes-releases).
 
 ## Images and signatures
 

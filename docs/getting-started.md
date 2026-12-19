@@ -65,6 +65,7 @@ To bring your own alerts in, copy the webhook address from the Incidents page in
 |------|----|
 | Live AWS and Azure prices | `LIVE_PRICING=aws,azure` in `.env` |
 | Real `tofu plan` and `apply` without a cloud account | `RUNNER_PROVISION=localstack PROVISION_MODE=localstack`, then `docker compose --profile live --profile localstack up -d --build` |
+| Releases to a local Kubernetes cluster | A kind cluster and `RUNNER_KUBERNETES=on`, as in [Self-hosting](self-hosting.md#kubernetes-releases) |
 | Slack, email, PagerDuty or webhook alerts | Settings, Notifications |
 | Metrics and dashboards | Prometheus on http://localhost:9090 and Grafana on http://localhost:3002 are part of the default stack |
 

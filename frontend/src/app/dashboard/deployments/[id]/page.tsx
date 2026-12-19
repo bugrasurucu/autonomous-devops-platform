@@ -155,7 +155,8 @@ export default function DeploymentPage() {
                     {d.costReport && <CostPanel d={d} />}
                     <Panel title="Clean up">
                         <p className="small secondary" style={{ marginBottom: 12 }}>
-                            Destroy removes the container, its images{d.provider === 'aws' ? ' and the LocalStack resources' : ''}. Delete does the same and removes this record.
+                            Destroy removes the container, its images{d.release?.platform === 'kubernetes' ? ' and its Kubernetes namespace' : ''}
+                            {d.provider === 'aws' ? ' and the LocalStack resources' : ''}. Delete does the same and removes this record.
                         </p>
                         <div className="row">
                             <button className="btn-ghost btn-sm" onClick={() => setConfirm('destroy')} disabled={busy || d.active}>
@@ -283,6 +284,8 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
     const c = status.data?.container;
     const p = status.data?.probe;
     const live = r.status === 'healthy' || r.status === 'unhealthy';
+    const cluster = r.platform === 'kubernetes';
+    const output = r.status === 'build-failed' ? 'Build output' : r.status === 'unhealthy' ? (cluster ? 'Pods, events and logs' : 'Container logs') : null;
     return (
         <Panel title="Release" actions={<ReleaseStamp status={r.status} />}>
             {r.url && r.status === 'healthy' && (
@@ -293,10 +296,21 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
             <dl className="kv">
                 <dt>Image</dt>
                 <dd className="mono">{r.image ?? 'none'}</dd>
-                <dt>Container</dt>
-                <dd className="mono">
-                    {r.container}, port {r.port}
-                </dd>
+                {cluster ? (
+                    <>
+                        <dt>Kubernetes</dt>
+                        <dd>
+                            namespace <span className="mono">{r.namespace}</span>, forwarded to port {r.port}
+                        </dd>
+                    </>
+                ) : (
+                    <>
+                        <dt>Container</dt>
+                        <dd className="mono">
+                            {r.container}, port {r.port}
+                        </dd>
+                    </>
+                )}
                 <dt>Dockerfile</dt>
                 <dd>{r.dockerfile === 'repository' ? "the repository's own" : 'generated'}</dd>
                 {r.buildSeconds !== undefined && (
@@ -309,10 +323,23 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
                     <>
                         <dt>State</dt>
                         <dd>
-                            {c.running ? 'running' : c.status}
+                            {cluster ? c.status : c.running ? 'running' : c.status}
                             {c.oomKilled ? ', killed for memory' : ''}
                             {c.restartCount ? `, ${c.restartCount} restarts` : ''}
                         </dd>
+                        {c.pods && c.pods.length > 0 && (
+                            <>
+                                <dt>Pods</dt>
+                                <dd className="mono small">
+                                    {c.pods.map((pod) => (
+                                        <div key={pod.name}>
+                                            {pod.name} {pod.ready ? 'ready' : pod.phase.toLowerCase()}
+                                            {pod.restarts ? `, ${pod.restarts} restarts` : ''}
+                                        </div>
+                                    ))}
+                                </dd>
+                            </>
+                        )}
                         <dt>Limits</dt>
                         <dd>
                             {c.memBytes ? `${Math.round(c.memBytes / 1048576)} MB` : 'no memory limit'}, {c.nanoCpus ? `${c.nanoCpus / 1e9} CPU` : 'no CPU limit'}
@@ -353,10 +380,10 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
                     {logs.length ? logs.join('\n') : 'The container has written nothing yet.'}
                 </pre>
             )}
-            {r.status === 'build-failed' && r.log && (
+            {output && r.log && (
                 <details style={{ marginTop: 12 }}>
                     <summary className="small secondary" style={{ cursor: 'pointer' }}>
-                        Build output
+                        {output}
                     </summary>
                     <pre className="code-view" tabIndex={0} style={{ marginTop: 8, maxHeight: 320, borderRadius: 5, whiteSpace: 'pre-wrap' }}>
                         {r.log}
@@ -372,11 +399,19 @@ function ReleasePanel({ d, busy, onAction }: { d: Deployment; busy: boolean; onA
                     <ol style={{ listStyle: 'none' }}>
                         {[...r.history].reverse().map((h, i) => {
                             const current = h.image === r.image;
-                            const canRollback = !current && h.result !== 'build-failed' && h.result !== 'unhealthy' && !d.active;
+                            const canRollback = !current && (h.result === 'healthy' || h.result === 'rolled-back') && !d.active;
                             return (
                                 <li key={`${h.image}-${i}`} className="row small" style={{ padding: '6px 0', borderTop: '1px solid var(--border-color)', flexWrap: 'nowrap' }}>
                                     <span className={`stamp ${h.result === 'healthy' ? 'real' : h.result === 'rolled-back' ? 'notrun' : 'failed'}`} style={{ flex: 'none' }}>
-                                        {h.result === 'healthy' ? 'answered' : h.result === 'rolled-back' ? 'rollback' : h.result === 'build-failed' ? 'no build' : 'down'}
+                                        {h.result === 'healthy'
+                                            ? 'answered'
+                                            : h.result === 'rolled-back'
+                                              ? 'rollback'
+                                              : h.result === 'build-failed'
+                                                ? 'no build'
+                                                : h.result === 'not-applied'
+                                                  ? 'not applied'
+                                                  : 'down'}
                                     </span>
                                     <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.image}>
                                         {h.image.split(':').pop()}

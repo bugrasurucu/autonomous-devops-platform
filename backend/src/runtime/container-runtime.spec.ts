@@ -40,9 +40,61 @@ describe('RemoteRunnerRuntime', () => {
         }));
         const rt = new RemoteRunnerRuntime('http://runner:4600/', 'token-0123456789abcdef', f.fn as any);
         const r = await rt.release(rel);
-        expect(r).toEqual({ ok: true, stage: 'run', image: 'orbitron-app-dep1:abc', dockerfile: 'generated', buildSeconds: 41, log: 'done', timedOut: false });
+        expect(r).toEqual({
+            ok: true,
+            stage: 'run',
+            image: 'orbitron-app-dep1:abc',
+            dockerfile: 'generated',
+            buildSeconds: 41,
+            log: 'done',
+            timedOut: false,
+            platform: 'docker',
+        });
         expect(f.calls[0]).toMatchObject({ url: 'http://runner:4600/v1/release', method: 'POST', body: rel });
         expect(f.calls[0].headers.authorization).toBe('Bearer token-0123456789abcdef');
+    });
+
+    it('sends a Kubernetes release with its manifests and reads where it stopped', async () => {
+        const f = fakeFetch(() => ({
+            body: {
+                ok: false,
+                stage: 'rollout',
+                image: 'orbitron-app-dep1:abc',
+                dockerfile: 'generated',
+                buildSeconds: 9,
+                log: 'CrashLoopBackOff',
+                platform: 'kubernetes',
+                namespace: 'orbitron-dep1',
+                objects: 6,
+                rolloutSeconds: 180,
+            },
+        }));
+        const rt = new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', f.fn as any);
+        const manifests = [{ apiVersion: 'apps/v1', kind: 'Deployment' }];
+        const r = await rt.release({ ...rel, platform: 'kubernetes', manifests });
+        expect(f.calls[0].body).toMatchObject({ platform: 'kubernetes', manifests });
+        expect(r).toMatchObject({ ok: false, stage: 'rollout', platform: 'kubernetes', namespace: 'orbitron-dep1', objects: 6, rolloutSeconds: 180 });
+    });
+
+    it('reads the runner capabilities; an older runner without them can still release containers', async () => {
+        const now = fakeFetch(() => ({ body: { release: true, kubernetes: true, provision: false, images: 'kind:orbitron' } }));
+        expect(await new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', now.fn as any).capabilities()).toEqual({
+            release: true,
+            kubernetes: true,
+            provision: false,
+            images: 'kind:orbitron',
+        });
+        expect(now.calls[0]).toMatchObject({ url: 'http://runner:4600/v1/capabilities', method: 'GET' });
+        const old = fakeFetch(() => ({ status: 404, body: { error: 'not found' } }));
+        expect(await new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', old.fn as any).capabilities()).toEqual({
+            release: true,
+            kubernetes: false,
+            provision: false,
+            images: null,
+        });
+        const down = fakeFetch(() => ({ status: 401, body: { error: 'unauthorized' } }));
+        expect((await new RemoteRunnerRuntime('http://runner:4600', 'token-0123456789abcdef', down.fn as any).capabilities()).release).toBe(false);
+        expect(await new NoRuntime().capabilities()).toEqual({ release: false, kubernetes: false, provision: false, images: null });
     });
 
     it('validates names and ports before calling the runner', async () => {

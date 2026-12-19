@@ -21,6 +21,7 @@ function fakeRuntime(opts: { healsOnRestart: boolean; healsOnRollback: boolean }
     });
     const rt: ContainerRuntime = {
         kind: 'runner',
+        capabilities: async () => ({ release: true, kubernetes: false, provision: false, images: null }),
         release: async () => {
             throw new Error('not used');
         },

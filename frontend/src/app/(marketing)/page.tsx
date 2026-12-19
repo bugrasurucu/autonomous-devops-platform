@@ -21,6 +21,7 @@ const LEDGER: Row[] = [
     { glyph: 'scan', what: 'Checkov', how: 'IaC security scan in a job with no network.', stamp: 'real', label: 'REAL' },
     { glyph: 'lint', what: 'Hadolint', how: 'Dockerfile lint in a job with no network.', stamp: 'real', label: 'REAL' },
     { icon: 'docker', what: 'Deploy and self-heal containers', how: 'Through the runner. Needs Docker on the host.', stamp: 'held', label: 'IF INSTALLED' },
+    { icon: 'kubernetes', what: 'Release to Kubernetes', how: 'The generated manifests, checked and applied to a cluster you give the runner.', stamp: 'held', label: 'IF INSTALLED' },
     { icon: 'prometheus', what: 'Incident signals', how: 'Alertmanager posts to your private webhook; with PROMETHEUS_URL set, your metrics are checked too.', stamp: 'held', label: 'IF INSTALLED' },
     { glyph: 'cost', what: 'AWS and Azure prices', how: 'Public price lists, cached for 24 hours. Opt in with LIVE_PRICING.', stamp: 'real', label: 'REAL' },
     { glyph: 'model', what: 'GCP prices, security score, budget gate', how: 'A fixed rule and price model. Useful for comparison, not a quote.', stamp: 'notrun', label: 'MODEL' },

@@ -20,7 +20,7 @@ Every result says whether it ran. `REAL` is a tool's own output. `NOT RUN` means
 | Cost and budget | Prices the architecture, live from the AWS and Azure price lists when enabled |
 | Approval | Production waits for a person |
 | Provision | `tofu apply` against LocalStack when enabled |
-| Build, run and probe | Builds the image at the analyzed commit, runs it with limits and probes it, then keeps it answering |
+| Build, run and probe | Builds the image at the analyzed commit, runs it with limits (or applies the Kubernetes manifests to a cluster) and probes it, then keeps it answering |
 
 Each stage, the agents behind them and what the bundle contains: [The pipeline](docs/pipeline.md).
 
@@ -93,15 +93,14 @@ npm run test:e2e:release   # one full release from the browser, with a runner on
 
 | Workflow | What it does |
 |----------|--------------|
-| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: Playwright against the real API, with an accessibility scan. Release: deploys `examples/node-service` from the console with a runner on real Docker, scans it, builds it, runs it and checks that it answers |
+| `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: Playwright against the real API, with an accessibility scan. Release: deploys `examples/node-service` from the console twice, once as a container and once to a kind cluster from its generated manifests, scans it, builds it, releases it and checks that it answers |
 | `cd.yml` | Publishes the four images with SBOM, provenance and a keyless signature |
 | `codeql.yml` | Code scanning for TypeScript and the workflows |
 
 ## Roadmap
 
 1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
-2. **Releases to Kubernetes** from the generated manifests, next to the Docker releases.
-3. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
+2. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
 
 The reasoning behind the current design, and what was removed, is in the [design notes](docs/design-notes.md).
 

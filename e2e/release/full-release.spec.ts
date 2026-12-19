@@ -2,15 +2,23 @@ import { expect, test } from '@playwright/test';
 import { api, expectAccessible } from '../tests/helpers';
 
 /**
- * A folder of a public repository, deployed from the console: it is analyzed, its generated Dockerfile and
- * manifests are scanned on the runner, the image is built and run, and the app answers. Nothing goes to a cloud
- * account. The example service lives in this repository, in examples/node-service.
+ * A folder of a public repository, deployed from the console to the Kubernetes target: it is analyzed, its
+ * generated Dockerfile and manifests are scanned on the runner, the image is built, and the app answers. Nothing
+ * goes to a cloud account. The example service lives in this repository, in examples/node-service.
+ *
+ * E2E_KUBERNETES=on says the runner has a cluster (RUNNER_KUBERNETES=on): the generated manifests are applied to
+ * it and the app answers through the runner's port-forward. Without it the runner has none, the app runs as a
+ * container, and the release says the manifests were not applied.
  */
 const REPO = process.env.E2E_REPO || 'bugrasurucu/autonomous-devops-platform';
 const REF = process.env.E2E_REF || 'main';
 const DIRECTORY = 'examples/node-service';
+const CLUSTER = process.env.E2E_KUBERNETES === 'on';
 
-test('a folder of a public repository is analyzed, scanned, built, run and answers', async ({ page, request }) => {
+test(`a folder of a public repository is analyzed, scanned, built and answers ${CLUSTER ? 'from a Kubernetes cluster' : 'as a container'}`, async ({
+    page,
+    request,
+}) => {
     await page.goto('/dashboard/deployments/new');
     await page.getByLabel('Repository', { exact: true }).fill(REPO);
     await page.getByLabel('Branch, tag or commit').fill(REF);
@@ -47,11 +55,31 @@ test('a folder of a public repository is analyzed, scanned, built, run and answe
         await expect(scans.locator('.check .stamp', { hasText: 'not run' })).toHaveCount(0);
 
         await expect(stage('Approval')).toContainText('not required for staging');
-        await expect(stage('Build, run and probe')).toContainText('passed');
+        const released = stage('Build, run and probe');
+        await expect(released).toContainText('passed');
+        await released.locator('.ledger-row').click();
+        const check = (tool: string) => released.locator('.check', { hasText: tool }).locator('.stamp');
+        await expect(check('docker build')).toHaveText('passed');
+        await expect(check('HTTP probe')).toHaveText('passed');
+        if (CLUSTER) {
+            await expect(check('kubectl apply')).toHaveText('passed');
+            await expect(check('kubectl rollout')).toHaveText('passed');
+            await expect(released.locator('.check', { hasText: 'HTTP probe' })).toContainText('through the port-forward');
+        } else {
+            // the Kubernetes target on a runner without a cluster: said, not hidden
+            await expect(check('kubectl apply')).toHaveText('not run');
+            await expect(released.locator('.check', { hasText: 'kubectl apply' })).toContainText('RUNNER_KUBERNETES is off');
+        }
 
         const release = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Release', exact: true }) });
         await expect(release.locator('.stamp').first()).toHaveText('answering');
         await expect(release).toContainText('generated');
+        if (CLUSTER) {
+            await expect(release).toContainText(`namespace orbitron-${deployId.replace(/[^a-z0-9]/gi, '').toLowerCase()}`);
+            await expect(release.getByText(/ ready$/).first()).toBeVisible();
+        } else {
+            await expect(release).toContainText('orbitron-live-');
+        }
 
         // the address the console shows is the app itself
         const url = await open.getAttribute('href');
@@ -61,7 +89,7 @@ test('a folder of a public repository is analyzed, scanned, built, run and answe
         expect(await res.json()).toMatchObject({ service: 'orbitron-example' });
         await expectAccessible(page);
 
-        // deleting the deployment removes the container, and the app stops answering
+        // deleting the deployment removes the container (and the release's namespace), and the app stops answering
         await page.getByRole('button', { name: 'Delete deployment' }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
         await expect(page).toHaveURL(/\/dashboard\/deployments$/);

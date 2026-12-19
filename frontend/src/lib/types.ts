@@ -50,7 +50,7 @@ export interface ReleaseEntry {
     image: string;
     commit: string | null;
     at: string;
-    result: 'healthy' | 'unhealthy' | 'build-failed' | 'rolled-back';
+    result: 'healthy' | 'unhealthy' | 'build-failed' | 'not-applied' | 'rolled-back';
 }
 
 export interface ReleaseState {
@@ -60,6 +60,9 @@ export interface ReleaseState {
     image: string | null;
     status: 'building' | 'starting' | 'healthy' | 'unhealthy' | 'stopped' | 'build-failed';
     url: string | null;
+    /** kubernetes: the app runs in `namespace` of the runner's cluster; `container` forwards the port to it */
+    platform?: 'docker' | 'kubernetes';
+    namespace?: string;
     dockerfile?: 'repository' | 'generated';
     buildSeconds?: number;
     lastProbe?: { at: string; reachable: boolean; status: number | null; ms: number };
@@ -185,6 +188,9 @@ export interface ContainerInfo {
     restartCount?: number;
     exitCode?: number;
     oomKilled?: boolean;
+    platform?: 'docker' | 'kubernetes';
+    namespace?: string;
+    pods?: Array<{ name: string; phase: string; ready: boolean; restarts: number }>;
 }
 
 export interface ProbeResult {

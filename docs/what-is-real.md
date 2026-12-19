@@ -8,6 +8,7 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | Repository analysis | Real | GitHub, GitLab and Bitbucket, private repositories through your GitHub connection. One folder of a monorepo can be deployed on its own |
 | `tofu validate`, Checkov, Hadolint | Real with the runner | Jobs with no network (validate uses a read-only provider mirror), dropped capabilities, read-only root |
 | Build, run, probe, restart, rollback | Real with the runner | Needs a Docker host. Apps get ports 4500 to 4899. CI deploys `examples/node-service` from the console on every change |
+| Releases to Kubernetes | Real with the runner and a cluster | The Kubernetes target's generated manifests, applied to a cluster you give the runner. Without one, it runs as a container and the release says so. CI releases to a kind cluster on every change |
 | Release watcher and incidents | Real | Plus an Alertmanager webhook and optional Prometheus rules |
 | `tofu plan` and `apply` | Real against LocalStack | Opt in on the API and on the runner. `apply` and `destroy` need approval on both |
 | AWS and Azure prices | Real when `LIVE_PRICING` is set | Public price lists, no account. Cached for 24 hours |

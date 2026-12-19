@@ -242,8 +242,14 @@ jobs:
 
   # ─── One full release from the browser: runner on real Docker, no cloud ─
   release:
-    name: Full release from the browser (runner, real Docker)
+    name: Full release from the browser (${{ matrix.platform }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # docker: the runner has no cluster, the Kubernetes target runs as a container and says so
+        # kubernetes: the runner applies the generated manifests to a kind cluster and forwards the port
+        platform: [docker, kubernetes]
 
     services:
       postgres:
@@ -266,9 +272,16 @@ jobs:
       E2E_REPO: ${{ github.repository }}
       E2E_REF: ${{ github.sha }}
       GITHUB_READ_TOKEN: ${{ github.token }}
+      E2E_KUBERNETES: ${{ matrix.platform == 'kubernetes' && 'on' || 'off' }}
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Create a kind cluster
+        if: matrix.platform == 'kubernetes'
+        uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: orbitron
 
       - uses: actions/setup-node@v7
         with:
@@ -284,16 +297,27 @@ jobs:
           docker build -t orbitron-scanner:latest scanner
           docker build -t orbitron-runner:ci runner
 
+      - name: Give the runner's kubectl jobs the cluster (a volume the runner mounts, never reads)
+        if: matrix.platform == 'kubernetes'
+        run: |
+          kind get kubeconfig --name orbitron --internal | docker run --rm -i --user 0 -v orbitron-kube:/kube \
+            --entrypoint sh orbitron-scanner:latest -c 'cat > /kube/config && chown 10001:10001 /kube/config && chmod 0400 /kube/config'
+
       - name: Start the runner (the only container with the Docker socket)
         run: |
           T=$(openssl rand -hex 24)
           echo "::add-mask::$T"
           echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
+          kube=()
+          if [ "$E2E_KUBERNETES" = on ]; then
+            kube=(-e RUNNER_KUBERNETES=on -e KUBE_VOLUME=orbitron-kube -e KUBE_NETWORK=kind -e KUBE_IMAGES=kind:orbitron)
+          fi
           docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
-            -e RUNNER_TOKEN="$T" -e RUNNER_RELEASE=on -e MIRROR_AUTO=off \
+            -e RUNNER_TOKEN="$T" -e RUNNER_RELEASE=on -e MIRROR_AUTO=off "${kube[@]}" \
             -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
             -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
           for _ in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
+          curl -fs -H "authorization: Bearer $T" http://127.0.0.1:4600/v1/capabilities
 
       - name: Build the API
         working-directory: backend
@@ -309,7 +333,7 @@ jobs:
         working-directory: e2e
         run: npm ci && npx playwright install --with-deps chromium
 
-      - name: Deploy examples/node-service from the console, scan, build, run, probe, open it, delete it
+      - name: Deploy examples/node-service from the console, scan, build, release, probe, open it, delete it
         working-directory: e2e
         run: npx playwright test -c playwright.release.config.ts
 
@@ -317,16 +341,24 @@ jobs:
         run: |
           left=$(docker ps -aq --filter label=orbitron.release)
           if [ -n "$left" ]; then docker ps -a --filter label=orbitron.release; exit 1; fi
+          if [ "$E2E_KUBERNETES" = on ]; then
+            # the runner deletes the release's namespace without waiting for it to go
+            ns() { kubectl get namespaces -l app.kubernetes.io/managed-by=orbitron-runner -o name; }
+            for _ in $(seq 1 60); do [ -z "$(ns)" ] && break; sleep 2; done
+            if [ -n "$(ns)" ]; then kubectl get namespaces; exit 1; fi
+          fi
 
       - name: Runner logs on failure
         if: failure()
-        run: docker logs orbitron-runner || true
+        run: |
+          docker logs orbitron-runner || true
+          if [ "$E2E_KUBERNETES" = on ]; then kubectl get all,events -A || true; fi
 
       - name: Keep the report on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-release-report
+          name: playwright-release-report-${{ matrix.platform }}
           path: |
             e2e/playwright-report
             e2e/test-results

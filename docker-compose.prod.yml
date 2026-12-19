@@ -88,6 +88,11 @@ services:
       PROBE_HOST: host.docker.internal
       RELEASE_BIND: ${RELEASE_BIND:-0.0.0.0}
       SCANNER_IMAGE: orbitron-scanner:latest
+      # Kubernetes releases (docs/self-hosting.md): RUNNER_KUBERNETES=on and a kubeconfig in the KUBE_VOLUME volume
+      RUNNER_KUBERNETES: ${RUNNER_KUBERNETES:-}
+      KUBE_VOLUME: ${KUBE_VOLUME:-orbitron-kube}
+      KUBE_NETWORK: ${KUBE_NETWORK:-bridge}
+      KUBE_IMAGES: ${KUBE_IMAGES:-kind:kind}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:

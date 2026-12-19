@@ -112,6 +112,12 @@ services:
       RUNNER_PROVISION: ${RUNNER_PROVISION:-}
       PROVISION_ENDPOINT: http://localstack:4566
       PROVISION_NETWORK: orbitron-net
+      # Kubernetes releases: the Kubernetes target is applied to a cluster from its generated manifests (off unless
+      # RUNNER_KUBERNETES=on; docs/self-hosting.md, Kubernetes releases, puts a kubeconfig in KUBE_VOLUME)
+      RUNNER_KUBERNETES: ${RUNNER_KUBERNETES:-}
+      KUBE_VOLUME: ${KUBE_VOLUME:-orbitron-kube}
+      KUBE_NETWORK: ${KUBE_NETWORK:-kind}
+      KUBE_IMAGES: ${KUBE_IMAGES:-kind:kind}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:

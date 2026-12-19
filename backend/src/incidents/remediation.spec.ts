@@ -17,6 +17,7 @@ describe('remediateContainer (fake runtime)', () => {
         const calls: Array<[string, ...unknown[]]> = [];
         const rt: ContainerRuntime = {
             kind: 'runner',
+            capabilities: async () => ({ release: true, kubernetes: false, provision: false, images: null }),
             release: async () => {
                 throw new Error('not used');
             },

@@ -9,6 +9,9 @@
  *   - images are tagged orbitron-app-<id>:<tag> and only those can be run again (rollback)
  *   - container names must match orbitron-live-<[a-z0-9]+>; host ports 4500-4899; memory <= 2048 MB, cpus <= 4
  *   - scans and LocalStack provisioning run in locked-down one-shot jobs of the scanner image
+ *   - Kubernetes releases (RUNNER_KUBERNETES=on) build the same way, then apply the generated manifests to a cluster
+ *     through kubectl jobs: allow-listed namespaced kinds only, into orbitron-<id> with the restricted Pod Security
+ *     Standard, a quota and container limits; the runner sets the image, pull policy and environment itself
  *   - every request needs `Authorization: Bearer $RUNNER_TOKEN`; the server refuses to start without a token
  * No dependencies; docker is invoked with execFile/spawn (no shell).
  */
@@ -56,6 +59,201 @@ const PROBE_PATH_RE = /^\/[A-Za-z0-9._~\/-]{0,100}$/;
 const MAX_SOURCE_BYTES = 200 * 1024 * 1024;
 const MAX_DOCKERFILE = 64 * 1024;
 
+// Kubernetes releases: the kinds a release may hold. All namespaced; the runner makes the Namespace itself.
+const KUBE_KINDS = new Map([
+    ['v1/Namespace', 'namespace'],
+    ['v1/ServiceAccount', 'serviceaccount'],
+    ['apps/v1/Deployment', 'deployment'],
+    ['v1/Service', 'service'],
+    ['policy/v1/PodDisruptionBudget', 'pdb'],
+    ['autoscaling/v2/HorizontalPodAutoscaler', 'hpa'],
+    ['networking.k8s.io/v1/NetworkPolicy', 'networkpolicy'],
+]);
+const KUBE_NAME_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const KUBE_IMAGES_RE = /^(kind:[a-z0-9][a-z0-9.-]{0,62}|registry:[a-z0-9][a-z0-9.-]{0,252}(:\d{1,5})?)$/;
+const NETWORK_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+const MAX_MANIFEST_BYTES = 256 * 1024;
+
+const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const refuse = (msg) => Object.assign(new Error(msg), { status: 400 });
+function onlyKeys(o, keys, where) {
+    const extra = Object.keys(o).find((k) => !keys.includes(k));
+    if (extra) throw refuse(`${where}: ${extra.slice(0, 60)} is not allowed in a runner release`);
+}
+function stringMap(m, where) {
+    if (m === undefined) return undefined;
+    const ok = isObj(m) && Object.keys(m).length <= 40 && Object.entries(m).every(([k, v]) => typeof v === 'string' && k.length <= 253 && v.length <= 2048);
+    if (!ok) throw refuse(`${where} must be a map of strings`);
+    return m;
+}
+
+function deploymentSpec(spec, where, containerPort) {
+    onlyKeys(spec, ['replicas', 'revisionHistoryLimit', 'selector', 'strategy', 'template', 'minReadySeconds', 'progressDeadlineSeconds'], where);
+    const replicas = spec.replicas === undefined ? 1 : spec.replicas;
+    if (!Number.isInteger(replicas) || replicas < 1 || replicas > 3) throw refuse(`${where}: replicas must be 1-3 on a runner release`);
+    if (!isObj(spec.template) || !isObj(spec.template.spec)) throw refuse(`${where} has no pod template`);
+    onlyKeys(spec.template, ['metadata', 'spec'], `${where} template`);
+    const tm = spec.template.metadata;
+    if (tm !== undefined) {
+        if (!isObj(tm)) throw refuse(`${where}: the template metadata must be an object`);
+        onlyKeys(tm, ['labels', 'annotations'], `${where} template`);
+        stringMap(tm.labels, `${where} template labels`);
+        stringMap(tm.annotations, `${where} template annotations`);
+    }
+    const pod = spec.template.spec;
+    onlyKeys(pod, ['serviceAccountName', 'automountServiceAccountToken', 'securityContext', 'containers', 'volumes', 'terminationGracePeriodSeconds', 'enableServiceLinks'], `${where} pod`);
+    if (pod.securityContext !== undefined && !isObj(pod.securityContext)) throw refuse(`${where}: the pod securityContext must be an object`);
+    if (!Array.isArray(pod.containers) || pod.containers.length !== 1 || !isObj(pod.containers[0])) {
+        throw refuse(`${where} must run exactly one container: the image the runner builds`);
+    }
+    if (pod.volumes !== undefined && !(Array.isArray(pod.volumes) && pod.volumes.every((v) => isObj(v) && Object.keys(v).every((k) => k === 'name' || k === 'emptyDir')))) {
+        throw refuse(`${where}: only emptyDir volumes are allowed`);
+    }
+    const c = pod.containers[0];
+    onlyKeys(c, ['name', 'image', 'imagePullPolicy', 'ports', 'env', 'resources', 'securityContext', 'startupProbe', 'readinessProbe', 'livenessProbe', 'volumeMounts'], `${where} container`);
+    for (const probe of ['startupProbe', 'readinessProbe', 'livenessProbe']) {
+        if (c[probe] !== undefined && (!isObj(c[probe]) || c[probe].exec !== undefined)) throw refuse(`${where}: ${probe} may check HTTP, TCP or gRPC, not run a command`);
+    }
+    const sc = c.securityContext;
+    if (sc !== undefined && !isObj(sc)) throw refuse(`${where}: the container securityContext must be an object`);
+    if (sc && sc.privileged === true) throw refuse(`${where}: privileged containers are not allowed`);
+    const add = sc && isObj(sc.capabilities) ? sc.capabilities.add : undefined;
+    if (add !== undefined && !(Array.isArray(add) && add.every((x) => x === 'NET_BIND_SERVICE'))) throw refuse(`${where}: only NET_BIND_SERVICE may be added to the capabilities`);
+    // what runs is the runner's decision: the image it built (set in plan.list), from the node's store, told its port
+    if (!c.name) c.name = 'app';
+    c.imagePullPolicy = 'IfNotPresent';
+    c.env = [{ name: 'PORT', value: String(containerPort) }];
+    return spec;
+}
+
+function serviceSpec(spec, where) {
+    onlyKeys(spec, ['type', 'selector', 'ports', 'sessionAffinity'], where);
+    if (spec.type !== undefined && spec.type !== 'ClusterIP') throw refuse(`${where}: only a ClusterIP Service is allowed; the runner forwards a port to it`);
+    if (!isObj(spec.selector)) throw refuse(`${where} needs a selector`);
+    if (!Array.isArray(spec.ports) || spec.ports.length < 1 || spec.ports.length > 5) throw refuse(`${where} needs 1-5 ports`);
+    for (const port of spec.ports) {
+        if (!isObj(port)) throw refuse(`${where}: each port must be an object`);
+        onlyKeys(port, ['name', 'port', 'targetPort', 'protocol', 'appProtocol'], `${where} port`);
+        if (!Number.isInteger(port.port) || port.port < 1 || port.port > 65535) throw refuse(`${where}: invalid port`);
+    }
+    return spec;
+}
+
+/** The runner's own objects in a release namespace: restricted Pod Security, a quota, and per-container limits. */
+function namespaceObjects(namespace) {
+    const metadata = { name: 'orbitron-limits', namespace };
+    return [
+        {
+            apiVersion: 'v1',
+            kind: 'Namespace',
+            metadata: {
+                name: namespace,
+                labels: {
+                    'pod-security.kubernetes.io/enforce': 'restricted',
+                    'pod-security.kubernetes.io/enforce-version': 'latest',
+                    'app.kubernetes.io/managed-by': 'orbitron-runner',
+                },
+            },
+        },
+        {
+            apiVersion: 'v1',
+            kind: 'ResourceQuota',
+            metadata,
+            spec: { hard: { pods: '10', 'limits.cpu': '8', 'limits.memory': '8Gi', persistentvolumeclaims: '0', 'services.loadbalancers': '0', 'services.nodeports': '0' } },
+        },
+        {
+            apiVersion: 'v1',
+            kind: 'LimitRange',
+            metadata,
+            spec: { limits: [{ type: 'Container', max: { cpu: '4', memory: '2Gi' }, default: { cpu: '500m', memory: '512Mi' }, defaultRequest: { cpu: '100m', memory: '128Mi' } }] },
+        },
+    ];
+}
+
+/**
+ * Checks a release's Kubernetes objects (the generated manifests, sent by the API) and returns what the runner
+ * applies. They are held to an allow-list: namespaced kinds only; one Deployment running exactly one container whose
+ * image, pull policy and environment the runner sets; probes that cannot run a command; emptyDir volumes; one
+ * ClusterIP Service. Everything goes into orbitron-<id>, which the runner creates with the restricted Pod Security
+ * Standard enforced and a quota, so the cluster itself rejects what this check does not catch.
+ */
+function kubePlan(manifests, id, containerPort) {
+    if (!Array.isArray(manifests) || manifests.length < 2 || manifests.length > 12) throw refuse('manifests must be 2-12 Kubernetes objects');
+    if (Buffer.byteLength(JSON.stringify(manifests)) > MAX_MANIFEST_BYTES) throw refuse('manifests are larger than 256 KB');
+    if (id.length > 54) throw refuse('the deployment id is too long for a Kubernetes namespace');
+    const namespace = `orbitron-${id}`;
+    const objects = [];
+    const accounts = new Set(['default']);
+    const scalers = [];
+    let deployment = null;
+    let service = null;
+    manifests.forEach((m, i) => {
+        if (!isObj(m)) throw refuse(`manifest ${i + 1} is not an object`);
+        const kind = KUBE_KINDS.get(`${m.apiVersion}/${m.kind}`);
+        if (!kind) throw refuse(`${String(m.kind || 'an object').slice(0, 60)} (${String(m.apiVersion).slice(0, 60)}) is not allowed in a runner release`);
+        if (kind === 'namespace') return;
+        onlyKeys(m, kind === 'serviceaccount' ? ['apiVersion', 'kind', 'metadata', 'automountServiceAccountToken'] : ['apiVersion', 'kind', 'metadata', 'spec'], m.kind);
+        if (!isObj(m.metadata) || !KUBE_NAME_RE.test(String(m.metadata.name))) throw refuse(`${m.kind} needs a valid metadata.name`);
+        const where = `${m.kind} ${m.metadata.name}`;
+        const o = {
+            apiVersion: m.apiVersion,
+            kind: m.kind,
+            metadata: { name: m.metadata.name, namespace, labels: stringMap(m.metadata.labels, `${where} labels`), annotations: stringMap(m.metadata.annotations, `${where} annotations`) },
+        };
+        if (kind === 'serviceaccount') {
+            if (m.automountServiceAccountToken !== undefined && typeof m.automountServiceAccountToken !== 'boolean') throw refuse(`${where}: automountServiceAccountToken must be true or false`);
+            o.automountServiceAccountToken = m.automountServiceAccountToken === true;
+            accounts.add(o.metadata.name);
+        } else {
+            if (!isObj(m.spec)) throw refuse(`${where} has no spec`);
+            if (kind === 'deployment') {
+                if (deployment) throw refuse('a runner release has one Deployment');
+                o.spec = deploymentSpec(m.spec, where, containerPort);
+                deployment = o;
+            } else if (kind === 'service') {
+                if (service) throw refuse('a runner release has one Service');
+                o.spec = serviceSpec(m.spec, where);
+                service = o;
+            } else {
+                const keys = {
+                    hpa: ['scaleTargetRef', 'minReplicas', 'maxReplicas', 'metrics', 'behavior'],
+                    pdb: ['minAvailable', 'maxUnavailable', 'selector', 'unhealthyPodEvictionPolicy'],
+                    networkpolicy: ['podSelector', 'policyTypes', 'ingress', 'egress'],
+                }[kind];
+                onlyKeys(m.spec, keys, where);
+                if (kind === 'hpa') scalers.push(o);
+                o.spec = m.spec;
+            }
+        }
+        objects.push(o);
+    });
+    if (!deployment || !service) throw refuse('a runner release needs one Deployment and one Service');
+    const account = deployment.spec.template.spec.serviceAccountName;
+    if (account !== undefined && !accounts.has(account)) throw refuse(`the Deployment runs as ServiceAccount ${String(account).slice(0, 63)}, which the manifests do not define`);
+    for (const h of scalers) {
+        const ref = h.spec.scaleTargetRef;
+        if (!isObj(ref) || ref.kind !== 'Deployment' || ref.name !== deployment.metadata.name) throw refuse(`${h.kind} ${h.metadata.name} must scale the Deployment ${deployment.metadata.name}`);
+    }
+    const port = service.spec.ports.find((x) => x.name === 'http') || service.spec.ports[0];
+    const container = deployment.spec.template.spec.containers[0];
+    return {
+        namespace,
+        deployment: deployment.metadata.name,
+        service: service.metadata.name,
+        servicePort: port.port,
+        count: objects.length,
+        /** the List to apply: the runner's namespace, quota and limits first, then the release running `image` */
+        list(image) {
+            container.image = image;
+            return { apiVersion: 'v1', kind: 'List', items: [...namespaceObjects(namespace), ...objects] };
+        },
+    };
+}
+
+const MEMORY_UNITS = { '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+const memoryBytes = (q) => { const m = /^(\d+(?:\.\d+)?)(k|M|G|T|Ki|Mi|Gi|Ti)?$/.exec(String(q ?? '')); return m ? Math.round(Number(m[1]) * MEMORY_UNITS[m[2] || '']) : 0; };
+const nanoCpus = (q) => { const m = /^(\d+(?:\.\d+)?)(m)?$/.exec(String(q ?? '')); return m ? Math.round(Number(m[1]) * (m[2] ? 1e6 : 1e9)) : 0; };
+
 function localstackOverride(endpoint, region) {
     const services = ['apigateway', 'cloudformation', 'cloudwatch', 'dynamodb', 'ec2', 'ecr', 'events', 'iam', 'kinesis', 'kms', 'lambda', 'logs', 'route53', 's3', 'secretsmanager', 'sns', 'sqs', 'ssm', 'sts'];
     return `# generated by the Orbitron runner - do not edit
@@ -96,6 +294,15 @@ function createRunner({
     // Host address released apps are published on. 127.0.0.1 keeps them off the network, but then the probe must reach the
     // host's loopback: Docker Desktop's host.docker.internal does, Linux's host-gateway does not.
     releaseBind = /^(\d{1,3}\.){3}\d{1,3}$/.test(process.env.RELEASE_BIND || '') ? process.env.RELEASE_BIND : '0.0.0.0',
+    // Kubernetes releases: the same build, then the generated manifests applied to a cluster; off unless the runner is told so
+    kubernetes = process.env.RUNNER_KUBERNETES === 'on',
+    // a docker volume holding `config`, a kubeconfig readable by uid 10001, mounted read-only into kubectl containers only
+    kubeVolume = process.env.KUBE_VOLUME || 'orbitron-kube',
+    // the docker network those containers join to reach the API server (`kind` for a kind cluster on this host)
+    kubeNetwork = process.env.KUBE_NETWORK || 'bridge',
+    // how the cluster gets the image: kind:<cluster> loads it into the nodes, registry:<host[:port]> pushes it there
+    kubeImages = process.env.KUBE_IMAGES || 'kind:kind',
+    rolloutTimeoutS = Math.min(Math.max(Number(process.env.KUBE_ROLLOUT_TIMEOUT_S) || 180, 30), 900),
     fetchImpl = globalThis.fetch,
 }) {
     if (!VOLUME_RE.test(MIRROR_VOLUME)) throw new Error('MIRROR_VOLUME is not a valid volume name');
@@ -104,6 +311,12 @@ function createRunner({
         throw new Error('MIRROR_PROVIDERS must look like "hashicorp/aws=~> 5.0;hashicorp/random=~> 3.0"');
     }
     if (!token || token.length < 16) throw new Error('RUNNER_TOKEN must be set (at least 16 characters)');
+    if (kubernetes) {
+        if (!VOLUME_RE.test(kubeVolume)) throw new Error('KUBE_VOLUME is not a valid volume name');
+        if (!NETWORK_RE.test(kubeNetwork)) throw new Error('KUBE_NETWORK is not a valid network name');
+        if (!KUBE_IMAGES_RE.test(kubeImages)) throw new Error('KUBE_IMAGES must be kind:<cluster> or registry:<host[:port]>');
+    }
+    const [imagesMode, imagesTarget] = [kubeImages.slice(0, kubeImages.indexOf(':')), kubeImages.slice(kubeImages.indexOf(':') + 1)];
     const tokenBuf = Buffer.from(token);
 
     const docker = (args) => new Promise((resolve, reject) => {
@@ -250,6 +463,12 @@ function createRunner({
         if (b.dockerfile !== undefined && (typeof b.dockerfile !== 'string' || Buffer.byteLength(b.dockerfile) > MAX_DOCKERFILE)) throw bad('Invalid dockerfile');
         if (b.dockerignore !== undefined && (typeof b.dockerignore !== 'string' || Buffer.byteLength(b.dockerignore) > MAX_DOCKERFILE)) throw bad('Invalid dockerignore');
         const run = checkRun(b);
+        if (b.platform !== undefined && b.platform !== 'docker' && b.platform !== 'kubernetes') throw bad('Invalid platform');
+        let plan = null;
+        if (b.platform === 'kubernetes') {
+            await needKube();
+            plan = kubePlan(b.manifests, id, run.containerPort);
+        }
         if (releaseLocks.has(id)) throw Object.assign(new Error('a release is already running for this deployment'), { status: 409 });
         releaseLocks.add(id);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-src-'));
@@ -264,11 +483,15 @@ function createRunner({
             const image = `orbitron-app-${id}:${b.tag}`;
             const build = await dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, ctx], buildTimeoutMs);
             const buildSeconds = Math.round((Date.now() - started) / 1000);
-            if (build.code !== 0) {
-                return { ok: false, stage: 'build', image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, timedOut: build.timedOut, log: build.out.slice(-6000) };
+            const base = { image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, platform: plan ? 'kubernetes' : 'docker' };
+            if (build.code !== 0) return { ...base, ok: false, stage: 'build', timedOut: build.timedOut, log: build.out.slice(-6000) };
+            if (plan) {
+                const k = await kubeRelease(b.name, image, plan, run.port);
+                const { log, ...rest } = k;
+                return { ...base, ...rest, namespace: plan.namespace, objects: plan.count, log: k.ok ? `${log}\n${build.out.slice(-2000)}` : log };
             }
             await startContainer(b.name, image, run);
-            return { ok: true, stage: 'run', image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, log: build.out.slice(-3000) };
+            return { ...base, ok: true, stage: 'run', log: build.out.slice(-3000) };
         } finally {
             releaseLocks.delete(id);
             fs.rm(dir, { recursive: true, force: true }, () => {});
@@ -297,6 +520,179 @@ function createRunner({
 
     const provisionLocks = new Set();
     const volumeExists = (vol) => new Promise((resolve) => execFile(dockerBin, ['volume', 'inspect', vol], (err) => resolve(!err)));
+
+    const fail = (status, msg) => Object.assign(new Error(msg), { status });
+    const namespaceOf = (name) => `orbitron-${name.slice('orbitron-live-'.length)}`;
+    const kubeMount = ['-v', `${kubeVolume}:/kube:ro`, '-e', 'KUBECONFIG=/kube/config'];
+    const clusterImage = (image) => (imagesMode === 'registry' ? `${imagesTarget}/${image}` : image);
+    const jobTimeoutMs = (rolloutTimeoutS + 120) * 1000;
+    const tail = (text, n = 1500) => String(text || '').trim().slice(-n);
+
+    /** Kubernetes releases are on, and the volume with the kubeconfig exists (docker would make an empty one). */
+    const needKube = async () => {
+        if (!release || !kubernetes) throw fail(403, 'Kubernetes releases are disabled on this runner (RUNNER_RELEASE=on and RUNNER_KUBERNETES=on enable them)');
+        if (!(await volumeExists(kubeVolume))) throw fail(503, `Kubernetes releases need the docker volume ${kubeVolume} with a kubeconfig in it`);
+    };
+
+    /**
+     * One kubectl job (scanner/kube.sh, arguments built here): the network to the API server, the kubeconfig
+     * read-only, otherwise as locked down as a scan. `input` goes to its stdin.
+     */
+    const kubeJob = (args, input = '', timeoutMs = 90000) => new Promise((resolve) => {
+        const name = `orbitron-job-${crypto.randomBytes(8).toString('hex')}`;
+        const p = spawn(dockerBin, ['run', '--rm', '-i', '--name', name, '--pull', 'never', '--network', kubeNetwork, ...lockedDown(64), ...kubeMount,
+            '--memory', '256m', '--memory-swap', '256m', '--cpus', '1', '--entrypoint', '/usr/local/bin/kube', scannerImage, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let stdout = '', stderr = '', done = false;
+        const cap = (cur, chunk) => (cur.length < SCAN_MAX_OUT ? cur + chunk.toString() : cur);
+        p.stdout.on('data', (c) => { stdout = cap(stdout, c); });
+        p.stderr.on('data', (c) => { stderr = cap(stderr, c); });
+        const end = (code, timedOut, spawnErr) => {
+            if (done) return; done = true; clearTimeout(timer);
+            if (spawnErr) return resolve({ available: false, code: 1, stdout: '', stderr: String(spawnErr.message).slice(0, 300), timedOut: false });
+            if (/Unable to find image|No such image|pull access denied/i.test(stderr)) {
+                return resolve({ available: false, code: code ?? 1, stdout: '', stderr: `scanner image ${scannerImage} not found - build it: docker compose --profile live build scanner`, timedOut: false });
+            }
+            resolve({ available: true, code: typeof code === 'number' ? code : 1, stdout, stderr: stderr.slice(-6000), timedOut });
+        };
+        const timer = setTimeout(() => { execFile(dockerBin, ['rm', '-f', name], () => {}); p.kill('SIGKILL'); end(137, true); }, timeoutMs);
+        p.on('error', (e) => end(null, false, e));
+        p.on('close', (code) => end(code, false));
+        p.stdin.on('error', () => {});
+        p.stdin.end(input);
+    });
+
+    /** A kube job that must succeed: its error explains what failed, with the job's own diagnostics. */
+    const kube = async (args, what, input = '') => {
+        const r = await kubeJob(args, input, jobTimeoutMs);
+        if (!r.available) throw fail(503, r.stderr);
+        if (r.code !== 0) throw fail(502, `${what} failed${r.timedOut ? ' (timed out)' : ''}: ${tail(r.stderr || r.stdout, 1200)}`);
+        return r;
+    };
+
+    /** The release as the cluster has it: its one Deployment, its Service and the port forwarded to, and its pods. */
+    const kubeDescribe = async (namespace) => {
+        const r = await kube(['status', namespace], `reading ${namespace} from the cluster`);
+        let items;
+        try { items = JSON.parse(r.stdout).items || []; } catch { throw fail(502, 'the cluster did not answer with JSON'); }
+        const dep = items.find((x) => x.kind === 'Deployment');
+        if (!dep) throw fail(404, `namespace ${namespace} has no Deployment`);
+        const svc = items.find((x) => x.kind === 'Service');
+        const ports = (svc && svc.spec && svc.spec.ports) || [];
+        const port = ports.find((x) => x.name === 'http') || ports[0];
+        return { dep, pods: items.filter((x) => x.kind === 'Pod'), deployment: dep.metadata.name, service: svc ? svc.metadata.name : null, servicePort: port ? port.port : null };
+    };
+
+    /** `docker <a> | docker <b>` without a shell, keeping the tail of their output. */
+    const pipeDocker = (a, b, timeoutMs) => new Promise((resolve) => {
+        const src = spawn(dockerBin, a, { stdio: ['ignore', 'pipe', 'pipe'] });
+        const dst = spawn(dockerBin, b, { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        const add = (c) => { out = (out + c.toString()).slice(-4000); };
+        src.stderr.on('data', add); dst.stdout.on('data', add); dst.stderr.on('data', add);
+        dst.stdin.on('error', () => {});
+        src.stdout.pipe(dst.stdin);
+        const closed = (p) => new Promise((r) => { p.on('error', (e) => { add(e.message); r(1); }); p.on('close', (code) => r(code ?? 1)); });
+        const timer = setTimeout(() => { add(' timed out'); src.kill('SIGKILL'); dst.kill('SIGKILL'); }, timeoutMs);
+        Promise.all([closed(src), closed(dst)]).then(([x, y]) => { clearTimeout(timer); resolve({ code: x || y, out }); });
+    });
+
+    /** Puts a built image where the cluster's nodes find it: what `kind load docker-image` does, or a push to a registry. */
+    const loadImage = async (image) => {
+        if (imagesMode === 'registry') {
+            const target = clusterImage(image);
+            await docker(['tag', image, target]);
+            const push = await dockerLong(['push', target], 300000, 3000);
+            return push.code === 0 ? { ok: true, where: imagesTarget } : { ok: false, log: `pushing ${target} failed: ${tail(push.out)}` };
+        }
+        const listed = await docker(['ps', '--filter', `label=io.x-k8s.kind.cluster=${imagesTarget}`, '--format', '{{.Names}}']);
+        const nodes = listed.stdout.split('\n').map((x) => x.trim()).filter((x) => NETWORK_RE.test(x));
+        if (!nodes.length) return { ok: false, log: `no node of the kind cluster "${imagesTarget}" is running on this Docker host` };
+        for (const node of nodes) {
+            // the snapshotter is read from containerd's config, as kind does (config v3+ first, then v2)
+            const dump = await docker(['exec', node, 'containerd', 'config', 'dump']).catch(() => ({ stdout: '' }));
+            const snapshotter = (/\bsnapshotter = ["']([a-z0-9_-]+)["']/.exec(dump.stdout) || [])[1] || 'overlayfs';
+            const r = await pipeDocker(['save', image], ['exec', '-i', node, 'ctr', '--namespace=k8s.io', 'images', 'import', '--all-platforms', '--digests', `--snapshotter=${snapshotter}`, '-'], 300000);
+            if (r.code !== 0) return { ok: false, log: `loading ${image} into ${node} failed: ${tail(r.out)}` };
+        }
+        return { ok: true, where: `${nodes.length} node${nodes.length === 1 ? '' : 's'} of kind cluster ${imagesTarget}` };
+    };
+
+    /**
+     * The release's address: orbitron-live-<id> runs `kubectl port-forward` to the release's Service and publishes it
+     * on the release port, so probes, the watcher and "Open the app" work as they do for a container release. Docker
+     * restarts it when the forward drops; a new rollout starts a new one.
+     */
+    const startForwarder = async (name, namespace, deployment, service, servicePort, port) => {
+        await docker(['rm', '-f', name]).catch(() => {});
+        await docker(['run', '-d', '--name', name, '--label', `orbitron.release=${name}`, '--label', 'orbitron.platform=kubernetes', '--label', `orbitron.deployment=${deployment}`,
+            '-p', `${releaseBind}:${port}:8080`, '--network', kubeNetwork, ...kubeMount, '--pull', 'never',
+            '--read-only', '--tmpfs', '/tmp:rw,size=32m,uid=10001,gid=10001', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '10001:10001',
+            '--memory', '128m', '--memory-swap', '128m', '--cpus', '0.5', '--pids-limit', '64', '--restart', 'always', '--log-opt', 'max-size=1m', '--log-opt', 'max-file=2',
+            '--entrypoint', '/usr/local/bin/kubectl', scannerImage, '--namespace', namespace, 'port-forward', '--address', '0.0.0.0', `service/${service}`, `8080:${servicePort}`]);
+    };
+
+    /** Loads the image, applies the release and waits for its rollout; the forward starts only once pods are ready. */
+    const kubeRelease = async (name, image, plan, port) => {
+        const load = await loadImage(image);
+        if (!load.ok) return { ok: false, stage: 'load', log: load.log };
+        const t0 = Date.now();
+        const r = await kubeJob(['apply', plan.namespace, plan.deployment, String(rolloutTimeoutS)], JSON.stringify(plan.list(clusterImage(image))), jobTimeoutMs);
+        const rolloutSeconds = Math.round((Date.now() - t0) / 1000);
+        if (!r.available) return { ok: false, stage: 'apply', rolloutSeconds, log: r.stderr };
+        // 11: applied, but the pods did not become ready; the earlier pods (if any) keep serving behind the old forward
+        if (r.code === 11 || r.timedOut) return { ok: false, stage: 'rollout', rolloutSeconds, log: tail(`${r.stdout}\n${r.stderr}`, 6000) };
+        if (r.code !== 0) return { ok: false, stage: 'apply', rolloutSeconds, log: tail(r.stderr || r.stdout, 6000) };
+        await startForwarder(name, plan.namespace, plan.deployment, plan.service, plan.servicePort, port);
+        return { ok: true, stage: 'run', rolloutSeconds, loadedInto: load.where, log: tail(r.stdout, 3000) };
+    };
+
+    /** What orbitron-live-<id> is: a container release, or the forward in front of a Kubernetes release. */
+    const releaseKind = async (name) => {
+        try {
+            const out = await docker(['inspect', '--format', '{{index .Config.Labels "orbitron.platform"}}|{{index .Config.Labels "orbitron.deployment"}}', name]);
+            const [platform, deployment] = out.stdout.trim().split('|');
+            return platform === 'kubernetes' && KUBE_NAME_RE.test(deployment || '') ? { kubernetes: true, deployment } : { kubernetes: false };
+        } catch {
+            return null;
+        }
+    };
+
+    /** inspect for a Kubernetes release: the Deployment's pods, shaped like a container's state. */
+    const kubeInspect = async (name, forwardRunning) => {
+        const namespace = namespaceOf(name);
+        let k;
+        try {
+            k = await kubeDescribe(namespace);
+        } catch (e) {
+            return { id: '', running: false, startedAt: '', status: `cluster: ${e.message}`.slice(0, 200), memBytes: 0, nanoCpus: 0, image: '', restartCount: 0, exitCode: 0, oomKilled: false, platform: 'kubernetes', namespace };
+        }
+        const ready = (k.dep.status && k.dep.status.readyReplicas) || 0;
+        const desired = k.dep.spec.replicas === undefined ? 1 : k.dep.spec.replicas;
+        const spec = ((k.pods[0] || k.dep.spec.template).spec.containers || [])[0] || {};
+        const limits = (spec.resources && spec.resources.limits) || {};
+        const statuses = k.pods.flatMap((p) => (p.status && p.status.containerStatuses) || []);
+        const ended = statuses.map((x) => (x.state && x.state.terminated) || (x.lastState && x.lastState.terminated)).filter(Boolean);
+        return {
+            id: k.dep.metadata.uid || '',
+            running: forwardRunning && ready > 0,
+            startedAt: k.dep.metadata.creationTimestamp || '',
+            status: `${ready}/${desired} pods ready`,
+            memBytes: memoryBytes(limits.memory),
+            nanoCpus: nanoCpus(limits.cpu),
+            image: ((k.dep.spec.template.spec.containers || [])[0] || {}).image || '',
+            restartCount: statuses.reduce((n, x) => n + (x.restartCount || 0), 0),
+            exitCode: ended.length ? ended[ended.length - 1].exitCode || 0 : 0,
+            oomKilled: ended.some((t) => t.reason === 'OOMKilled'),
+            platform: 'kubernetes',
+            namespace,
+            pods: k.pods.slice(0, 10).map((p) => ({
+                name: p.metadata.name,
+                phase: (p.status && p.status.phase) || 'Unknown',
+                ready: ((p.status && p.status.containerStatuses) || []).every((x) => x.ready),
+                restarts: ((p.status && p.status.containerStatuses) || []).reduce((n, x) => n + (x.restartCount || 0), 0),
+            })),
+        };
+    };
     /** The provider mirror (filled by the trusted refresh job) is mounted READ-ONLY into jobs that run `tofu init`. */
     const mirrorMount = async () => (mirrorEnabled && (await volumeExists(MIRROR_VOLUME)) ? ['-v', `${MIRROR_VOLUME}:/mirror:ro`] : []);
 
@@ -354,6 +750,8 @@ function createRunner({
 
     const routes = {
         'POST /v1/release': async (_q, b) => runRelease(b),
+        // what this runner may do; the API cannot change it (the runner's own environment decides)
+        'GET /v1/capabilities': async () => ({ release, kubernetes: release && kubernetes, provision, images: release && kubernetes ? kubeImages : null }),
         // run an image an earlier release built for the same deployment (rollback)
         'POST /v1/run': async (_q, b) => {
             if (!release) throw Object.assign(new Error('releases are disabled on this runner'), { status: 403 });
@@ -361,9 +759,21 @@ function createRunner({
             const id = b.name.slice('orbitron-live-'.length);
             if (typeof b.image !== 'string' || !IMAGE_RE.test(b.image) || !b.image.startsWith(`orbitron-app-${id}:`)) throw bad('Invalid image');
             const r = checkRun(b);
+            if (b.platform !== undefined && b.platform !== 'docker' && b.platform !== 'kubernetes') throw bad('Invalid platform');
+            if (b.platform === 'kubernetes') await needKube();
             try { await docker(['image', 'inspect', '--format', '{{.Id}}', b.image]); } catch { throw Object.assign(new Error('image not found on this host'), { status: 404 }); }
+            if (b.platform === 'kubernetes') {
+                const namespace = namespaceOf(b.name);
+                const load = await loadImage(b.image);
+                if (!load.ok) throw fail(502, load.log);
+                const k = await kubeDescribe(namespace);
+                if (!k.service || !k.servicePort) throw fail(422, `namespace ${namespace} has no Service to forward to`);
+                await kube(['image', namespace, k.deployment, clusterImage(b.image), String(rolloutTimeoutS)], `rolling out ${b.image}`);
+                await startForwarder(b.name, namespace, k.deployment, k.service, k.servicePort, r.port);
+                return { ok: true, image: b.image, platform: 'kubernetes' };
+            }
             await startContainer(b.name, b.image, r);
-            return { ok: true, image: b.image };
+            return { ok: true, image: b.image, platform: 'docker' };
         },
         'GET /v1/probe': async (q) => {
             const port = Number(q.get('port'));
@@ -417,7 +827,22 @@ function createRunner({
         'POST /v1/mirror/refresh': async (_q, _b, ctx) => refreshMirror(ctx),
         'POST /v1/remove': async (_q, b) => {
             needName(b.name);
+            const found = await releaseKind(b.name);
+            const onCluster = b.platform === 'kubernetes' || Boolean(found && found.kubernetes);
             await docker(['rm', '-f', b.name]).catch(() => {});
+            // a Kubernetes release: stopping scales it to 0 (it can start again), removing deletes its namespace
+            let namespace;
+            if (onCluster && release && kubernetes) {
+                const ns = namespaceOf(b.name);
+                if (b.images === true) {
+                    const r = await kubeJob(['delete', ns]);
+                    namespace = r.available && r.code === 0 ? 'deleted' : `kept: ${tail(r.stderr, 200)}`;
+                } else {
+                    const deployment = found && found.kubernetes ? found.deployment : await kubeDescribe(ns).then((k) => k.deployment, () => null);
+                    const r = deployment ? await kubeJob(['stop', ns, deployment]) : null;
+                    namespace = r && r.available && r.code === 0 ? 'scaled to 0' : 'kept';
+                }
+            }
             let images = 0;
             if (b.images === true) {
                 const out = await docker(['image', 'ls', '-q', '--filter', `label=orbitron.release=${b.name}`]).catch(() => ({ stdout: '' }));
@@ -425,9 +850,19 @@ function createRunner({
                 if (ids.length) await docker(['image', 'rm', '-f', ...ids]).catch(() => {});
                 images = ids.length;
             }
-            return { ok: true, images };
+            return namespace ? { ok: true, images, namespace } : { ok: true, images };
         },
-        'POST /v1/restart': async (_q, b) => { await docker(['restart', '-t', '10', needName(b.name)]); return { ok: true }; },
+        'POST /v1/restart': async (_q, b) => {
+            needName(b.name);
+            const found = await releaseKind(b.name);
+            if (found && found.kubernetes) {
+                await needKube();
+                await kube(['restart', namespaceOf(b.name), found.deployment, String(rolloutTimeoutS)], 'restarting the pods');
+            }
+            // for a Kubernetes release this restarts the forward, which then attaches to the new pods
+            await docker(['restart', '-t', '10', b.name]);
+            return { ok: true };
+        },
         'POST /v1/update': async (_q, b) => {
             needName(b.name);
             const args = ['update'];
@@ -440,6 +875,15 @@ function createRunner({
                 if (typeof b.cpus !== 'number' || !(b.cpus >= 0.1 && b.cpus <= MAX_CPUS)) throw bad(`cpus must be 0.1-${MAX_CPUS}`);
                 args.push(`--cpus=${b.cpus}`);
             }
+            const found = await releaseKind(b.name);
+            if (found && found.kubernetes) {
+                await needKube();
+                const memory = b.memoryMb !== undefined ? `${b.memoryMb}Mi` : '-';
+                const cpu = b.cpus !== undefined ? String(b.cpus) : '-';
+                await kube(['resources', namespaceOf(b.name), found.deployment, memory, cpu, String(rolloutTimeoutS)], 'changing the container limits');
+                await docker(['restart', '-t', '2', b.name]);
+                return { ok: true };
+            }
             await docker([...args, b.name]);
             return { ok: true };
         },
@@ -447,16 +891,23 @@ function createRunner({
             const name = needName(q.get('name'));
             let out;
             try {
-                out = await docker(['inspect', '--format', '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.Config.Image}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}', name]);
+                out = await docker(['inspect', '--format', '{{.Id}}|{{.State.Running}}|{{.State.StartedAt}}|{{.State.Status}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.Config.Image}}|{{.RestartCount}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{index .Config.Labels "orbitron.platform"}}', name]);
             } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
-            const [id, running, startedAt, status, mem, nano, image, restarts, exitCode, oom] = out.stdout.trim().split('|');
+            const [id, running, startedAt, status, mem, nano, image, restarts, exitCode, oom, platform] = out.stdout.trim().split('|');
+            if (platform === 'kubernetes' && release && kubernetes) return kubeInspect(name, running === 'true');
             return { id, running: running === 'true', startedAt, status, memBytes: Number(mem) || 0, nanoCpus: Number(nano) || 0, image, restartCount: Number(restarts) || 0, exitCode: Number(exitCode) || 0, oomKilled: oom === 'true' };
         },
         'GET /v1/logs': async (q) => {
             const name = needName(q.get('name'));
-            const tail = Math.min(Math.max(parseInt(q.get('tail') || '35', 10) || 35, 1), 200);
+            const lines = Math.min(Math.max(parseInt(q.get('tail') || '35', 10) || 35, 1), 200);
+            const found = await releaseKind(name);
+            if (found && found.kubernetes && release && kubernetes) {
+                const r = await kubeJob(['logs', namespaceOf(name), found.deployment, String(lines)]);
+                if (!r.available) throw fail(503, r.stderr);
+                return { logs: r.stdout.split('\n').map((l) => l.trim()).filter(Boolean).slice(-lines) };
+            }
             let out;
-            try { out = await docker(['logs', '--tail', String(tail), name]); } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
+            try { out = await docker(['logs', '--tail', String(lines), name]); } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
             return { logs: `${out.stdout}\n${out.stderr}`.split('\n').map((l) => l.trim()).filter(Boolean) };
         },
     };

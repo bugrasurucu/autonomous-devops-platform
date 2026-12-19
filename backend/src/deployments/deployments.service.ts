@@ -263,7 +263,13 @@ export class DeploymentsService {
             const state = d.release as unknown as ReleaseState;
             await this.prisma.deployment.update({ where: { id: d.id }, data: { release: { ...state, status: 'stopped', url: null, image: null } as any } });
             this.pipeline.notify(d, { release: 'stopped' });
-            results.push({ step: 'release', summary: `removed ${state.container} and its images` });
+            results.push({
+                step: 'release',
+                summary:
+                    state.platform === 'kubernetes'
+                        ? `removed ${state.container}, its images and namespace ${state.namespace}`
+                        : `removed ${state.container} and its images`,
+            });
         }
         return { results };
     }

@@ -74,4 +74,3 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 
 - Apply to real cloud accounts (needs scoped OIDC credentials injected into runner jobs)
 - GCP live prices (the Cloud Billing Catalog needs an API key created by the operator)
-- Kubernetes release target (the bundle includes manifests; the runner releases to Docker)

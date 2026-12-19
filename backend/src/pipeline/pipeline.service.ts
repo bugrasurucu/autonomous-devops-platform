@@ -300,7 +300,7 @@ export class PipelineService implements OnModuleInit {
         if (d.provider !== 'aws') {
             return skipped(
                 d.provider === 'kubernetes'
-                    ? 'Kubernetes manifests are applied by the generated workflow (kubectl) against your cluster'
+                    ? "Kubernetes has no infrastructure to provision: the release stage applies the manifests to the runner's cluster when it has one, and the generated workflow applies them to yours"
                     : `LocalStack emulates AWS only; the generated workflow applies this ${d.provider.toUpperCase()} infrastructure in your account`,
             );
         }

@@ -128,7 +128,7 @@ Migrations live in `backend/prisma/migrations` and are applied with `prisma migr
 ## Deliberate limits
 
 - **No apply to real cloud accounts from Orbitron yet.** The generated GitHub Actions workflow does it from your repository with OIDC. Doing it from the runner needs short-lived credentials injected per job, behind the same approval.
-- **Releases run on Docker**, not Kubernetes, even though the bundle includes manifests.
+- **Kubernetes releases go to one cluster**, the one the runner was given, with a port-forward in front of each app rather than an ingress, so the same probes and watcher cover both kinds of release.
 - **One API replica.** Moving runs to a queue would allow more; at the current scale one process is simpler and correct.
 
 Why the design ended up this way, and what was removed, is in the [design notes](design-notes.md).

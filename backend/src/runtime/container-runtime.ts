@@ -3,9 +3,12 @@ import * as https from 'https';
 
 /**
  * Client for the runner service, the only component with the Docker socket. Releases (build a repository and run
- * it as `orbitron-live-<id>`), probes, restarts, rollbacks, scans and LocalStack jobs all go through it. Without
- * RUNNER_URL the runtime is "none": every action says so instead of pretending to work.
+ * it as `orbitron-live-<id>`, or apply it to the runner's Kubernetes cluster behind that name), probes, restarts,
+ * rollbacks, scans and LocalStack jobs all go through it. Without RUNNER_URL the runtime is "none": every action
+ * says so instead of pretending to work.
  */
+export type ReleasePlatform = 'docker' | 'kubernetes';
+
 export interface ContainerInfo {
     id: string;
     running: boolean;
@@ -17,6 +20,19 @@ export interface ContainerInfo {
     restartCount?: number;
     exitCode?: number;
     oomKilled?: boolean;
+    /** a Kubernetes release: `running` means the forward runs and at least one pod is ready */
+    platform?: ReleasePlatform;
+    namespace?: string;
+    pods?: Array<{ name: string; phase: string; ready: boolean; restarts: number }>;
+}
+
+/** What the runner was started with; the API cannot change it. */
+export interface RunnerCapabilities {
+    release: boolean;
+    kubernetes: boolean;
+    provision: boolean;
+    /** kind:<cluster> or registry:<host>, when Kubernetes releases are on */
+    images: string | null;
 }
 
 export interface ReleaseRequest {
@@ -34,15 +50,33 @@ export interface ReleaseRequest {
     dockerignore?: string;
     memoryMb?: number;
     cpus?: number;
+    /** kubernetes: the runner applies `manifests` (the generated ones) to its cluster instead of running a container */
+    platform?: ReleasePlatform;
+    manifests?: unknown[];
 }
 export interface ReleaseResult {
     ok: boolean;
-    stage: 'build' | 'run';
+    /** where it stopped: build; load (image into the cluster), apply or rollout (Kubernetes); run when it got through */
+    stage: 'build' | 'load' | 'apply' | 'rollout' | 'run';
     image: string;
     dockerfile: 'repository' | 'generated';
     buildSeconds: number;
     log: string;
     timedOut?: boolean;
+    platform: ReleasePlatform;
+    namespace?: string;
+    objects?: number;
+    rolloutSeconds?: number;
+    loadedInto?: string;
+}
+export interface RunRequest {
+    name: string;
+    image: string;
+    port: number;
+    containerPort: number;
+    memoryMb?: number;
+    cpus?: number;
+    platform?: ReleasePlatform;
 }
 export interface ProbeResult {
     reachable: boolean;
@@ -53,10 +87,12 @@ export interface ProbeResult {
 
 export interface ContainerRuntime {
     readonly kind: 'runner' | 'none';
+    capabilities(): Promise<RunnerCapabilities>;
     release(o: ReleaseRequest): Promise<ReleaseResult>;
-    run(o: { name: string; image: string; port: number; containerPort: number; memoryMb?: number; cpus?: number }): Promise<void>;
+    run(o: RunRequest): Promise<void>;
     probe(port: number, path?: string): Promise<ProbeResult>;
-    remove(name: string, images?: boolean): Promise<void>;
+    /** images=false stops (a Kubernetes release scales to 0), true also deletes its images (and namespace) */
+    remove(name: string, images?: boolean, platform?: ReleasePlatform): Promise<void>;
     inspect(name: string): Promise<ContainerInfo | null>;
     logs(name: string, tail?: number): Promise<string[]>;
     restart(name: string): Promise<void>;
@@ -97,7 +133,8 @@ export interface ScanOutcome {
 }
 export const SCAN_TIMEOUT_MS = 200_000;
 export const PROVISION_TIMEOUT_MS = 620_000;
-export const RELEASE_TIMEOUT_MS = 960_000;
+/** build (15 min) + loading the image into a cluster (5 min) + apply and rollout (up to 17 min), with room to spare */
+export const RELEASE_TIMEOUT_MS = 2_280_000;
 export type ProvisionAction = 'plan' | 'apply' | 'destroy';
 
 export const NO_RUNNER = 'No runner is configured (set RUNNER_URL and RUNNER_TOKEN), so nothing can be built or run.';
@@ -107,6 +144,9 @@ export class NoRuntime implements ContainerRuntime {
     readonly kind = 'none' as const;
     private fail(): never {
         throw new Error(NO_RUNNER);
+    }
+    async capabilities(): Promise<RunnerCapabilities> {
+        return { release: false, kubernetes: false, provision: false, images: null };
     }
     async release(): Promise<ReleaseResult> {
         this.fail();
@@ -206,21 +246,42 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
         }
     }
 
+    /** An older runner has no /v1/capabilities: it can release containers when it is reachable, nothing more. */
+    async capabilities(): Promise<RunnerCapabilities> {
+        try {
+            const r = await this.call('GET', '/v1/capabilities', undefined, true, 10_000);
+            if (!r) return { release: true, kubernetes: false, provision: false, images: null };
+            return {
+                release: r.release === true,
+                kubernetes: r.kubernetes === true,
+                provision: r.provision === true,
+                images: typeof r.images === 'string' ? r.images : null,
+            };
+        } catch {
+            return { release: false, kubernetes: false, provision: false, images: null };
+        }
+    }
     async release(o: ReleaseRequest): Promise<ReleaseResult> {
         assertName(o.name);
         assertPort(o.port);
         const r = await this.call('POST', '/v1/release', o, false, RELEASE_TIMEOUT_MS);
+        const stages: ReleaseResult['stage'][] = ['build', 'load', 'apply', 'rollout', 'run'];
         return {
             ok: r.ok === true,
-            stage: r.stage === 'run' ? 'run' : 'build',
+            stage: stages.includes(r.stage) ? r.stage : 'build',
             image: String(r.image ?? ''),
             dockerfile: r.dockerfile === 'repository' ? 'repository' : 'generated',
             buildSeconds: Number(r.buildSeconds ?? 0),
             log: String(r.log ?? ''),
             timedOut: Boolean(r.timedOut),
+            platform: r.platform === 'kubernetes' ? 'kubernetes' : 'docker',
+            namespace: typeof r.namespace === 'string' ? r.namespace : undefined,
+            objects: typeof r.objects === 'number' ? r.objects : undefined,
+            rolloutSeconds: typeof r.rolloutSeconds === 'number' ? r.rolloutSeconds : undefined,
+            loadedInto: typeof r.loadedInto === 'string' ? r.loadedInto : undefined,
         };
     }
-    async run(o: { name: string; image: string; port: number; containerPort: number; memoryMb?: number; cpus?: number }) {
+    async run(o: RunRequest) {
         assertName(o.name);
         assertPort(o.port);
         await this.call('POST', '/v1/run', o);
@@ -234,9 +295,9 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
             return { reachable: false, status: null, ms: 0, error: String(e?.message ?? e).slice(0, 160) };
         }
     }
-    async remove(name: string, images = false) {
+    async remove(name: string, images = false, platform?: ReleasePlatform) {
         assertName(name);
-        await this.call('POST', '/v1/remove', { name, images }).catch(() => undefined);
+        await this.call('POST', '/v1/remove', { name, images, ...(platform ? { platform } : {}) }).catch(() => undefined);
     }
     async inspect(name: string): Promise<ContainerInfo | null> {
         assertName(name);

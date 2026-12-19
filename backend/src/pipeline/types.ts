@@ -51,7 +51,8 @@ export interface ReleaseEntry {
     image: string;
     commit: string | null;
     at: string;
-    result: 'healthy' | 'unhealthy' | 'build-failed' | 'rolled-back';
+    /** not-applied: built, but the cluster did not take it (image load or kubectl apply failed) */
+    result: 'healthy' | 'unhealthy' | 'build-failed' | 'not-applied' | 'rolled-back';
 }
 
 export interface ReleaseState {
@@ -61,6 +62,9 @@ export interface ReleaseState {
     image: string | null;
     status: 'building' | 'starting' | 'healthy' | 'unhealthy' | 'stopped' | 'build-failed';
     url: string | null;
+    /** docker: `container` runs the app; kubernetes: the app runs in `namespace`, `container` forwards the port to it */
+    platform?: 'docker' | 'kubernetes';
+    namespace?: string;
     dockerfile?: 'repository' | 'generated';
     buildSeconds?: number;
     lastProbe?: { at: string; reachable: boolean; status: number | null; ms: number };

@@ -10,7 +10,7 @@ Each deployment runs these stages in order. Each stage belongs to one agent. The
 | Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled) | The monthly estimate is above the budget |
 | Approval | a person | Production waits here. Staging and development go straight through | Someone rejects it |
 | Provision | Infrastructure | `tofu apply` against LocalStack when enabled, otherwise `NOT RUN` | Apply fails |
-| Build, run and probe | Reliability | The runner downloads the repository at the analyzed commit, builds the image, runs it with limits and probes it over HTTP | The build fails or the app does not answer |
+| Build, run and probe | Reliability | The runner downloads the repository at the analyzed commit, builds the image, runs it with limits and probes it over HTTP. The Kubernetes target is applied to the runner's cluster from its generated manifests when the runner has one ([Kubernetes releases](configuration.md#kubernetes-releases)) | The build fails, the cluster refuses the manifests, the pods do not become ready, or the app does not answer |
 
 Scans, the plan, the pull request and the run page all read the same stored bundle. A failed stage is recorded as failed, the stages after it show `NOT RUN`, and a server restart marks an interrupted run as such.
 

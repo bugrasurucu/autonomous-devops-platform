@@ -76,6 +76,8 @@ docker run -d --name orbitron-runner-e2e -p 127.0.0.1:4600:4600 -e RUNNER_TOKEN=
 npm run test:e2e:release    # E2E_REF=<branch> to test a pushed branch
 ```
 
+The deployment uses the Kubernetes target. With the runner above it runs as a container, and the test checks that the release says the manifests were not applied. To test the release to a cluster instead, as the second CI job does, give the runner a kind cluster ([Self-hosting](docs/self-hosting.md#kubernetes-releases) fills the `orbitron-kube` volume), start it with `-e RUNNER_KUBERNETES=on -e KUBE_VOLUME=orbitron-kube -e KUBE_NETWORK=kind -e KUBE_IMAGES=kind:orbitron` added, and run the test with `E2E_KUBERNETES=on`.
+
 ## Documentation
 
 The pages in `docs/` are the documentation in both places: GitHub shows the Markdown, and the web console renders the same files at `/docs` when it is built. Write links between pages as relative `.md` links, as GitHub expects; they become site routes, and links to other repository files point to the repository. Mermaid diagrams are drawn to SVG at build time, so give each one an `accTitle:` line for screen readers.

@@ -17,6 +17,8 @@ The API cannot reach Docker. The runner holds the socket and accepts only a shor
 
 The Docker socket is still root-equivalent on the runner's host. Run the runner on a host that holds nothing else of value, and keep its token as secret as a root password.
 
+Kubernetes releases add a kubeconfig, which the runner mounts read-only into its kubectl jobs and never reads. Before anything is applied, the runner checks the manifests against an allow-list: only a ServiceAccount, one Deployment with one container (the image it built), a ClusterIP Service, a PodDisruptionBudget, a HorizontalPodAutoscaler for that Deployment and NetworkPolicies; no host paths, host networking, privileged containers, added capabilities other than `NET_BIND_SERVICE`, or probes that run commands. Each release gets its own namespace with the `restricted` Pod Security Standard enforced, a ResourceQuota (10 pods, 8 CPUs, 8 GiB, no volume claims, load balancers or node ports) and default limits. Give the runner a cluster made for this, as with its Docker host.
+
 ## Reporting a vulnerability
 
 Report it privately through the repository's private vulnerability reporting, not in a public issue. The supported versions and what to include are in [SECURITY.md](../SECURITY.md).

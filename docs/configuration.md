@@ -12,6 +12,7 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL` | Model providers. Users can add their own keys in Settings |
 | `LIVE_PRICING` | `aws`, `azure` or `aws,azure` |
 | `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
+| `RUNNER_KUBERNETES` | `on` (on the runner) to release the Kubernetes target to a cluster. See [Kubernetes releases](#kubernetes-releases) |
 | `METRICS_TOKEN` | Bearer token for `/api/metrics`. Leave empty only on a private network |
 | `ALLOW_PRIVATE_URLS` | Keep `false`. It stops webhooks and model addresses from pointing into your own network |
 | `GITHUB_READ_TOKEN` | Reads public GitHub repositories with 5,000 requests an hour instead of 60 per address. Never used for a private repository, which needs the user's own connected account |
@@ -30,6 +31,22 @@ Scan and provision jobs run one tool in one container, with the files streamed i
 - inputs are checked twice: no absolute or `..` paths, at most 50 files, 256 KB each, 4 MB in total
 
 Released apps run as `orbitron-live-<id>` with a memory and CPU limit, 512 processes, `no-new-privileges`, several capabilities dropped and log rotation.
+
+## Kubernetes releases
+
+A deployment with the Kubernetes target can be released to a cluster instead of running as a container. These settings belong to the runner; the API asks the runner what it can do and needs no setting of its own.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `RUNNER_KUBERNETES` | off | `on` turns Kubernetes releases on. `RUNNER_RELEASE` must be on too |
+| `KUBE_VOLUME` | `orbitron-kube` | Docker volume with the kubeconfig in `config`. Mounted read-only into the kubectl jobs; the runner never reads it |
+| `KUBE_NETWORK` | `bridge` | Docker network of the kubectl jobs and the port-forward, so they reach the API server. `kind` for a kind cluster |
+| `KUBE_IMAGES` | `kind:kind` | Where the built image goes: `kind:<cluster>` loads it into the nodes of a kind cluster on the same Docker host, `registry:<host[:port]>` pushes it to a registry the cluster pulls from |
+| `KUBE_ROLLOUT_TIMEOUT_S` | `180` | How long a rollout may take before the release counts as failed (30 to 900) |
+
+The runner builds the image as for a container release, puts it where the cluster finds it, and applies the generated manifests to the namespace `orbitron-<id>` with kubectl. The app is reached through a `kubectl port-forward` container named `orbitron-live-<id>` on the release's port, so probes, the watcher, logs, restart, rollback and "Open the app" work as they do for containers. When the pods do not become ready, the earlier pods keep serving (`maxUnavailable: 0`) and the release is rolled back to the last image that answered. Deleting the deployment deletes the namespace.
+
+How to give the runner a cluster is in [Self-hosting](self-hosting.md#kubernetes-releases). When `RUNNER_KUBERNETES` is off, the Kubernetes target runs as a container, and its release shows that the manifests were not applied.
 
 ## Provisioning with LocalStack
 

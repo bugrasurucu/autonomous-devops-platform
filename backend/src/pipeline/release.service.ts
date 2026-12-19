@@ -3,7 +3,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Deployment } from '@prisma/client';
 import { containerNameFor, remediateContainer, RemediationResult } from '../incidents/remediation';
 import { PrismaService } from '../prisma/prisma.service';
-import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult } from '../runtime/container-runtime';
+import { parseAllDocuments } from 'yaml';
+import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult, ReleasePlatform } from '../runtime/container-runtime';
 import type { Bundle } from './bundle';
 import { DOCKERIGNORE } from './bundle/dockerfile';
 import { publicReadToken, type RepoAnalysis } from './repo-analyzer';
@@ -19,12 +20,33 @@ export interface ReleaseOutcome {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const firstLine = (text: string) =>
+    String(text ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .find(Boolean)
+        ?.slice(0, 200) ?? 'no output';
+
+/** The generated Kubernetes manifests of a bundle as objects, for the runner to check and apply. */
+export function bundleManifests(bundle: Bundle): unknown[] {
+    return bundle.files
+        .filter((f) => f.path.startsWith('k8s/') && /\.ya?ml$/.test(f.path))
+        .flatMap((f) =>
+            parseAllDocuments(f.content).map((doc) => {
+                if (doc.errors.length) throw new Error(`${f.path} is not valid YAML: ${doc.errors[0].message}`);
+                return doc.toJSON() as unknown;
+            }),
+        )
+        .filter((o) => o !== null && typeof o === 'object');
+}
 /** A release answers when the port accepts HTTP and does not return a server error. */
 export const healthy = (p: ProbeResult) => p.reachable && p.status !== null && p.status < 500;
 
 /**
- * Builds a deployment's repository on the runner, runs it, and proves it answers over HTTP. Keeps the images of
- * earlier releases so a bad release can be rolled back to the last one that answered.
+ * Builds a deployment's repository on the runner, runs it, and proves it answers over HTTP. A deployment with the
+ * Kubernetes target is applied to the runner's cluster from its generated manifests when the runner has one, and
+ * runs as a container otherwise. Keeps the images of earlier releases so a bad release can be rolled back to the
+ * last one that answered.
  */
 @Injectable()
 export class ReleaseService {
@@ -97,6 +119,30 @@ export class ReleaseService {
         if (!analysis || !bundle) return notRun('No analysis or bundle to release');
         if (bundle.dockerfile.origin === 'missing') return notRun(`No Dockerfile: ${bundle.dockerfile.reason ?? 'the stack is not supported yet'}`);
 
+        // the Kubernetes target goes to the runner's cluster when it has one; the check below says when it does not
+        const caps = await rt.capabilities();
+        const platform: ReleasePlatform = d.provider === 'kubernetes' && caps.kubernetes ? 'kubernetes' : 'docker';
+        let manifests: unknown[] | undefined;
+        if (platform === 'kubernetes') {
+            try {
+                manifests = bundleManifests(bundle);
+            } catch (e: any) {
+                return notRun(String(e?.message ?? e));
+            }
+        }
+        const clusterNote: Check | null =
+            d.provider === 'kubernetes' && platform === 'docker'
+                ? {
+                      id: 'cluster',
+                      tool: 'kubectl apply',
+                      executed: false,
+                      ok: null,
+                      blocking: false,
+                      summary:
+                          'The runner has no Kubernetes cluster (RUNNER_KUBERNETES is off), so the manifests were not applied; the app ran as a container.',
+                  }
+                : null;
+
         const previous = (d.release as unknown as ReleaseState | null) ?? null;
         const port = await this.allocatePort(d);
         const container = containerNameFor(d.deployId);
@@ -108,6 +154,8 @@ export class ReleaseService {
             image: previous?.image ?? null,
             status: 'building',
             url: null,
+            platform,
+            namespace: platform === 'kubernetes' ? `orbitron-${container.slice('orbitron-live-'.length)}` : undefined,
             history: previous?.history ?? [],
         };
         await this.save(d, state);
@@ -129,6 +177,7 @@ export class ReleaseService {
                 token: analysis.host !== 'github' ? undefined : (token ?? (analysis.private === false ? (publicReadToken() ?? undefined) : undefined)),
                 dockerfile: generated?.content,
                 dockerignore: ignore ? DOCKERIGNORE : undefined,
+                ...(platform === 'kubernetes' ? { platform, manifests } : {}),
             });
         } catch (e: any) {
             const summary = String(e?.message ?? e).slice(0, 300);
@@ -143,23 +192,59 @@ export class ReleaseService {
             };
         }
 
-        const build: Check = {
-            id: 'build',
-            tool: 'docker build',
-            executed: true,
-            ok: res.ok,
-            blocking: true,
-            summary: res.ok
-                ? `built ${res.image} from the ${res.dockerfile} Dockerfile in ${res.buildSeconds}s`
-                : `build ${res.timedOut ? 'timed out' : 'failed'} after ${res.buildSeconds}s`,
-            durationMs: Date.now() - t0,
-        };
-        if (!res.ok) {
-            const entry: ReleaseEntry = { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'build-failed' };
+        const cluster = res.platform === 'kubernetes';
+        if (res.namespace) state.namespace = res.namespace;
+        const checks: Check[] = [
+            {
+                id: 'build',
+                tool: 'docker build',
+                executed: true,
+                ok: res.ok || res.stage !== 'build',
+                blocking: true,
+                summary:
+                    res.ok || res.stage !== 'build'
+                        ? `built ${res.image} from the ${res.dockerfile} Dockerfile in ${res.buildSeconds}s`
+                        : `build ${res.timedOut ? 'timed out' : 'failed'} after ${res.buildSeconds}s`,
+                durationMs: Date.now() - t0,
+            },
+        ];
+        if (clusterNote) checks.push(clusterNote);
+        if (cluster && res.stage !== 'build') {
+            const applied = res.stage === 'rollout' || res.stage === 'run';
+            checks.push({
+                id: 'apply',
+                tool: 'kubectl apply',
+                executed: res.stage !== 'load',
+                ok: applied,
+                blocking: true,
+                summary: applied
+                    ? `applied ${res.objects ?? 'the'} objects to namespace ${res.namespace}${res.loadedInto ? `, the image loaded into ${res.loadedInto}` : ''}`
+                    : res.stage === 'load'
+                      ? `the image did not reach the cluster: ${firstLine(res.log)}`
+                      : `kubectl apply failed: ${firstLine(res.log)}`,
+            });
+            if (applied) {
+                checks.push({
+                    id: 'rollout',
+                    tool: 'kubectl rollout',
+                    executed: true,
+                    ok: res.ok,
+                    blocking: true,
+                    summary: res.ok ? `pods ready in ${res.rolloutSeconds}s` : `pods not ready after ${res.rolloutSeconds}s`,
+                    durationMs: (res.rolloutSeconds ?? 0) * 1000,
+                });
+            }
+        }
+        const last = () => checks[checks.length - 1];
+
+        // the build, the image load or the apply failed: nothing new runs, the previous release (if any) keeps running
+        if (!res.ok && res.stage !== 'rollout') {
+            const built = res.stage !== 'build';
+            const entry: ReleaseEntry = { image: res.image, commit: d.commit, at: new Date().toISOString(), result: built ? 'not-applied' : 'build-failed' };
             const kept = previous?.status === 'healthy';
             const next: ReleaseState = {
                 ...state,
-                status: kept ? 'healthy' : 'build-failed',
+                status: kept ? 'healthy' : built ? 'unhealthy' : 'build-failed',
                 image: previous?.image ?? null,
                 url: kept ? previous.url : null,
                 log: res.log,
@@ -168,8 +253,8 @@ export class ReleaseService {
             await this.save(d, next);
             return {
                 status: 'failed',
-                summary: `${build.summary}${kept ? '; the previous release keeps running' : ''}`,
-                checks: [build],
+                summary: `${last().summary}${kept ? '; the previous release keeps running' : ''}`,
+                checks,
                 release: next,
                 evidence: res.log,
             };
@@ -181,32 +266,36 @@ export class ReleaseService {
         state.buildSeconds = res.buildSeconds;
         await this.save(d, state);
 
-        const probe = await this.waitHealthy(port, rt);
-        const probeCheck: Check = {
-            id: 'probe',
-            tool: 'HTTP probe',
-            executed: true,
-            ok: healthy(probe),
-            blocking: true,
-            summary: probe.reachable
-                ? `GET / answered ${probe.status} in ${probe.ms} ms`
-                : `no HTTP answer on port ${analysis.port} within ${Math.round(this.startupMs / 1000)}s`,
-        };
-        state.lastProbe = { at: new Date().toISOString(), reachable: probe.reachable, status: probe.status, ms: probe.ms };
-
-        if (healthy(probe)) {
-            state.status = 'healthy';
-            state.url = this.publicUrl(port);
-            state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'healthy' as const }].slice(-10);
-            await this.save(d, state);
-            return { status: 'passed', summary: `running at ${state.url}`, checks: [build, probeCheck], release: state };
+        // a rollout whose pods never became ready is not probed: there is nothing new to answer
+        let probeCheck: Check | null = null;
+        if (res.ok) {
+            const probe = await this.waitHealthy(port, rt);
+            probeCheck = {
+                id: 'probe',
+                tool: 'HTTP probe',
+                executed: true,
+                ok: healthy(probe),
+                blocking: true,
+                summary: probe.reachable
+                    ? `GET / answered ${probe.status} in ${probe.ms} ms${cluster ? ' through the port-forward' : ''}`
+                    : `no HTTP answer on port ${analysis.port} within ${Math.round(this.startupMs / 1000)}s`,
+            };
+            checks.push(probeCheck);
+            state.lastProbe = { at: new Date().toISOString(), reachable: probe.reachable, status: probe.status, ms: probe.ms };
+            if (healthy(probe)) {
+                state.status = 'healthy';
+                state.url = this.publicUrl(port);
+                state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'healthy' as const }].slice(-10);
+                await this.save(d, state);
+                return { status: 'passed', summary: `running ${cluster ? `in namespace ${state.namespace} ` : ''}at ${state.url}`, checks, release: state };
+            }
         }
 
-        const logs = (await rt.logs(container, 80)).join('\n');
+        const logs = cluster && !res.ok ? res.log : (await rt.logs(container, 80)).join('\n');
         state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'unhealthy' as const }].slice(-10);
         const fallback = this.lastHealthyImage(state, res.image);
         if (fallback) {
-            await rt.run({ name: container, image: fallback, port, containerPort: previous?.containerPort ?? analysis.port });
+            await rt.run({ name: container, image: fallback, port, containerPort: previous?.containerPort ?? analysis.port, platform: res.platform });
             const back = await this.waitHealthy(port, rt);
             state.image = fallback;
             state.status = healthy(back) ? 'healthy' : 'unhealthy';
@@ -221,17 +310,18 @@ export class ReleaseService {
                 blocking: false,
                 summary: `rolled back to ${fallback}: ${healthy(back) ? 'answering again' : 'still not answering'}`,
             };
+            checks.push(rolled);
             return {
                 status: 'failed',
                 summary: `new release did not answer; ${rolled.summary}`,
-                checks: [build, probeCheck, rolled],
+                checks,
                 release: state,
                 evidence: logs,
             };
         }
         state.status = 'unhealthy';
         await this.save(d, { ...state, log: logs.slice(-6000) });
-        return { status: 'failed', summary: probeCheck.summary, checks: [build, probeCheck], release: state, evidence: logs };
+        return { status: 'failed', summary: (probeCheck ?? last()).summary, checks, release: state, evidence: logs };
     }
 
     /** Runs an earlier image of this deployment again (default: the last one that answered before the current). */
@@ -242,7 +332,7 @@ export class ReleaseService {
         const target = image ?? this.lastHealthyImage(state, state.image);
         if (!target) throw new Error('There is no earlier healthy release to roll back to');
         if (!state.history.some((h) => h.image === target)) throw new Error('That image is not a release of this deployment');
-        await rt.run({ name: state.container, image: target, port: state.port, containerPort: state.containerPort });
+        await rt.run({ name: state.container, image: target, port: state.port, containerPort: state.containerPort, platform: state.platform });
         const probe = await this.waitHealthy(state.port, rt);
         const ok = healthy(probe);
         const next: ReleaseState = {
@@ -286,8 +376,17 @@ export class ReleaseService {
         if (!state.image)
             return { executed: false, ok: null, action: 'restart', container: state.container, summary: 'container is gone and no image is recorded' };
         try {
-            await rt.run({ name: state.container, image: state.image, port: state.port, containerPort: state.containerPort });
-            return { executed: true, ok: true, action: 'restart', container: state.container, summary: `container was gone; started ${state.image} again` };
+            await rt.run({ name: state.container, image: state.image, port: state.port, containerPort: state.containerPort, platform: state.platform });
+            return {
+                executed: true,
+                ok: true,
+                action: 'restart',
+                container: state.container,
+                summary:
+                    state.platform === 'kubernetes'
+                        ? `the port-forward was gone; rolled out ${state.image} and forwarded again`
+                        : `container was gone; started ${state.image} again`,
+            };
         } catch (e: any) {
             return {
                 executed: true,
@@ -302,17 +401,17 @@ export class ReleaseService {
     async stop(d: Deployment) {
         const state = d.release as unknown as ReleaseState | null;
         if (!state) return null;
-        await this.runtime().remove(state.container, false);
+        await this.runtime().remove(state.container, false, state.platform);
         const next: ReleaseState = { ...state, status: 'stopped', url: null };
         await this.save(d, next);
         return next;
     }
 
-    /** Removes the container and every image built for the deployment. */
+    /** Removes the container (and the namespace of a Kubernetes release) and every image built for the deployment. */
     async removeAll(d: Deployment) {
         const state = d.release as unknown as ReleaseState | null;
         if (!state) return;
-        await this.runtime().remove(state.container, true);
+        await this.runtime().remove(state.container, true, state.platform);
     }
 
     async probe(d: Deployment): Promise<ProbeResult | null> {
