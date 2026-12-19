@@ -17,10 +17,8 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/*"
         update-types: ["version-update:semver-major"]
-      # deferred on purpose, see docs/design-notes.md: TypeScript 7 (the lint and test tools accept up to 6.0), and Tailwind 4
+      # deferred on purpose, see docs/design-notes.md: TypeScript 7, which the lint and test tools do not accept yet
       - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-      - dependency-name: tailwindcss
         update-types: ["version-update:semver-major"]
       # type definitions follow the Node.js line the images run (24 LTS)
       - dependency-name: "@types/node"

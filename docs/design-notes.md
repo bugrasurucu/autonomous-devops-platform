@@ -40,6 +40,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 - `SystemMetrics` and `ScalingEvent` tables, and the duplicate pricing tiers in `cost-monitor`
 - `@willsoto/nestjs-prometheus`: its release for Nest 12 moves to another metrics client. A short controller serves the `prom-client` registry at `/api/metrics` instead, so metric names, dashboards and the incident rules stay the same
 - `ts-node`, `tsconfig-paths` and a `test:e2e` script for a Jest configuration that no longer existed
+- Tailwind CSS, its configuration and its PostCSS setup: the console used none of its utility classes, only its element reset, which is now `frontend/src/app/reset.css`. Tailwind had also matched the class `outline` on the landing page's secondary buttons and drawn a 3 px ring around them
 
 ## Technology
 
@@ -62,7 +63,6 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 |---------|-------------|
 | Prisma 8 | Still a release candidate. The CLI, the client and the pg adapter move together once it is released |
 | TypeScript 7 | typescript-eslint, ts-jest and eslint-config-next accept TypeScript up to 6.0 |
-| Tailwind 4 | The console uses few utilities on top of its own CSS; the move would be churn |
 | ESLint 10 | Moves together with typescript-eslint and eslint-config-next, once all three support it |
 | `@types/node` above 24 | Type definitions follow the Node.js line the images run, which is 24 LTS |
 

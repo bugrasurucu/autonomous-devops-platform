@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import './reset.css';
 import './globals.css';
 import { Schibsted_Grotesk, Martian_Mono } from 'next/font/google';
 import { AuthProvider } from '@/lib/auth-context';

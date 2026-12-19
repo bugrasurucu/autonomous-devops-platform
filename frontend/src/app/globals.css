@@ -1,7 +1,3 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
 /* ════════════════════════════════════════════════════════════════════
    ORBITRON design tokens
 
@@ -383,6 +379,3 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); }
     *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
 
-@layer utilities {
-    .text-balance { text-wrap: balance; }
-}
