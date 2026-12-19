@@ -44,11 +44,12 @@ const DEFAULT_MIRROR = 'hashicorp/aws=~> 6.0;hashicorp/random=~> 3.0;hashicorp/n
 const MIRROR_ITEM_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*=[~><=! 0-9.,-]{1,40}$/;
 
 // Release builds: source archives come only from these hosts; the path is built here, never taken from the caller.
-const SOURCE_HOSTS = {
-    github: (repo, ref) => ({ url: `https://api.github.com/repos/${repo}/tarball/${encodeURIComponent(ref)}`, auth: (t) => ({ Authorization: `Bearer ${t}` }) }),
-    gitlab: (repo, ref) => ({ url: `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}/repository/archive.tar.gz?sha=${encodeURIComponent(ref)}`, auth: (t) => ({ 'PRIVATE-TOKEN': t }) }),
-    bitbucket: (repo, ref) => ({ url: `https://bitbucket.org/${repo}/get/${encodeURIComponent(ref)}.tar.gz`, auth: (t) => ({ Authorization: `Bearer ${t}` }) }),
-};
+// A Map, so a host name from a request can never reach an object's inherited methods.
+const SOURCE_HOSTS = new Map([
+    ['github', (repo, ref) => ({ url: `https://api.github.com/repos/${repo}/tarball/${encodeURIComponent(ref)}`, auth: (t) => ({ Authorization: `Bearer ${t}` }) })],
+    ['gitlab', (repo, ref) => ({ url: `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}/repository/archive.tar.gz?sha=${encodeURIComponent(ref)}`, auth: (t) => ({ 'PRIVATE-TOKEN': t }) })],
+    ['bitbucket', (repo, ref) => ({ url: `https://bitbucket.org/${repo}/get/${encodeURIComponent(ref)}.tar.gz`, auth: (t) => ({ Authorization: `Bearer ${t}` }) })],
+]);
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}(\/[A-Za-z0-9_.-]{1,100}){1,4}$/;
 const REF_RE = /^[A-Za-z0-9._\/-]{1,120}$/;
 const IMAGE_RE = /^orbitron-app-[a-z0-9]{1,64}:[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -404,7 +405,9 @@ function createRunner({
 
     /** Downloads the source archive of `repo@ref` from the fixed host and unpacks it (top directory stripped) into `dir`. */
     const fetchSource = async (host, repo, ref, token, dir) => {
-        const src = SOURCE_HOSTS[host](repo, ref);
+        const source = SOURCE_HOSTS.get(host);
+        if (!source) throw Object.assign(new Error('Unknown source host'), { status: 400 });
+        const src = source(repo, ref);
         const headers = { 'User-Agent': 'orbitron-runner', ...(token ? src.auth(token) : {}) };
         const res = await fetchImpl(src.url, { headers, redirect: 'follow', signal: AbortSignal.timeout(120000) });
         if (res.status === 401 || res.status === 403 || res.status === 404) throw Object.assign(new Error(`source archive not available (HTTP ${res.status}); private repositories need a token with read access`), { status: 422 });
@@ -454,7 +457,7 @@ function createRunner({
         if (!release) throw Object.assign(new Error('releases are disabled on this runner (RUNNER_RELEASE=on enables them)'), { status: 403 });
         needName(b.name);
         const id = b.name.slice('orbitron-live-'.length);
-        if (!Object.prototype.hasOwnProperty.call(SOURCE_HOSTS, b.host)) throw bad('Unknown source host');
+        if (typeof b.host !== 'string' || !SOURCE_HOSTS.has(b.host)) throw bad('Unknown source host');
         if (typeof b.repo !== 'string' || !REPO_RE.test(b.repo) || b.repo.split('/').some((x) => x === '.' || x === '..')) throw bad('Invalid repo');
         if (typeof b.ref !== 'string' || !REF_RE.test(b.ref) || b.ref.includes('..')) throw bad('Invalid ref');
         if (typeof b.tag !== 'string' || !TAG_RE.test(b.tag)) throw bad('Invalid tag');

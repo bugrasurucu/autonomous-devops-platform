@@ -30,14 +30,14 @@ export class EmailService implements OnModuleInit {
         this.from = this.config.get('SMTP_FROM') || this.from;
     }
 
-    /** `html` must already be escaped; use `paragraphs` to build it from plain text. */
-    async send(to: string, subject: string, html: string) {
+    /** Sends plain-text paragraphs, as an HTML part (escaped here) and a text part made from the same lines. */
+    async send(to: string, subject: string, lines: string[]) {
         if (!this.transporter) {
             this.logger.log(`email to ${to}: ${subject}`);
             return;
         }
         try {
-            await this.transporter.sendMail({ from: this.from, to, subject, html, text: html.replace(/<[^>]+>/g, '') });
+            await this.transporter.sendMail({ from: this.from, to, subject, html: paragraphs(lines), text: lines.join('\n\n') });
         } catch (e: any) {
             this.logger.error(`could not send email to ${to}: ${e?.message ?? e}`);
         }
@@ -45,15 +45,11 @@ export class EmailService implements OnModuleInit {
 
     sendWelcome(to: string, name: string) {
         const app = this.config.get('APP_URL') || this.config.get('FRONTEND_URL', 'http://localhost:3000').split(',')[0];
-        return this.send(
-            to,
-            'Your Orbitron account',
-            paragraphs([
-                `Hello ${name},`,
-                'Your account is ready. Point Orbitron at a repository and it writes the Dockerfile, infrastructure and CI workflow, scans and prices them, then builds and runs the app.',
-                `Start here: ${app}/dashboard/deployments/new`,
-            ]),
-        );
+        return this.send(to, 'Your Orbitron account', [
+            `Hello ${name},`,
+            'Your account is ready. Point Orbitron at a repository and it writes the Dockerfile, infrastructure and CI workflow, scans and prices them, then builds and runs the app.',
+            `Start here: ${app}/dashboard/deployments/new`,
+        ]);
     }
 }
 

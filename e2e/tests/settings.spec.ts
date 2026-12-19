@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { api, expectAccessible } from './helpers';
 
@@ -16,7 +17,7 @@ test('notification channels refuse private addresses and mask what they keep', a
 
     // an email address is shown as is: it is where alerts go, not a secret
     await page.getByRole('group', { name: 'Channel type' }).getByRole('button', { name: 'Email' }).click();
-    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const stamp = `${Date.now()}-${randomUUID().slice(0, 8)}`;
     const address = `oncall-${stamp}@example.test`;
     await page.getByLabel('Address').fill(address);
     await page.getByLabel('Name').fill(`On-call mail ${stamp}`);

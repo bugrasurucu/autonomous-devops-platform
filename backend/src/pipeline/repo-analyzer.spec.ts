@@ -16,6 +16,15 @@ describe('parseRepoRef', () => {
     it.each(['', 'just-a-name', 'a/b/c', '../etc/passwd', 'acme/..', 'acme/re po'])('rejects %p', (input) => {
         expect(parseRepoRef(input)).toBeNull();
     });
+
+    it('trims trailing slashes and browser suffixes, and answers long input at once', () => {
+        expect(parseRepoRef('https://github.com/acme/api///')).toEqual({ host: 'github', path: 'acme/api' });
+        expect(parseRepoRef('https://gitlab.com/group/proj/-/blob/main/README.md')).toEqual({ host: 'gitlab', path: 'group/proj' });
+        const started = Date.now();
+        expect(parseRepoRef('a' + '/'.repeat(100_000) + 'x')).toBeNull();
+        expect(parseRepoRef('acme/' + '/tree'.repeat(50_000))).toBeNull();
+        expect(Date.now() - started).toBeLessThan(500);
+    });
 });
 
 describe('parseDirectory', () => {
@@ -32,6 +41,13 @@ describe('parseDirectory', () => {
 
     it.each(['/etc', '../outside', 'apps/../..', 'apps/./api', 'has space', 'a/b/c/d/e/f/g/h/i', 7])('rejects %p', (input) => {
         expect(parseDirectory(input)).toBeNull();
+    });
+
+    it('answers a long run of slashes at once', () => {
+        const started = Date.now();
+        expect(parseDirectory('apps' + '/'.repeat(100_000) + 'x')).toBeNull();
+        expect(parseDirectory('apps/api' + '/'.repeat(100_000))).toBe('apps/api');
+        expect(Date.now() - started).toBeLessThan(500);
     });
 });
 

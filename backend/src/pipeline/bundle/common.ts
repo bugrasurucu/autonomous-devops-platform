@@ -76,7 +76,8 @@ export function resolveTarget(rawRegion: string | undefined, explicitProvider?: 
     if (!provider) {
         if (/^[a-z]{2}-[a-z]+-\d$/.test(raw)) provider = 'aws';
         else if (/^[a-z]+-[a-z]+\d$/.test(raw)) provider = 'gcp';
-        else if (/^[a-z]+(east|west|north|south|central)[a-z0-9]*$/.test(raw)) provider = 'azure';
+        // Azure names have no dashes and carry a compass word: eastus, westeurope, uksouth, centralus2
+        else if (/^[a-z][a-z0-9]{3,29}$/.test(raw) && /east|west|north|south|central/.test(raw)) provider = 'azure';
         else provider = 'aws';
     }
     const valid: Record<Provider, RegExp> = {

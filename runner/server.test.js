@@ -142,6 +142,11 @@ test('release is off unless the runner enables it, and validates every field bef
     const t = await setup({ release: true, fetchImpl: src.fetchImpl });
     const bad = [
         { ...REL, host: 'evil.example.com' },
+        // names an object would answer to on its own: they must not reach a function
+        { ...REL, host: 'constructor' },
+        { ...REL, host: '__proto__' },
+        { ...REL, host: 'toString' },
+        { ...REL, host: ['github'] },
         { ...REL, repo: '../../etc' },
         { ...REL, repo: 'acme/..' },
         { ...REL, ref: '--upload-pack=x;' },

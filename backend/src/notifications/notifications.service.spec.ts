@@ -11,7 +11,7 @@ function setup(rows: any[] = []) {
             delete: jest.fn(() => Promise.resolve({})),
         },
     };
-    const email = { send: jest.fn((_to: string, _subject: string, _html: string) => Promise.resolve()) };
+    const email = { send: jest.fn((_to: string, _subject: string, _lines: string[]) => Promise.resolve()) };
     return { svc: new NotificationsService(prisma as any, email as any), prisma, email };
 }
 
@@ -61,6 +61,11 @@ describe('NotificationsService', () => {
         const { svc } = setup();
         await expect(svc.createChannel('u1', { type: 'pagerduty', config: { routingKey: 'short' } })).rejects.toBeInstanceOf(BadRequestException);
         await expect(svc.createChannel('u1', { type: 'email', config: { email: 'not-an-email' } })).rejects.toThrow(/valid email/);
+        await expect(svc.createChannel('u1', { type: 'email', config: { email: 'ops@example..test' } })).rejects.toThrow(/valid email/);
+        const started = Date.now();
+        await expect(svc.createChannel('u1', { type: 'email', config: { email: 'a@' + 'b'.repeat(240) + '!' } })).rejects.toThrow(/valid email/);
+        await expect(svc.createChannel('u1', { type: 'email', config: { email: 'a@' + '.'.repeat(200) } })).rejects.toThrow(/valid email/);
+        expect(Date.now() - started).toBeLessThan(500);
     });
 
     it('stores a valid channel and never returns its secret destination', async () => {
@@ -94,6 +99,7 @@ describe('NotificationsService', () => {
         expect(email.send).toHaveBeenCalledTimes(1);
         expect(email.send.mock.calls[0][0]).toBe('ops@example.test');
         expect(email.send.mock.calls[0][1]).toBe('[Orbitron] api waits for approval');
+        expect(email.send.mock.calls[0][2]).toEqual([expect.stringContaining('api')]);
         expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'manual' });
     });

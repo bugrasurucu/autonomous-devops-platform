@@ -51,13 +51,17 @@ export class RepoAccessError extends Error {}
 const HOSTS: Record<string, GitHost> = { 'github.com': 'github', 'gitlab.com': 'gitlab', 'bitbucket.org': 'bitbucket' };
 const SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/;
 
+/** `s` without trailing slashes. A loop, because /\/+$/ rescans a long run of slashes from every position. */
+function trimSlashes(s: string): string {
+    let end = s.length;
+    while (end > 0 && s[end - 1] === '/') end--;
+    return s.slice(0, end);
+}
+
 /** Accepts `owner/repo`, `https://github.com/owner/repo(.git)`, GitLab and Bitbucket URLs. */
 export function parseRepoRef(input: string | null | undefined): RepoRef | null {
-    if (!input || typeof input !== 'string') return null;
-    let raw = input
-        .trim()
-        .replace(/\.git$/i, '')
-        .replace(/\/+$/, '');
+    if (!input || typeof input !== 'string' || input.length > 500) return null;
+    let raw = trimSlashes(input.trim().replace(/\.git$/i, ''));
     let host: GitHost = 'github';
     const m = /^(?:https?:\/\/)?(?:www\.)?(github\.com|gitlab\.com|bitbucket\.org)\/(.+)$/i.exec(raw);
     if (m) {
@@ -65,7 +69,8 @@ export function parseRepoRef(input: string | null | undefined): RepoRef | null {
         raw = m[2];
     }
     // drop /tree/<branch> and similar suffixes copied from the browser
-    raw = raw.replace(/\/(?:-\/)?(?:tree|blob|src)\/.*$/, '');
+    const suffix = /\/(?:-\/)?(?:tree|blob|src)\//.exec(raw);
+    if (suffix) raw = raw.slice(0, suffix.index);
     const parts = raw.split('/').filter(Boolean);
     const maxParts = host === 'gitlab' ? 5 : 2;
     if (parts.length < 2 || parts.length > maxParts || !parts.every((p) => SEGMENT.test(p) && p !== '.' && p !== '..')) return null;
@@ -79,10 +84,7 @@ export function parseRepoRef(input: string | null | undefined): RepoRef | null {
 export function parseDirectory(input: unknown): string | null {
     if (input === undefined || input === null) return '';
     if (typeof input !== 'string') return null;
-    const raw = input
-        .trim()
-        .replace(/^\.\/+/, '')
-        .replace(/\/+$/, '');
+    const raw = trimSlashes(input.trim().replace(/^\.\/+/, ''));
     if (!raw || raw === '.') return '';
     if (raw.length > 200 || raw.startsWith('/')) return null;
     const parts = raw.split('/');

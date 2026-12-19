@@ -42,6 +42,25 @@ describe('resolveTarget', () => {
     ])('%s (%s)', (region, provider, expected) => {
         expect(resolveTarget(region, provider)).toEqual(expected);
     });
+
+    it.each([
+        ['eastus', 'azure'],
+        ['westeurope', 'azure'],
+        ['centralus', 'azure'],
+        ['northeurope', 'azure'],
+        ['uksouth', 'azure'],
+        ['southcentralus', 'azure'],
+        ['eastus2', 'azure'],
+        ['mars', 'aws'],
+    ])('guesses the provider of %s as %s', (region, provider) => {
+        expect(resolveTarget(region)).toEqual({ provider, region: provider === 'azure' ? region : 'us-east-1' });
+    });
+
+    it('answers a long made-up region at once', () => {
+        const started = Date.now();
+        expect(resolveTarget('a'.repeat(100_000) + '!').provider).toBe('aws');
+        expect(Date.now() - started).toBeLessThan(500);
+    });
 });
 
 describe('toSlug', () => {

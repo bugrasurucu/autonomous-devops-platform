@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { assertPublicHttpsUrl, UnsafeUrlError } from '../common/safe-url';
-import { EmailService, paragraphs } from '../email/email.service';
+import { EmailService } from '../email/email.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 export const CHANNEL_TYPES = ['slack', 'webhook', 'email', 'pagerduty'] as const;
@@ -31,7 +31,8 @@ interface Channel {
 }
 
 const TIMEOUT_MS = 10_000;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// the domain is dot-separated labels without dots of their own, so the pattern matches one way only (no backtracking)
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 @Injectable()
 export class NotificationsService {
@@ -184,7 +185,7 @@ export class NotificationsService {
                     },
                 });
             case 'email':
-                await this.email.send(ch.config.email, `[Orbitron] ${m.title}`, paragraphs([m.text]));
+                await this.email.send(ch.config.email, `[Orbitron] ${m.title}`, [m.text]);
                 return;
         }
     }
@@ -226,7 +227,7 @@ export class NotificationsService {
             return { routingKey: key };
         }
         const email = (typeof raw.email === 'string' ? raw.email : '').trim();
-        if (!EMAIL.test(email) || email.length > 254) throw new BadRequestException('Enter a valid email address');
+        if (email.length > 254 || !EMAIL.test(email)) throw new BadRequestException('Enter a valid email address');
         return { email };
     }
 
