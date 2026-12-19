@@ -65,7 +65,7 @@ jobs:
       - name: Apply migrations to test DB (and fail on schema drift)
         run: |
           npx prisma migrate deploy
-          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
 
       - name: Type check
         run: npx tsc --noEmit

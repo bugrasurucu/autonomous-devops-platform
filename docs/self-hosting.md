@@ -4,7 +4,7 @@ Orbitron runs on one Docker host or on Kubernetes. Either way, releases and scan
 
 ## One host with Docker Compose
 
-`docker-compose.prod.yml` puts nginx in front of the web console and the API, keeps PostgreSQL and Redis off the host network, refuses to start without the required secrets, and hides `/api/metrics` from the public side.
+`docker-compose.prod.yml` puts nginx in front of the web console and the API, keeps PostgreSQL and Redis off the host network, refuses to start without the required secrets, and hides `/api/metrics` from the public side. A one-off `migrate` service applies the database migrations first; the API starts only after it exits successfully.
 
 ```bash
 cp .env.example .env    # set JWT_SECRET, ENCRYPTION_KEY, POSTGRES_PASSWORD and RUNNER_TOKEN
@@ -15,7 +15,7 @@ Put TLS in front of nginx, with a load balancer or certbot. Released apps listen
 
 ## Kubernetes with Helm
 
-The chart in [`charts/orbitron`](../charts/orbitron) installs the API and the web console, with an optional ingress and network policies. The API runs as one replica, because the pipeline and the watcher run in that process. Bring PostgreSQL and a Secret:
+The chart in [`charts/orbitron`](../charts/orbitron) installs the API and the web console, with an optional ingress and network policies. The API runs as one replica, because the pipeline and the watcher run in that process, and its pod applies the database migrations in an init container (the `migrate` image) before the API starts. Bring PostgreSQL and a Secret:
 
 ```bash
 kubectl create secret generic orbitron \
@@ -43,7 +43,7 @@ RUNNER_KUBERNETES=on KUBE_NETWORK=kind KUBE_IMAGES=kind:orbitron docker compose 
 
 ## Images and signatures
 
-Every push to `main` and every `v*` tag publishes `api`, `web`, `runner` and `scanner` to `ghcr.io/bugrasurucu/autonomous-devops-platform/`, each with an SBOM, build provenance and a keyless Sigstore signature. Verify one before you run it:
+Every push to `main` and every `v*` tag publishes `api`, `migrate`, `web`, `runner` and `scanner` to `ghcr.io/bugrasurucu/autonomous-devops-platform/`, each with an SBOM, build provenance and a keyless Sigstore signature. Verify one before you run it:
 
 ```bash
 cosign verify ghcr.io/bugrasurucu/autonomous-devops-platform/api:main \

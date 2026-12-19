@@ -36,14 +36,31 @@ services:
       - orbitron
 
   # ─── Application ────────────────────────────────────────────────
+  # Applies the database migrations and exits; the API starts only after it succeeds
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: migrate
+    container_name: orbitron-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://devops_user:${POSTGRES_PASSWORD:-devops_secret_2026}@postgres:5432/devops_platform?schema=public
+    restart: "no"
+    networks:
+      - orbitron
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: api
     container_name: orbitron-api
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     environment:

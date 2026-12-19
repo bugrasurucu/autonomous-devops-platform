@@ -1,4 +1,4 @@
-import type { Deployment } from '@prisma/client';
+import type { Deployment } from '../generated/prisma/client';
 import type { ContainerRuntime, ReleaseRequest, ReleaseResult, RunnerCapabilities, RunRequest } from '../runtime/container-runtime';
 import { setContainerRuntime } from '../runtime/container-runtime';
 import { generateBundle } from './bundle';

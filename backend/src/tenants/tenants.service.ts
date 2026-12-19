@@ -1,7 +1,7 @@
 import { PLANS } from '../common/plans';
 import { Injectable, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Plan } from '@prisma/client';
+import { Plan } from '../generated/prisma/client';
 
 const PLAN_TOKEN_BUDGETS = Object.fromEntries(Object.entries(PLANS).map(([k, v]) => [k, v.tokenBudget])) as Record<Plan, number>;
 

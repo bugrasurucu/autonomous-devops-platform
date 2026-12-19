@@ -1,4 +1,4 @@
-import type { AgentTaskType } from '@prisma/client';
+import type { AgentTaskType } from '../generated/prisma/client';
 
 export type AgentId = 'bootstrap-agent' | 'infra-agent' | 'pipeline-agent' | 'finops-agent' | 'sre-agent';
 

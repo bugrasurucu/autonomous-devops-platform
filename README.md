@@ -94,7 +94,7 @@ npm run test:e2e:release   # one full release from the browser, with a runner on
 | Workflow | What it does |
 |----------|--------------|
 | `ci.yml` | Backend: migrations and a schema-drift check, type check, lint and format, unit tests, runner tests, integration tests, build. Frontend: type check, lint, build. Helm: lint, render and validate against the Kubernetes schemas. Runner: builds the runner and job images and runs `runner/e2e.js` against real Docker. Browser: Playwright against the real API, with an accessibility scan. Release: deploys `examples/node-service` from the console twice, once as a container and once to a kind cluster from its generated manifests, scans it, builds it, releases it and checks that it answers |
-| `cd.yml` | Publishes the four images with SBOM, provenance and a keyless signature |
+| `cd.yml` | Publishes the five images with SBOM, provenance and a keyless signature |
 | `codeql.yml` | Code scanning for TypeScript and the workflows |
 
 ## Roadmap

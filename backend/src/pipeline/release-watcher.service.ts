@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { Deployment } from '@prisma/client';
+import type { Deployment } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { releaseUp, remediationsTotal } from './metrics';
 import { healthy, ReleaseService } from './release.service';

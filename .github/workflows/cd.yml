@@ -1,6 +1,6 @@
 name: CD
 
-# Publishes the four images to GHCR on every push to main and on version tags. Each image carries a BuildKit SBOM
+# Publishes the five images to GHCR on every push to main and on version tags. Each image carries a BuildKit SBOM
 # and provenance attestation and a keyless Sigstore signature:
 #   cosign verify ghcr.io/<owner>/<repo>/api:main \
 #     --certificate-identity-regexp 'https://github.com/<owner>/<repo>/' --certificate-oidc-issuer https://token.actions.githubusercontent.com
@@ -31,6 +31,11 @@ jobs:
         include:
           - image: api
             context: backend
+            target: api
+          # applies the database migrations before the API starts (compose: the migrate service, Helm: an init container)
+          - image: migrate
+            context: backend
+            target: migrate
           - image: web
             context: frontend
             build-contexts: docs=./docs
@@ -66,6 +71,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           build-contexts: ${{ matrix.build-contexts }}
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

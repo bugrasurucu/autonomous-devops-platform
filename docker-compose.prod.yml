@@ -30,9 +30,22 @@ services:
       resources:
         limits: { cpus: "1.0", memory: 512M }
 
+  # Applies the database migrations and exits; the API starts only after it succeeds
+  migrate:
+    build:
+      context: ./backend
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://orbitron:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/orbitron?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   backend:
     build:
       context: ./backend
+      target: api
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://orbitron:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/orbitron?schema=public
@@ -69,8 +82,8 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     restart: unless-stopped

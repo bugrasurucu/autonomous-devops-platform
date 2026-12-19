@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { Deployment } from '@prisma/client';
+import type { Deployment } from '../generated/prisma/client';
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';

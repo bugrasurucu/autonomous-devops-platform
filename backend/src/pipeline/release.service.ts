@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { Deployment } from '@prisma/client';
+import type { Deployment } from '../generated/prisma/client';
 import { containerNameFor, remediateContainer, RemediationResult } from '../incidents/remediation';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseAllDocuments } from 'yaml';

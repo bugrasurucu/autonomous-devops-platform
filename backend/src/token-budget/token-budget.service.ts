@@ -1,6 +1,6 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AgentTaskType } from '@prisma/client';
+import { AgentTaskType } from '../generated/prisma/client';
 import { priceOf } from '../llm/llm';
 import { monthStart } from '../common/plans';
 

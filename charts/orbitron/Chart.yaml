@@ -2,7 +2,7 @@ apiVersion: v2
 name: orbitron
 description: Orbitron's API and web console on Kubernetes. Bring your own PostgreSQL; releases and scans use a runner on a Docker host.
 type: application
-version: 4.0.0
+version: 4.1.0
 appVersion: "4.0.0"
 home: https://github.com/bugrasurucu/autonomous-devops-platform
 sources:

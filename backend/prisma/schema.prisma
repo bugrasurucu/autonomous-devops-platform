@@ -1,10 +1,15 @@
+// The client is generated into src/generated/prisma (not committed) and compiled with the API.
+// Module format and import style are set here, so the output does not depend on which tsconfig is nearby.
 generator client {
-  provider = "prisma-client-js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
 }
 
+// The address comes from DATABASE_URL: prisma.config.ts gives it to the CLI, src/prisma/prisma.service.ts to the API.
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ─── Enums ───────────────────────────────────────

@@ -5,7 +5,7 @@
 # prices, and marks builds and scans as NOT RUN.
 
 image:
-  # images published by .github/workflows/cd.yml: <registry>/api and <registry>/web
+  # images published by .github/workflows/cd.yml: <registry>/api, <registry>/migrate (the API pod's init container) and <registry>/web
   registry: ghcr.io/bugrasurucu/autonomous-devops-platform
   # a commit SHA or a release version pins the install; "main" follows the default branch
   tag: main

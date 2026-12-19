@@ -3,7 +3,7 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantsService } from '../tenants/tenants.service';
-import { Plan } from '@prisma/client';
+import { Plan } from '../generated/prisma/client';
 
 // Stripe price ids come from the environment; a plan without one cannot be bought
 const PRICE_IDS: Partial<Record<Plan, string | undefined>> = {

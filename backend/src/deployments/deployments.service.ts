@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { Prisma, type Deployment } from '@prisma/client';
+import { Prisma, type Deployment } from '../generated/prisma/client';
 import { randomBytes } from 'crypto';
 import { isAdminEmail, monthStart, PLANS } from '../common/plans';
 import { GithubService } from '../github/github.service';

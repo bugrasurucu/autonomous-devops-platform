@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, Headers, RawBodyRequest, Req, UseGuards, R
 import { BillingService } from './billing.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TenantsService } from '../tenants/tenants.service';
-import { Plan } from '@prisma/client';
+import { Plan } from '../generated/prisma/client';
 
 @Controller('billing')
 export class BillingController {

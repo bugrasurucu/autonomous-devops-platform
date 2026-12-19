@@ -46,7 +46,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | Node.js | 20 (end of life April 2026) | 24 LTS | Dockerfiles, CI, `engines` |
 | React | 18 | 19 | Next.js 16 supports both; 19 is the target |
 | Next.js | 16.2 | 16.5 | `next lint` no longer exists; ESLint runs directly |
-| Prisma | 5 | 6 | Prisma 7 needs driver adapters and a new generator; deferred |
+| Prisma | 5 | 7 | The client is generated into the source tree and talks to PostgreSQL through node-postgres. The CLI moved to its own `migrate` image: the API image went from about 550 MB to 355 MB uncompressed |
 | NestJS, TypeScript | 11, 5.x | unchanged | NestJS 12 and TypeScript 7 are major migrations; deferred |
 | Unused packages | `crypto-js`, `uuid`, `@types/amqplib`, `@kubernetes/client-node`, `concurrently` | removed | Node `crypto` covers both |
 | Generated workflow | `actions/*@v4`, `@master` refs | actions pinned to commits, OIDC, least-privilege `permissions`, SBOM, Trivy | |
@@ -59,7 +59,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | Upgrade | Why not now |
 |---------|-------------|
 | NestJS 12 | It ships as ES modules only. Moving the API, Jest and the Prisma client to ESM is a migration of its own with no user-facing gain yet |
-| Prisma 7 | Needs driver adapters and the new generator; the query engine change deserves its own measured change |
+| Prisma 8 | Still a release candidate. The CLI, the client and the pg adapter move together once it is released |
 | TypeScript 7 | The native compiler is new; wait until NestJS and ts-jest support it |
 | Tailwind 4 | The console uses few utilities on top of its own CSS; the move would be churn |
 | ESLint 10 | Moves together with typescript-eslint and eslint-config-next, once all three support it |

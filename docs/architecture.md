@@ -19,6 +19,7 @@ flowchart TB
 |-----------|----------------|----------|
 | Web console | Shows runs, incidents, costs and settings; sends user actions | Hold secrets. It only has the user's session token |
 | API | Auth, tenancy, the pipeline, agents, incidents, billing, notifications | Touch Docker. It has no socket and no Docker CLI |
+| Migrate step | Applies the database migrations, then exits; the API starts only after it succeeds | Stay running. The API image has no Prisma CLI |
 | Runner | Builds and runs released apps, runs scan and provisioning jobs, fills the provider mirror | Accept images, mounts or flags from callers |
 | Job containers | One tool run each, then removed | Keep state, see environment variables, or reach the network (except providers from the mirror) |
 | PostgreSQL | All state | |
@@ -123,7 +124,7 @@ Every action and its result is written to the incident's remediation log, includ
 | `notification_channels` | Encrypted channel settings and the events each channel wants |
 | `activities`, `audit_logs` | The activity feed and the audit trail |
 
-Migrations live in `backend/prisma/migrations` and are applied with `prisma migrate deploy`. CI fails when the schema and the migrations disagree.
+Migrations live in `backend/prisma/migrations`. The `migrate` image applies them with `prisma migrate deploy` before the API starts: as a one-off service in Docker Compose, as an init container in the Helm chart. The API image carries only the generated client, which talks to PostgreSQL through node-postgres. CI fails when the schema and the migrations disagree.
 
 ## Deliberate limits
 

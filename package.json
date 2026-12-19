@@ -12,8 +12,8 @@
     "test": "npm --prefix backend test && npm --prefix frontend test && node --test runner/server.test.js",
     "test:e2e": "npm --prefix e2e test",
     "test:e2e:release": "npm --prefix e2e run test:release",
-    "db:migrate": "npm --prefix backend exec prisma migrate deploy",
-    "db:generate": "npm --prefix backend exec prisma generate",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:generate": "npm --prefix backend run db:generate",
     "docker:up": "docker compose up -d --build",
     "docker:down": "docker compose down"
   },

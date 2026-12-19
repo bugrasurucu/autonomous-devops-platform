@@ -6,7 +6,7 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 
 | Path | What it is |
 |------|------------|
-| `backend/` | NestJS API: pipeline, agents, incidents, billing. Prisma schema and migrations in `backend/prisma` |
+| `backend/` | NestJS API: pipeline, agents, incidents, billing. Prisma schema and migrations in `backend/prisma`; `npm install` generates the client into `backend/src/generated`, which is not committed |
 | `frontend/` | Next.js web console and landing page |
 | `runner/` | The service that talks to Docker. No dependencies; tests use `node --test` |
 | `scanner/` | The job image with OpenTofu, Checkov and Hadolint |
@@ -43,7 +43,7 @@ Integration tests need a throw-away PostgreSQL. They wipe every table, so they r
 docker run -d --name orbitron-pg-test -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
   -e POSTGRES_DB=orbitron_test -p 127.0.0.1:55432:5432 postgres:16-alpine
 export DATABASE_URL=postgresql://test:test@127.0.0.1:55432/orbitron_test
-npm --prefix backend exec prisma migrate deploy
+npm --prefix backend run db:migrate
 npm --prefix backend run test:integration
 ```
 
@@ -96,7 +96,8 @@ The web image needs the folder as a named build context: `docker build --build-c
 Edit `backend/prisma/schema.prisma`, then create a migration against a local database:
 
 ```bash
-npm --prefix backend exec prisma migrate dev -- --name short_description
+npm --prefix backend run db:migrate:dev -- --name short_description
+npm run db:generate      # Prisma 7's migrate dev no longer regenerates the client
 ```
 
 Commit the generated folder under `backend/prisma/migrations`. CI fails if the schema and the migrations disagree.

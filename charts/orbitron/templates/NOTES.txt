@@ -1,7 +1,7 @@
 Orbitron {{ .Chart.AppVersion }} is installed as {{ include "orbitron.fullname" . }} in {{ .Release.Namespace }}.
 
-The API reads DATABASE_URL, JWT_SECRET and ENCRYPTION_KEY from the Secret "{{ .Values.existingSecret }}" and applies
-database migrations before it starts.
+The API reads DATABASE_URL, JWT_SECRET and ENCRYPTION_KEY from the Secret "{{ .Values.existingSecret }}". Its init
+container, the migrate image, applies the database migrations before the API starts.
 {{- if .Values.ingress.enabled }}
 
 Open https://{{ .Values.ingress.host }}

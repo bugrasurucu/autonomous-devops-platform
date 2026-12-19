@@ -41,7 +41,8 @@ logs/
 /tmp/
 *.tmp
 
-# Prisma (generated client is in node_modules, but migrations are tracked)
+# Prisma: the client is generated into backend/src/generated at build time; migrations are tracked
+backend/src/generated/
 
 # Database
 *.db

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { Incident } from '@prisma/client';
+import type { Incident } from '../generated/prisma/client';
 import { ReleaseWatcherService } from '../pipeline/release-watcher.service';
 import { PrismaService } from '../prisma/prisma.service';
 
