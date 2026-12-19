@@ -246,6 +246,10 @@ a { color: inherit; }
     .topbar { padding: 0 14px; }
     .main { padding: 20px 14px 56px; }
 }
+/* hidden from sight on phones, still read by screen readers */
+@media (max-width: 520px) {
+    .hide-sm { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 /* ── Page furniture ───────────────────────────────────────────────── */
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }

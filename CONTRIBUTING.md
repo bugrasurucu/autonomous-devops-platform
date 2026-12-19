@@ -55,7 +55,7 @@ docker build -t orbitron-runner:e2e runner
 node runner/e2e.js    # see the header of the file for the environment it expects
 ```
 
-Browser tests (Playwright) need an empty PostgreSQL on port 55433 and both apps built; they start the API and the console themselves. Interface changes should keep them passing, including the accessibility scan:
+Browser tests (Playwright) need an empty PostgreSQL on port 55433 and both apps built; they start the API and the console themselves. Interface changes should keep them passing, including the accessibility scan and the check that every page fits a 375-pixel phone screen without scrolling sideways:
 
 ```bash
 docker run -d --name orbitron-e2e-pg -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
