@@ -7,7 +7,7 @@ Each deployment runs these stages in order. Each stage belongs to one agent. The
 | Analyze | Analyst | Reads the repository, or one folder of it for a service in a monorepo, through the GitHub, GitLab or Bitbucket API: runtime, framework, port, package manager, databases, existing Dockerfile | The repository cannot be read. No stack is invented |
 | Generate | Infrastructure | Writes the bundle once and stores it with the deployment: Dockerfile (only if the repository has none), `.dockerignore`, OpenTofu or manifests, a GitHub Actions workflow | |
 | Validate and scan | Delivery | `tofu validate`, Checkov and Hadolint as throw-away container jobs on the runner | IaC is invalid or Hadolint reports an error. Checkov findings are listed for the approver |
-| Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled) | The monthly estimate is above the budget |
+| Cost and budget | Cost | Prices the generated architecture (live AWS and Azure prices when enabled, and Google Cloud prices with an API key) | The monthly estimate is above the budget |
 | Approval | a person | Production waits here. Staging and development go straight through | Someone rejects it |
 | Provision | Infrastructure | `tofu apply` against LocalStack when enabled, otherwise `NOT RUN` | Apply fails |
 | Build, run and probe | Reliability | The runner downloads the repository at the analyzed commit, builds the image, runs it with limits and probes it over HTTP. The Kubernetes target is applied to the runner's cluster from its generated manifests when the runner has one ([Kubernetes releases](configuration.md#kubernetes-releases)) | The build fails, the cluster refuses the manifests, the pods do not become ready, or the app does not answer |

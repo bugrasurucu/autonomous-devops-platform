@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { metricsAuth } from './common/metrics-auth';
 import { startAwsPricing } from './pricing/aws-pricing';
 import { startAzurePricing } from './pricing/azure-pricing';
+import { startGcpPricing } from './pricing/gcp-pricing';
 
 async function bootstrap() {
     const logger = new Logger('Bootstrap');
@@ -51,6 +52,7 @@ async function bootstrap() {
     // no-ops unless LIVE_PRICING lists the provider; they refresh in the background and never block start-up
     startAwsPricing();
     startAzurePricing();
+    startGcpPricing();
     logger.log(`API listening on http://localhost:${port}/api`);
 }
 

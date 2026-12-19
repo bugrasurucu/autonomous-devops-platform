@@ -17,7 +17,7 @@ Every result says whether it ran. `REAL` is a tool's own output. `NOT RUN` means
 | Analyze | Reads the repository through the GitHub, GitLab or Bitbucket API. No stack is invented when it cannot |
 | Generate | Writes and stores the bundle: Dockerfile, OpenTofu or Kubernetes manifests, a GitHub Actions workflow |
 | Validate and scan | `tofu validate`, Checkov and Hadolint in throw-away containers with no network |
-| Cost and budget | Prices the architecture, live from the AWS and Azure price lists when enabled |
+| Cost and budget | Prices the architecture, live from the AWS and Azure price lists, and from Google's catalog with an API key, when enabled |
 | Approval | Production waits for a person |
 | Provision | `tofu apply` against LocalStack when enabled |
 | Build, run and probe | Builds the image at the analyzed commit, runs it with limits (or applies the Kubernetes manifests to a cluster) and probes it, then keeps it answering |
@@ -100,7 +100,7 @@ npm run test:e2e:release   # one full release from the browser, with a runner on
 ## Roadmap
 
 1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
-2. **Google Cloud prices** from the Cloud Billing Catalog (it needs an API key created in your own project).
+2. **Google Cloud prices checked against the live catalog.** They are read from the Cloud Billing Catalog when `GCP_PRICING_API_KEY` is set, but the SKU matching has only been tested against sample responses, because the catalog answers only with a key from your own project.
 
 The reasoning behind the current design, and what was removed, is in the [design notes](docs/design-notes.md).
 

@@ -64,6 +64,7 @@ To bring your own alerts in, copy the webhook address from the Incidents page in
 | Want | Do |
 |------|----|
 | Live AWS and Azure prices | `LIVE_PRICING=aws,azure` in `.env` |
+| Live Google Cloud prices | `gcp` in `LIVE_PRICING` and an API key in `GCP_PRICING_API_KEY`, as in [What is real](what-is-real.md#prices) |
 | Real `tofu plan` and `apply` without a cloud account | `RUNNER_PROVISION=localstack PROVISION_MODE=localstack`, then `docker compose --profile live --profile localstack up -d --build` |
 | Releases to a local Kubernetes cluster | A kind cluster and `RUNNER_KUBERNETES=on`, as in [Self-hosting](self-hosting.md#kubernetes-releases) |
 | Slack, email, PagerDuty or webhook alerts | Settings, Notifications |

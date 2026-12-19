@@ -1,5 +1,6 @@
 import { getLiveAwsRates } from '../pricing/aws-pricing';
 import { getLiveAzureRates } from '../pricing/azure-pricing';
+import { GCP_LIST_PRICES, getLiveGcpRates } from '../pricing/gcp-pricing';
 import type { Provider } from './bundle/common';
 
 /**
@@ -44,14 +45,7 @@ export const LIST_PRICES = {
         rdsHour: { 'db.t4g.micro': 0.016, 'db.t4g.small': 0.032 } as Record<string, number>,
         rdsGp3GbMonth: 0.115,
     },
-    gcp: {
-        runVcpuSecond: 0.000018,
-        runGibSecond: 0.000002,
-        sqlVcpuHour: 0.0413,
-        sqlGbHour: 0.007,
-        sqlMicroHour: 0.0105,
-        sqlSsdGbMonth: 0.17,
-    },
+    gcp: GCP_LIST_PRICES,
     azure: {
         appsVcpuIdleSecond: 0.000003,
         appsGibIdleSecond: 0.000003,
@@ -160,26 +154,34 @@ function awsLines(environment: string, hasPostgres: boolean): { lines: CostLine[
 function gcpLines(environment: string, hasPostgres: boolean): { lines: CostLine[]; excluded: string[] } {
     const s = sizing('gcp', environment) as { minInstances: number; vcpu: number; memoryGib: number; db: string; regional: boolean; dbGb: number };
     const p = LIST_PRICES.gcp;
+    const live = getLiveGcpRates();
+    const run = live?.run ?? null;
+    const sql = live?.sql ?? null;
+    const cpu = run?.vcpuSecond ?? p.runVcpuSecond;
+    const mem = run?.gibSecond ?? p.runGibSecond;
     const lines: CostLine[] = [
         {
             service: 'Cloud Run',
             sku: s.minInstances
                 ? `${s.minInstances} always-on instance (${s.vcpu} vCPU / ${s.memoryGib} GiB)`
                 : `scale to zero (${s.vcpu} vCPU / ${s.memoryGib} GiB per instance)`,
-            monthlyUsd: r2(s.minInstances * SECONDS * (s.vcpu * p.runVcpuSecond + s.memoryGib * p.runGibSecond)),
-            source: 'estimate',
-            notes: s.minInstances ? `$${p.runVcpuSecond}/vCPU-s + $${p.runGibSecond}/GiB-s for the minimum instance` : 'billed only while serving requests',
+            monthlyUsd: r2(s.minInstances * SECONDS * (s.vcpu * cpu + s.memoryGib * mem)),
+            source: run ? 'live' : 'estimate',
+            notes: s.minInstances
+                ? `instance-based billing, $${cpu}/vCPU-s + $${mem}/GiB-s for the minimum instance; the monthly free tier is not counted`
+                : 'billed only while instances run',
         },
     ];
     if (hasPostgres) {
-        const hourly = s.db === 'db-f1-micro' ? p.sqlMicroHour : p.sqlVcpuHour + 3.75 * p.sqlGbHour;
+        const hourly = s.db === 'db-f1-micro' ? (sql?.microHour ?? p.sqlMicroHour) : (sql?.vcpuHour ?? p.sqlVcpuHour) + 3.75 * (sql?.gbHour ?? p.sqlGbHour);
+        const ssd = sql?.ssdGbMonth ?? p.sqlSsdGbMonth;
         const factor = s.regional ? 2 : 1;
         lines.push({
             service: 'Cloud SQL for PostgreSQL 17',
             sku: `${s.db}${s.regional ? ', high availability' : ''}, ${s.dbGb} GB SSD`,
-            monthlyUsd: r2(factor * (HOURS * hourly + s.dbGb * p.sqlSsdGbMonth)),
-            source: 'estimate',
-            notes: `$${r2(hourly * 1000) / 1000}/h + $${p.sqlSsdGbMonth}/GB-month${s.regional ? ', doubled for the standby' : ''}`,
+            monthlyUsd: r2(factor * (HOURS * hourly + s.dbGb * ssd)),
+            source: sql ? 'live' : 'estimate',
+            notes: `$${r2(hourly * 1000) / 1000}/h + $${ssd}/GB-month${s.regional ? ', doubled for the standby' : ''}`,
         });
     }
     return {

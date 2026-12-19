@@ -1,6 +1,7 @@
 import type { RepoAnalysis } from '../repo-analyzer';
 import { generateBundle, infraFilesForJobs, resolveTarget, toSlug } from './index';
 import { ACTIONS } from './workflow';
+import { sizing } from '../cost';
 
 const base: RepoAnalysis = {
     host: 'github',
@@ -98,6 +99,15 @@ describe('generateBundle', () => {
         const b = generateBundle(base, { ...target, provider, region: provider === 'gcp' ? 'europe-west1' : 'westeurope' });
         expect(file(b, 'infra/versions.tf')).toContain(provider === 'gcp' ? 'hashicorp/google' : 'hashicorp/azurerm');
         expect(b.infraDir).toBe('infra');
+    });
+
+    it.each(['staging', 'production'])('sizes Cloud Run in %s as the cost estimate prices it', (environment) => {
+        const s = sizing('gcp', environment) as { minInstances: number; vcpu: number; memoryGib: number };
+        const main = file(generateBundle(base, { ...target, environment, provider: 'gcp', region: 'europe-west1' }), 'infra/main.tf');
+        expect(main).toContain(`min_instance_count = ${s.minInstances}`);
+        expect(main).toContain(`cpu    = "${s.vcpu}"`);
+        expect(main).toContain(`memory = "${s.memoryGib === 1 ? '1Gi' : '512Mi'}"`);
+        expect(main).toContain('cpu_idle = false');
     });
 
     it('writes restricted Kubernetes manifests for the Kubernetes target', () => {

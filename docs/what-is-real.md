@@ -12,7 +12,8 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | Release watcher and incidents | Real | Plus an Alertmanager webhook and optional Prometheus rules |
 | `tofu plan` and `apply` | Real against LocalStack | Opt in on the API and on the runner. `apply` and `destroy` need approval on both |
 | AWS and Azure prices | Real when `LIVE_PRICING` is set | Public price lists, no account. Cached for 24 hours |
-| Google Cloud and Kubernetes prices | Estimate | A fixed price model, labelled as such |
+| Google Cloud prices | Estimate, or live with an API key | With `GCP_PRICING_API_KEY`, read from the Cloud Billing Catalog. The matching is tested on sample responses only, not yet on Google's API |
+| Kubernetes prices | Estimate | A fixed price model, labelled as such |
 | Agent reviews and tool runs | Real with a model key | Gemini, Claude, OpenAI or a local Ollama model. Token use comes from the provider's response |
 | Notifications | Real | Slack, webhook, email and PagerDuty (with matching resolve) |
 | Plans and billing | Real with Stripe | Without Stripe, plan changes are local and allowed outside production |
@@ -20,15 +21,20 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 
 ## Prices
 
-AWS and Azure lines come from each cloud's public price list when `LIVE_PRICING` names them (`aws`, `azure` or `aws,azure`). No account or key is needed, and prices are cached for 24 hours.
+Lines come from each cloud's price list when `LIVE_PRICING` names it (any of `aws`, `azure` and `gcp`). AWS and Azure need no account or key. Prices are cached for 24 hours.
 
 | Cloud | Priced live | Region setting |
 |-------|-------------|----------------|
 | AWS | Fargate on ARM, RDS PostgreSQL with gp3 storage, Application Load Balancer | `PRICING_REGION` |
 | Azure | Container Apps, PostgreSQL flexible server B1ms, Container Registry Basic | `AZURE_PRICING_REGION` |
-| Google Cloud, Kubernetes | Nothing. A fixed model, labelled `ESTIMATE` | |
+| Google Cloud | Cloud Run instance-based CPU and memory; Cloud SQL Enterprise vCPU, memory, db-f1-micro and SSD storage. Only with `GCP_PRICING_API_KEY` | `GCP_PRICING_REGION` |
+| Kubernetes | Nothing. A fixed model, labelled `ESTIMATE` | |
 
-NAT, data transfer and public IPv4 are not included, so a real bill is higher. Google Cloud prices could come from the Cloud Billing Catalog, but that needs an API key created in your own project.
+NAT, data transfer and public IPv4 are not included, so a real bill is higher.
+
+Google's Cloud Billing Catalog is public, but it answers only requests with an API key. Create one in any project of yours: enable the Cloud Billing API, create an API key under APIs and Services, Credentials, and restrict it to that API. It needs no IAM role and no access to a billing account. Set it as `GCP_PRICING_API_KEY` and add `gcp` to `LIVE_PRICING`.
+
+A Google Cloud price is used only when exactly one on-demand price matches it, in the expected unit, within a factor of four of the list price. Anything else keeps the line an estimate, and the API logs which price was not used and why. This matching has been tested against sample catalog responses, not yet against Google's API itself.
 
 ## Planned
 

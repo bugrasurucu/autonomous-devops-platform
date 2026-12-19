@@ -175,6 +175,10 @@ export default function CostsPage() {
                                                 <>
                                                     live, {x.region}, fetched {ago(x.fetchedAt)}
                                                 </>
+                                            ) : x.enabled && x.keySet === false ? (
+                                                <>
+                                                    live pricing on, but <span className="mono">GCP_PRICING_API_KEY</span> is not set
+                                                </>
                                             ) : x.enabled ? (
                                                 'live pricing on, waiting for the first fetch'
                                             ) : (
@@ -186,7 +190,8 @@ export default function CostsPage() {
                             })}
                         </dl>
                         <p className="hint" style={{ marginTop: 10 }}>
-                            Turn live prices on with <span className="mono">LIVE_PRICING=aws,azure</span>. Both price lists are public and need no account.
+                            Turn live prices on with <span className="mono">LIVE_PRICING=aws,azure,gcp</span>. The AWS and Azure price lists are public; Google&apos;s
+                            catalog also needs an API key in <span className="mono">GCP_PRICING_API_KEY</span>.
                         </p>
                     </Panel>
                 </div>

@@ -321,7 +321,8 @@ export interface FinopsOverview {
         excluded: string[];
         pricedAt: string;
     }>;
-    pricing: Record<'aws' | 'azure' | 'gcp', { enabled: boolean; live: boolean; region: string | null; fetchedAt: string | null }>;
+    /** keySet: Google Cloud only, whose catalog needs GCP_PRICING_API_KEY */
+    pricing: Record<'aws' | 'azure' | 'gcp', { enabled: boolean; live: boolean; region: string | null; fetchedAt: string | null; keySet?: boolean }>;
     agents: { tokens: number; costUsd: number; budgetTokens: number };
 }
 

@@ -73,4 +73,4 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 ## Not in scope yet
 
 - Apply to real cloud accounts (needs scoped OIDC credentials injected into runner jobs)
-- GCP live prices (the Cloud Billing Catalog needs an API key created by the operator)
+- Google Cloud live prices checked against the real catalog (the matching is tested on sample responses; the catalog needs an API key created by the operator)

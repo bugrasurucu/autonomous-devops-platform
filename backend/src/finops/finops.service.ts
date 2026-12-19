@@ -4,6 +4,7 @@ import type { CostReport } from '../pipeline/cost';
 import { compareProviders } from '../pipeline/cost';
 import { getLiveAwsRates } from '../pricing/aws-pricing';
 import { getLiveAzureRates } from '../pricing/azure-pricing';
+import { gcpPricingStatus } from '../pricing/gcp-pricing';
 import { liveEnabled } from '../pricing/live-pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantsService } from '../tenants/tenants.service';
@@ -75,7 +76,7 @@ export class FinopsService {
             pricing: {
                 aws: { enabled: liveEnabled('aws'), live: Boolean(aws), region: aws?.region ?? null, fetchedAt: aws?.fetchedAt ?? null },
                 azure: { enabled: liveEnabled('azure'), live: Boolean(azure), region: azure?.region ?? null, fetchedAt: azure?.fetchedAt ?? null },
-                gcp: { enabled: false, live: false, region: null, fetchedAt: null },
+                gcp: gcpPricingStatus(),
             },
             agents: {
                 tokens: (tokens._sum.inputTokens ?? 0) + (tokens._sum.outputTokens ?? 0),
