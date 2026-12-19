@@ -34,7 +34,7 @@ From a deployment you can restart it, roll back to one of its last ten images, r
 | Cost | `cost.estimate`, `cost.compare`, `bundle.show` |
 | Reliability | `release.status`, `release.logs`, `release.restart`, `incidents.list` |
 
-Each agent can be given a model, extra instructions, or be switched off on the Agents page. The providers are Gemini, Claude, OpenAI and a local Ollama model; the operator sets keys in the environment, and each user can add their own in Settings, where they are stored encrypted.
+Each agent can be given a model, extra instructions, or be switched off on the Agents page. Without a choice it uses `LLM_MODEL`, or else the default of the first provider with a key: Gemini 3.5 Flash-Lite, Claude Haiku 5.5, GPT-5.6 Luna or the Ollama model. The providers are Gemini, Claude, OpenAI and a local Ollama model; the operator sets keys in the environment, and each user can add their own in Settings, where they are stored encrypted.
 
 A review is short, asks the model for little reasoning and gives up after 45 seconds, so a slow provider never holds a deployment. An overloaded provider is tried again within that time, and a model that does not answer hands the review to its provider's quickest model; the review then says so. Agent runs from the Agents page call real tools in a loop of at most eight steps, and every step is shown live.
 

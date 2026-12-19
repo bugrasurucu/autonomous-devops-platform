@@ -73,8 +73,8 @@ export interface ModelInfo {
 
 /** Suggested models. Any other id of a known provider also works (Ollama: `ollama:<name>`). */
 export const MODEL_CATALOG: ModelInfo[] = [
-    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'gemini', note: 'Fast, has a free tier' },
-    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', provider: 'gemini', note: 'Cheapest Gemini' },
+    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', provider: 'gemini', note: 'Quickest and cheapest Gemini, has a free tier' },
+    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', provider: 'gemini', note: 'Thinks more; often slow when busy' },
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic', note: 'Strong at code and infrastructure review' },
     { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', provider: 'anthropic', note: 'Fast and inexpensive' },
     { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', provider: 'anthropic', note: 'Most capable Claude' },
@@ -98,9 +98,12 @@ export function fastModelOf(model: string): string | null {
     return fast && fast !== model ? fast : null;
 }
 
-/** Default per provider, used when an agent has no model of its own. */
+/**
+ * Default per provider, used when an agent has no model of its own. For Gemini the quickest model: Flash answered
+ * reviews in five to seven seconds when it answered, and was often overloaded; Flash-Lite took one to two.
+ */
 const DEFAULTS: Record<LlmProvider, string> = {
-    gemini: 'gemini-3.5-flash',
+    gemini: 'gemini-3.5-flash-lite',
     anthropic: 'claude-haiku-5-5',
     openai: 'gpt-5.6-luna',
     ollama: 'ollama:qwen3',

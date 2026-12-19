@@ -68,7 +68,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 
 ### Observed with Gemini
 
-Pipeline reviews were run against the Gemini API with the review settings. Gemini 3.5 Flash at thinking level `low` answered in five to seven seconds when it answered, with more thinking tokens than answer tokens, which is why both are counted. In the same hour it also answered `503 high demand`, ran past the deadline, or answered `429` once the free daily quota was spent. Gemini 3.5 Flash-Lite answered each time in one to two seconds. That is what the retries and the fallback are for: with both, every stage review came back, and the console says when Flash-Lite wrote it.
+Pipeline reviews were run against the Gemini API with the review settings. Gemini 3.5 Flash at thinking level `low` answered in five to seven seconds when it answered, with more thinking tokens than answer tokens, which is why both are counted. In the same hour it also answered `503 high demand`, ran past the deadline, or answered `429` once the free daily quota was spent. Gemini 3.5 Flash-Lite answered each time in one to two seconds. That is what the retries and the fallback are for: with both, every stage review came back, and the console says when Flash-Lite wrote it. Flash-Lite is the Gemini default for the same reason; Flash can still be chosen for an agent on the Agents page.
 
 ## Not in scope yet
 

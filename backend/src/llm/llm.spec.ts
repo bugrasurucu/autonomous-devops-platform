@@ -18,7 +18,7 @@ describe('providerOf / pickModel', () => {
 
     it("prefers the agent's model, then LLM_MODEL, then the first provider with a key", () => {
         expect(pickModel('claude-sonnet-5-5', { anthropic: 'k' })).toBe('claude-sonnet-5-5');
-        expect(pickModel('claude-sonnet-5-5', { gemini: 'k' })).toBe('gemini-3.5-flash');
+        expect(pickModel('claude-sonnet-5-5', { gemini: 'k' })).toBe('gemini-3.5-flash-lite');
         expect(pickModel(null, { openai: 'k' }, 'gpt-5.6-terra')).toBe('gpt-5.6-terra');
         expect(pickModel(null, { ollamaUrl: 'http://localhost:11434' })).toBe('ollama:qwen3');
         expect(pickModel('gpt-5.6-luna', {})).toBeNull();
