@@ -12,6 +12,7 @@ import { IncidentsModule } from './incidents/incidents.module';
 import { GatewayModule } from './gateway/events.module';
 import { GithubModule } from './github/github.module';
 import { StatsController } from './stats.controller';
+import { MetricsController } from './common/metrics.controller';
 import { StatsService } from './stats.service';
 import { TenantsModule } from './tenants/tenants.module';
 import { TokenBudgetModule } from './token-budget/token-budget.module';
@@ -20,7 +21,6 @@ import { BillingModule } from './billing/billing.module';
 import { HealthModule } from './health/health.module';
 import { NotificationsModule } from './notifications/notifications.module';
 
-import { PrometheusModule } from '@willsoto/nestjs-prometheus';
 import { validateRuntimeEnv } from './common/env.validation';
 
 import { APP_INTERCEPTOR, APP_GUARD } from '@nestjs/core';
@@ -31,7 +31,6 @@ import { RateLimitGuard } from './common/rate-limit.guard';
     imports: [
         ConfigModule.forRoot({ isGlobal: true, validate: validateRuntimeEnv }),
         EventEmitterModule.forRoot(),
-        PrometheusModule.register(),
         PrismaModule,
         LlmModule,
         AuthModule,
@@ -49,7 +48,7 @@ import { RateLimitGuard } from './common/rate-limit.guard';
         HealthModule,
         NotificationsModule,
     ],
-    controllers: [StatsController],
+    controllers: [StatsController, MetricsController],
     providers: [
         StatsService,
         {

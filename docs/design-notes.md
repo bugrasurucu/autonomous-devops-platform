@@ -38,6 +38,8 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 - Python `orchestrator/`, `.agent/`, `templates/`, `policies/`, `infrastructure/lambda`, `test_endpoints.sh`: unused
 - FinOps "optimizations", scaling actions, traces, synthetic metrics, the benchmark suite, simulated incidents, container chat, natural-language mutation
 - `SystemMetrics` and `ScalingEvent` tables, and the duplicate pricing tiers in `cost-monitor`
+- `@willsoto/nestjs-prometheus`: its release for Nest 12 moves to another metrics client. A short controller serves the `prom-client` registry at `/api/metrics` instead, so metric names, dashboards and the incident rules stay the same
+- `ts-node`, `tsconfig-paths` and a `test:e2e` script for a Jest configuration that no longer existed
 
 ## Technology
 
@@ -47,7 +49,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | React | 18 | 19 | Next.js 16 supports both; 19 is the target |
 | Next.js | 16.2 | 16.5 | `next lint` no longer exists; ESLint runs directly |
 | Prisma | 5 | 7 | The client is generated into the source tree and talks to PostgreSQL through node-postgres. The CLI moved to its own `migrate` image: the API image went from about 550 MB to 355 MB uncompressed |
-| NestJS, TypeScript | 11, 5.x | unchanged | NestJS 12 and TypeScript 7 are major migrations; deferred |
+| NestJS, TypeScript | 11, 5.x | 12, 6.0 | Nest 12 ships as ES modules. The API stays CommonJS and loads them with Node's `require(esm)`; Jest does the same with `--experimental-vm-modules`, which is why the tests need Node 24.9 or later |
 | Unused packages | `crypto-js`, `uuid`, `@types/amqplib`, `@kubernetes/client-node`, `concurrently` | removed | Node `crypto` covers both |
 | Generated workflow | `actions/*@v4`, `@master` refs | actions pinned to commits, OIDC, least-privilege `permissions`, SBOM, Trivy | |
 | Model calls | one temperature for every provider | settings per model family | Current Claude and OpenAI models reject a sampling temperature; Gemini 3 takes a thinking level and bills its thinking as output. Overload is retried within the deadline, and a review falls back to the provider's quickest model |
@@ -58,12 +60,10 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 
 | Upgrade | Why not now |
 |---------|-------------|
-| NestJS 12 | It ships as ES modules only. Moving the API, Jest and the Prisma client to ESM is a migration of its own with no user-facing gain yet |
 | Prisma 8 | Still a release candidate. The CLI, the client and the pg adapter move together once it is released |
-| TypeScript 7 | The native compiler is new; wait until NestJS and ts-jest support it |
+| TypeScript 7 | typescript-eslint, ts-jest and eslint-config-next accept TypeScript up to 6.0 |
 | Tailwind 4 | The console uses few utilities on top of its own CSS; the move would be churn |
 | ESLint 10 | Moves together with typescript-eslint and eslint-config-next, once all three support it |
-| `@willsoto/nestjs-prometheus` 7 | It moves from `prom-client` to `@prometheus-io/client`, while the API's own metrics are written against `prom-client` |
 | `@types/node` above 24 | Type definitions follow the Node.js line the images run, which is 24 LTS |
 
 ### Observed with Gemini

@@ -26,7 +26,7 @@ Each stage, the agents behind them and what the bundle contains: [The pipeline](
 
 ## Quick start
 
-You need Docker. Node.js 24 is needed only for development outside containers.
+You need Docker. Node.js 24 (24.9 or later) is needed only for development outside containers.
 
 ```bash
 cp .env.example .env

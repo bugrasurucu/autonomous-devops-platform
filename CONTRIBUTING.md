@@ -16,7 +16,7 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 
 ## Set up
 
-You need Node.js 24 and Docker.
+You need Node.js 24.9 or later and Docker.
 
 ```bash
 npm install && npm install --prefix backend && npm install --prefix frontend

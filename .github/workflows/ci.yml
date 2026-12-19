@@ -76,7 +76,7 @@ jobs:
           npx prettier --check "src/**/*.ts" "test/**/*.ts"
 
       - name: Unit tests (all suites)
-        run: npx jest --ci --runInBand --forceExit
+        run: npm test -- --ci --runInBand --forceExit
 
       - name: Runner tests (docker allow-list, auth)
         working-directory: runner

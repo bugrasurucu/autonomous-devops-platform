@@ -5,7 +5,7 @@ This gets Orbitron running on your machine and takes one repository from analysi
 ## Requirements
 
 - Docker with Compose
-- Node.js 24 and npm, only to work on the code outside containers
+- Node.js 24.9 or later and npm, only to work on the code outside containers
 - Git
 
 ## 1. Configure

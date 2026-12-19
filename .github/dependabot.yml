@@ -10,15 +10,14 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # deferred on purpose, see docs/design-notes.md: NestJS 12 is ESM-only; the Prisma CLI, client and adapter
-      # move to a new major together, by hand
+      # these move to a new major together, by hand: the @nestjs/* packages, and the Prisma CLI, client and adapter
       - dependency-name: "@nestjs/*"
         update-types: ["version-update:semver-major"]
       - dependency-name: prisma
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/*"
         update-types: ["version-update:semver-major"]
-      # deferred on purpose, see docs/design-notes.md: the native TypeScript 7 compiler, and Tailwind 4's new engine
+      # deferred on purpose, see docs/design-notes.md: TypeScript 7 (the lint and test tools accept up to 6.0), and Tailwind 4
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
       - dependency-name: tailwindcss
@@ -30,9 +29,6 @@ updates:
       - dependency-name: eslint
         update-types: ["version-update:semver-major"]
       - dependency-name: "@eslint/js"
-        update-types: ["version-update:semver-major"]
-      # 7.x moves from prom-client to @prometheus-io/client, which the API's own metrics do not use yet
-      - dependency-name: "@willsoto/nestjs-prometheus"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
