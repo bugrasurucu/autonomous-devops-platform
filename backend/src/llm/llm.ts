@@ -19,6 +19,11 @@ export interface LlmRequest {
     effort?: 'low' | 'medium' | 'high';
     /** Per-call deadline. Reviews use a short one so a slow provider cannot stall a pipeline stage. */
     timeoutMs?: number;
+    /**
+     * Asked when the model does not answer in time or stays overloaded, within the same deadline: the chosen model
+     * gets two thirds of it at most. The reply names the model that answered and why.
+     */
+    fallbackModel?: string;
 }
 export interface LlmResponse {
     text: string;
@@ -26,6 +31,11 @@ export interface LlmResponse {
     provider: LlmProvider;
     inputTokens: number;
     outputTokens: number;
+    /**
+     * Set when fallbackModel answered: the model that was asked first, what went wrong with it in a few words
+     * ("timed out", "HTTP 429, rate limited"), and the provider's full error.
+     */
+    fallbackFrom?: { model: string; reason: string; error: string };
 }
 export interface LlmKeys {
     gemini?: string;
@@ -35,11 +45,22 @@ export interface LlmKeys {
 }
 
 export class LlmError extends Error {
+    /** Worth another try: the provider is overloaded, asks for a short wait, or the connection dropped */
+    readonly transient: boolean;
+    /** How long the provider asked to wait, when it said */
+    readonly retryAfterMs?: number;
+    /** The call used its whole deadline */
+    readonly timedOut: boolean;
+
     constructor(
         message: string,
         readonly status?: number,
+        opts: { transient?: boolean; retryAfterMs?: number; timedOut?: boolean } = {},
     ) {
         super(message);
+        this.transient = opts.transient ?? false;
+        this.retryAfterMs = opts.retryAfterMs;
+        this.timedOut = opts.timedOut ?? false;
     }
 }
 
@@ -61,6 +82,21 @@ export const MODEL_CATALOG: ModelInfo[] = [
     { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', provider: 'openai', note: 'Efficient OpenAI model' },
     { id: 'ollama:qwen3', name: 'Qwen 3 (Ollama)', provider: 'ollama', note: 'Runs on your own machine, free' },
 ];
+
+/** Each provider's quickest model, asked when the chosen one does not answer in time. Ollama runs one model locally. */
+const FAST: Record<LlmProvider, string | null> = {
+    gemini: 'gemini-3.5-flash-lite',
+    anthropic: 'claude-haiku-5-5',
+    openai: 'gpt-5.6-luna',
+    ollama: null,
+};
+
+/** The fallback for a model: its provider's quickest model, unless that is the model itself. */
+export function fastModelOf(model: string): string | null {
+    const p = providerOf(model);
+    const fast = p ? FAST[p] : null;
+    return fast && fast !== model ? fast : null;
+}
 
 /** Default per provider, used when an agent has no model of its own. */
 const DEFAULTS: Record<LlmProvider, string> = {
@@ -100,6 +136,23 @@ export function pickModel(preferred: string | null | undefined, keys: LlmKeys, e
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<Response>;
 
+/** Rate limited, a server error, a gateway that gave up, or Anthropic's "overloaded" */
+const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504, 529]);
+
+/** The wait a provider asks for: a Retry-After header in seconds or as a date, or the RetryInfo detail of a Google error. */
+function retryAfterMs(res: Response, data: any): number | undefined {
+    const header = res.headers.get('retry-after');
+    if (header) {
+        const seconds = Number(header);
+        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+        const at = Date.parse(header);
+        if (!Number.isNaN(at)) return Math.max(0, at - Date.now());
+    }
+    const delay = (Array.isArray(data?.error?.details) ? data.error.details : []).find((d: any) => typeof d?.retryDelay === 'string')?.retryDelay;
+    const m = /^(\d+(?:\.\d+)?)s$/.exec(delay ?? '');
+    return m ? Number(m[1]) * 1000 : undefined;
+}
+
 async function postJson(fetchImpl: FetchLike, url: string, headers: Record<string, string>, body: unknown, provider: string, timeoutMs: number): Promise<any> {
     let res: Response;
     try {
@@ -110,7 +163,9 @@ async function postJson(fetchImpl: FetchLike, url: string, headers: Record<strin
             signal: AbortSignal.timeout(timeoutMs),
         });
     } catch (e: any) {
-        throw new LlmError(`${provider} could not be reached: ${e?.name === 'TimeoutError' ? 'timed out' : String(e?.message ?? e).slice(0, 120)}`);
+        // a timeout used the whole deadline, so only a dropped or refused connection is worth another try
+        if (e?.name === 'TimeoutError') throw new LlmError(`${provider} could not be reached: timed out`, undefined, { timedOut: true });
+        throw new LlmError(`${provider} could not be reached: ${String(e?.message ?? e).slice(0, 120)}`, undefined, { transient: true });
     }
     const text = await res.text();
     let data: any = null;
@@ -121,12 +176,85 @@ async function postJson(fetchImpl: FetchLike, url: string, headers: Record<strin
     }
     if (!res.ok) {
         const msg = data?.error?.message ?? data?.error ?? text.slice(0, 200);
-        throw new LlmError(`${provider} returned HTTP ${res.status}: ${String(msg).slice(0, 240)}`, res.status);
+        throw new LlmError(`${provider} returned HTTP ${res.status}: ${String(msg).slice(0, 240)}`, res.status, {
+            transient: TRANSIENT_STATUS.has(res.status),
+            retryAfterMs: retryAfterMs(res, data),
+        });
     }
     return data;
 }
 
-export async function complete(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchLike = fetch, timeoutMs = req.timeoutMs ?? 120_000): Promise<LlmResponse> {
+/** Waits before the second and third attempt, unless the provider names its own wait */
+const RETRY_WAITS_MS = [1_000, 3_000];
+/** A longer requested wait means a spent quota, not a passing spike: give up at once */
+const MAX_RETRY_AFTER_MS = 10_000;
+/** An attempt is not started with less time than this left before the deadline */
+const MIN_ATTEMPT_MS = 5_000;
+/** Time kept back for the fallback model, which answers short tasks in a few seconds */
+const FALLBACK_RESERVE_MS = 15_000;
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One model call. A transient failure (overload, a short rate limit, a dropped connection) is tried again, at most
+ * three attempts in all, and only while `timeoutMs` still allows a real attempt: the deadline covers the retries too.
+ * With `fallbackModel`, a model that times out or stays overloaded hands the task to the fallback in the time left.
+ */
+export async function complete(
+    req: LlmRequest,
+    keys: LlmKeys,
+    fetchImpl: FetchLike = fetch,
+    timeoutMs = req.timeoutMs ?? 120_000,
+    sleep: (ms: number) => Promise<void> = pause,
+): Promise<LlmResponse> {
+    const fallback = req.fallbackModel && req.fallbackModel !== req.model ? req.fallbackModel : undefined;
+    if (!fallback) return completeWithRetries(req, keys, fetchImpl, timeoutMs, sleep);
+    const started = Date.now();
+    try {
+        return await completeWithRetries(req, keys, fetchImpl, timeoutMs - Math.min(FALLBACK_RESERVE_MS, timeoutMs / 3), sleep);
+    } catch (e) {
+        const left = timeoutMs - (Date.now() - started);
+        if (!(e instanceof LlmError) || !(e.transient || e.timedOut) || left < MIN_ATTEMPT_MS) throw e;
+        try {
+            const res = await completeWithRetries({ ...req, model: fallback, fallbackModel: undefined }, keys, fetchImpl, left, sleep);
+            return { ...res, fallbackFrom: { model: req.model, reason: shortReason(e), error: e.message } };
+        } catch (f) {
+            if (!(f instanceof LlmError)) throw f;
+            throw new LlmError(`${e.message}; ${fallback} also failed: ${f.message}`, f.status, f);
+        }
+    }
+}
+
+/** What went wrong, short enough for a line in the console. The provider's own text can run to a paragraph. */
+function shortReason(e: LlmError): string {
+    const tries = /\(tried \d+ times\)$/.exec(e.message)?.[0];
+    const what = e.timedOut ? 'timed out' : e.status === 429 ? 'HTTP 429, rate limited' : e.status ? `HTTP ${e.status}` : 'connection failed';
+    return tries ? `${what}, ${tries.slice(1, -1)}` : what;
+}
+
+async function completeWithRetries(
+    req: LlmRequest,
+    keys: LlmKeys,
+    fetchImpl: FetchLike,
+    timeoutMs: number,
+    sleep: (ms: number) => Promise<void>,
+): Promise<LlmResponse> {
+    const deadline = Date.now() + timeoutMs;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await completeOnce(req, keys, fetchImpl, deadline - Date.now());
+        } catch (e) {
+            if (!(e instanceof LlmError)) throw e;
+            const wait = e.transient && attempt < RETRY_WAITS_MS.length ? (e.retryAfterMs ?? RETRY_WAITS_MS[attempt]) : undefined;
+            if (wait === undefined || wait > MAX_RETRY_AFTER_MS || deadline - Date.now() - wait < MIN_ATTEMPT_MS) {
+                throw attempt ? new LlmError(`${e.message} (tried ${attempt + 1} times)`, e.status, e) : e;
+            }
+            await sleep(wait);
+        }
+    }
+}
+
+async function completeOnce(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchLike, timeoutMs: number): Promise<LlmResponse> {
     const provider = providerOf(req.model);
     if (!provider) throw new LlmError(`Unknown model "${req.model}"`);
     if (!hasKeyFor(provider, keys))
@@ -164,7 +292,8 @@ export async function complete(req: LlmRequest, keys: LlmKeys, fetchImpl: FetchL
             model: req.model,
             provider,
             inputTokens: data?.usageMetadata?.promptTokenCount ?? 0,
-            outputTokens: data?.usageMetadata?.candidatesTokenCount ?? 0,
+            // Gemini bills its thinking as output but reports it apart from the answer
+            outputTokens: (data?.usageMetadata?.candidatesTokenCount ?? 0) + (data?.usageMetadata?.thoughtsTokenCount ?? 0),
         };
     }
 

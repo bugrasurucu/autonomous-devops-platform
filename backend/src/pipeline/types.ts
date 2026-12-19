@@ -31,6 +31,8 @@ export interface Review {
     text: string | null;
     /** why there is no review (no model configured, token budget, provider error) */
     skipped?: string;
+    /** set when another model than the chosen one wrote the review, and why */
+    note?: string;
     inputTokens?: number;
     outputTokens?: number;
 }

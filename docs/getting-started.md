@@ -90,7 +90,8 @@ npm run dev                # API on :3001 and the web console on :3000, both rel
 | Scans and the release say `NOT RUN` | The runner is not configured, or the job image is missing: `docker compose --profile live build scanner` |
 | `tofu init` fails with `no available releases match` | The configuration pins a provider version the mirror does not have. Refresh the mirror, or set `RUNNER_MIRROR=off` |
 | The console shows "Offline" | The socket cannot reach the API. Check `FRONTEND_URL` lists the address you opened |
-| An agent review says the model timed out | The provider was slow. The stage keeps its tool results; reviews give up after 45 seconds |
+| An agent review says the model timed out | The provider was slow, and so was its quickest model. The stage keeps its tool results; reviews give up after 45 seconds |
+| A review says another model reviewed instead | The chosen model timed out, was overloaded or ran out of quota, so the provider's quickest model answered. The note gives the reason |
 | Analysis says the host's rate limit is used up | GitHub allows 60 requests an hour without a token. Set `GITHUB_READ_TOKEN`, or connect GitHub in Settings |
 | A monorepo says it has no root Dockerfile | Give the service's folder as the **Directory**, or add a Dockerfile |
 | A released app answers locally but not from another machine | Set `RELEASE_PUBLIC_HOST` to the host name, and keep `RELEASE_BIND=0.0.0.0` |

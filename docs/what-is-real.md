@@ -14,7 +14,7 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | AWS and Azure prices | Real when `LIVE_PRICING` is set | Public price lists, no account. Cached for 24 hours |
 | Google Cloud prices | Estimate, or live with an API key | With `GCP_PRICING_API_KEY`, read from the Cloud Billing Catalog. The matching is tested on sample responses only, not yet on Google's API |
 | Kubernetes prices | Estimate | A fixed price model, labelled as such |
-| Agent reviews and tool runs | Real with a model key | Gemini, Claude, OpenAI or a local Ollama model. Token use comes from the provider's response |
+| Agent reviews and tool runs | Real with a model key | Gemini, Claude, OpenAI or a local Ollama model. Token use comes from the provider's response, Gemini's thinking included. Checked against the Gemini API |
 | Notifications | Real | Slack, webhook, email and PagerDuty (with matching resolve) |
 | Plans and billing | Real with Stripe | Without Stripe, plan changes are local and allowed outside production |
 | Apply to real cloud accounts | Planned | The generated workflow does this from your own repository; Orbitron itself does not yet |

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { GithubService } from '../github/github.service';
-import { extractJson, LlmError, LlmKeys, LlmMessage } from '../llm/llm';
+import { extractJson, fastModelOf, LlmError, LlmKeys, LlmMessage } from '../llm/llm';
 import { LlmService } from '../llm/llm.service';
 import type { Review } from '../pipeline/types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -83,6 +83,8 @@ export class AgentRuntimeService {
                     effort: 'low',
                     // advisory: a provider that is slow or down must not hold the pipeline for long
                     timeoutMs: 45_000,
+                    // a busy model hands the review to its provider's quickest one, and the review says so
+                    fallbackModel: fastModelOf(prep.model) ?? undefined,
                 },
                 prep.keys,
             );
@@ -99,7 +101,17 @@ export class AgentRuntimeService {
                 },
             });
             await this.record(prep.orgId, def, res.model, res.inputTokens, res.outputTokens, exec.id);
-            return { agentId, model: res.model, text: res.text.trim(), inputTokens: res.inputTokens, outputTokens: res.outputTokens };
+            if (res.fallbackFrom) this.logger.warn(`${def.id} review: ${res.fallbackFrom.model} failed, ${res.model} answered: ${res.fallbackFrom.error}`);
+            return {
+                agentId,
+                model: res.model,
+                text: res.text.trim(),
+                inputTokens: res.inputTokens,
+                outputTokens: res.outputTokens,
+                ...(res.fallbackFrom
+                    ? { note: `${res.fallbackFrom.model} did not answer (${res.fallbackFrom.reason}), so ${res.model} reviewed instead` }
+                    : {}),
+            };
         } catch (e: any) {
             const msg = e instanceof LlmError ? e.message : `review failed: ${String(e?.message ?? e).slice(0, 200)}`;
             return { agentId, model: prep.model, text: null, skipped: msg };

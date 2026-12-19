@@ -30,6 +30,7 @@ export interface Review {
     model: string | null;
     text: string | null;
     skipped?: string;
+    note?: string;
     inputTokens?: number;
     outputTokens?: number;
 }

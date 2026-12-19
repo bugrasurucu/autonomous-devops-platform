@@ -243,6 +243,7 @@ function Ledger({ stages, ended }: { stages: Stage[]; ended: boolean }) {
                                             {s.review.model ? `, ${s.review.model}` : ''}
                                             {s.review.inputTokens ? `, ${s.review.inputTokens + (s.review.outputTokens ?? 0)} tokens` : ''}
                                         </div>
+                                        {s.review.note && <p className="muted review-note">{s.review.note}</p>}
                                         {s.review.text ?? <span className="muted">Not reviewed: {s.review.skipped}</span>}
                                     </div>
                                 )}

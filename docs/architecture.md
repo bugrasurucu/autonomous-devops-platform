@@ -77,7 +77,9 @@ Five agents own the stages. They are definitions, not separate services:
 
 The checks in each stage run whether or not a model is configured. With a model, the stage's agent reads the real results and writes a short review (little reasoning, 45-second limit). A run started from the Agents page is a tool loop: the model asks for a tool, the tool runs, the model sees the output, up to eight steps. Tools are scoped to the user's own deployments; an agent cannot see another account's data.
 
-`backend/src/llm/llm.ts` is one client for Gemini, Claude, OpenAI and Ollama over plain HTTPS. It sends only the settings each model accepts: current Claude and OpenAI models get no sampling temperature, Gemini 3 gets a thinking level instead of a temperature, and reasoning depth is set with an effort level where the provider has one. An empty answer or a refusal is an error, never an empty review. Token use is taken from the provider's response.
+`backend/src/llm/llm.ts` is one client for Gemini, Claude, OpenAI and Ollama over plain HTTPS. It sends only the settings each model accepts: current Claude and OpenAI models get no sampling temperature, Gemini 3 gets a thinking level instead of a temperature, and reasoning depth is set with an effort level where the provider has one. An empty answer or a refusal is an error, never an empty review. Token use is taken from the provider's response; Gemini reports its thinking apart from the answer, and both are counted, as Google bills both.
+
+A provider that is overloaded, rate limited for a moment or drops the connection is tried again, at most three attempts, after one and then three seconds or the wait the provider asks for. Retries stay inside the call's deadline, and a request to wait longer than ten seconds, which means a spent quota, ends the call at once. A review that still gets no answer, because the model timed out or stayed overloaded, is handed to the provider's quickest model in the time left (Gemini 3.5 Flash-Lite, Claude Haiku 5.5, GPT-5.6 Luna). The review then names that model and why, and the tokens are recorded against it.
 
 ## Self-healing
 

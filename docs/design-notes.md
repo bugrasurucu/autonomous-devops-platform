@@ -50,7 +50,7 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | NestJS, TypeScript | 11, 5.x | unchanged | NestJS 12 and TypeScript 7 are major migrations; deferred |
 | Unused packages | `crypto-js`, `uuid`, `@types/amqplib`, `@kubernetes/client-node`, `concurrently` | removed | Node `crypto` covers both |
 | Generated workflow | `actions/*@v4`, `@master` refs | actions pinned to commits, OIDC, least-privilege `permissions`, SBOM, Trivy | |
-| Model calls | one temperature for every provider | settings per model family | Current Claude and OpenAI models reject a sampling temperature; Gemini 3 takes a thinking level. Reviews ask for little reasoning and give up after 45 seconds |
+| Model calls | one temperature for every provider | settings per model family | Current Claude and OpenAI models reject a sampling temperature; Gemini 3 takes a thinking level and bills its thinking as output. Overload is retried within the deadline, and a review falls back to the provider's quickest model |
 | Images | built in CD without provenance | SBOM, provenance and a keyless cosign signature per image | |
 | Helm chart | two replicas, missing configuration, a deny-all policy | one API replica, an existing Secret, per-component network policies | Linted and checked against the Kubernetes schemas in CI |
 
@@ -66,9 +66,9 @@ The stages themselves are described in [The pipeline](pipeline.md). These rules 
 | `@willsoto/nestjs-prometheus` 7 | It moves from `prom-client` to `@prometheus-io/client`, while the API's own metrics are written against `prom-client` |
 | `@types/node` above 24 | Type definitions follow the Node.js line the images run, which is 24 LTS |
 
-### Not verified
+### Observed with Gemini
 
-- Gemini 3 `thinkingLevel` is sent as documented, but during testing the Gemini API answered `503 high demand`, so a full review with it was not observed. Claude and the fallback paths were.
+Pipeline reviews were run against the Gemini API with the review settings. Gemini 3.5 Flash at thinking level `low` answered in five to seven seconds when it answered, with more thinking tokens than answer tokens, which is why both are counted. In the same hour it also answered `503 high demand`, ran past the deadline, or answered `429` once the free daily quota was spent. Gemini 3.5 Flash-Lite answered each time in one to two seconds. That is what the retries and the fallback are for: with both, every stage review came back, and the console says when Flash-Lite wrote it.
 
 ## Not in scope yet
 
