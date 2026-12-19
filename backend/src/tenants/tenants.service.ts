@@ -1,38 +1,47 @@
+import { randomBytes } from 'crypto';
+import { Injectable } from '@nestjs/common';
 import { PLANS } from '../common/plans';
-import { Injectable, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Plan } from '../generated/prisma/client';
+import { Plan, Prisma } from '../generated/prisma/client';
 
 const PLAN_TOKEN_BUDGETS = Object.fromEntries(Object.entries(PLANS).map(([k, v]) => [k, v.tokenBudget])) as Record<Plan, number>;
+
+/** Lowercase ASCII words of a display name joined by hyphens, at most 40 characters, so it fits in a DNS label. */
+export function orgSlugBase(name: string): string {
+    const words = name
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '') // ğ → g, é → e
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+    let base = '';
+    for (const word of words) {
+        const next = base ? `${base}-${word}` : word;
+        if (next.length > 40) break;
+        base = next;
+    }
+    return base || words[0]?.slice(0, 40) || 'org';
+}
 
 @Injectable()
 export class TenantsService {
     constructor(private prisma: PrismaService) {}
 
-    async createOrganization(userId: string, name: string) {
-        const slug = name
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '-')
-            .replace(/-+/g, '-');
-        const k8sNamespace = `tenant-${slug}-${Date.now()}`.substring(0, 63);
-
-        const existing = await this.prisma.organization.findUnique({ where: { slug } });
-        if (existing) throw new ConflictException('Organization slug already taken');
-
-        const org = await this.prisma.organization.create({
+    /**
+     * A new organization owned by the user. The slug is the name's words plus 8 random hex characters, so people with
+     * the same name never collide, and `tenant-<slug>` is a valid namespace of at most 56 characters.
+     */
+    async createOrganization(userId: string, name: string, db: Prisma.TransactionClient = this.prisma) {
+        const slug = `${orgSlugBase(name)}-${randomBytes(4).toString('hex')}`;
+        return db.organization.create({
             data: {
                 name,
                 slug,
-                k8sNamespace,
+                k8sNamespace: `tenant-${slug}`,
                 monthlyTokenBudget: PLAN_TOKEN_BUDGETS.free,
-                members: {
-                    create: { userId, role: 'owner' },
-                },
+                members: { create: { userId, role: 'owner' } },
             },
-            include: { members: true },
         });
-
-        return org;
     }
 
     async getOrganizationByUserId(userId: string) {
@@ -51,23 +60,21 @@ export class TenantsService {
         });
     }
 
+    /**
+     * The user's organization, made on first use. A new user's dashboard asks for it from several requests at once, so
+     * creation runs under a lock per user: the first request creates it, the others wait and then read the same one.
+     */
     async getOrCreateOrgForUser(userId: string) {
         const existing = await this.getOrganizationByUserId(userId);
         if (existing) return existing;
 
-        const user = await this.prisma.user.findUnique({ where: { id: userId } });
-        const baseName = user?.name ?? `org-${userId.substring(0, 8)}`;
-
-        // Try base name first, then add unique suffix on conflict
-        try {
-            return await this.createOrganization(userId, baseName);
-        } catch (e: any) {
-            if (e?.status === 409 || e?.message?.includes('slug already taken')) {
-                const suffix = userId.substring(0, 6);
-                return this.createOrganization(userId, `${baseName}-${suffix}`);
-            }
-            throw e;
-        }
+        return this.prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`;
+            const membership = await tx.organizationMember.findFirst({ where: { userId }, include: { org: true }, orderBy: { createdAt: 'asc' } });
+            if (membership) return membership.org;
+            const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
+            return this.createOrganization(userId, user?.name || 'org', tx);
+        });
     }
 
     /**
