@@ -60,6 +60,8 @@ test(`a folder of a public repository is analyzed, scanned, built and answers ${
         await released.locator('.ledger-row').click();
         const check = (tool: string) => released.locator('.check', { hasText: tool }).locator('.stamp');
         await expect(check('docker build')).toHaveText('passed');
+        // the image was scanned for real: a report came back (clean or with findings), not NOT RUN
+        await expect(check('trivy image')).toHaveText(/passed|findings/);
         await expect(check('HTTP probe')).toHaveText('passed');
         if (CLUSTER) {
             await expect(check('kubectl apply')).toHaveText('passed');

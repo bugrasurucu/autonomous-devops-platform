@@ -16,7 +16,7 @@ Every result says whether it ran. `REAL` is a tool's own output. `NOT RUN` means
 |-------|-----------|
 | Analyze | Reads the repository through the GitHub, GitLab or Bitbucket API. No stack is invented when it cannot |
 | Generate | Writes and stores the bundle: Dockerfile, OpenTofu or Kubernetes manifests, a GitHub Actions workflow |
-| Validate and scan | `tofu validate`, Checkov and Hadolint in throw-away containers with no network |
+| Validate and scan | `tofu validate`, Checkov and Hadolint in throw-away containers with no network; Trivy on the built image at release |
 | Cost and budget | Prices the architecture, live from the AWS and Azure price lists, and from Google's catalog with an API key, when enabled |
 | Approval | Production waits for a person |
 | Provision | `tofu apply` against LocalStack when enabled |

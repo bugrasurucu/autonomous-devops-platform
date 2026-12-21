@@ -131,12 +131,13 @@ describe('ReleaseService.release', () => {
         expect(out.status).toBe('passed');
         expect(out.checks.map((c) => [c.tool, c.ok])).toEqual([
             ['docker build', true],
+            ['trivy image', null],
             ['kubectl apply', true],
             ['kubectl rollout', true],
             ['HTTP probe', true],
         ]);
-        expect(out.checks[1].summary).toBe('applied 6 objects to namespace orbitron-dep42, the image loaded into 1 node of kind cluster orbitron');
-        expect(out.checks[3].summary).toMatch(/through the port-forward$/);
+        expect(out.checks[2].summary).toBe('applied 6 objects to namespace orbitron-dep42, the image loaded into 1 node of kind cluster orbitron');
+        expect(out.checks[4].summary).toMatch(/through the port-forward$/);
         expect(out.summary).toMatch(/^running in namespace orbitron-dep42 at http:\/\/localhost:\d+$/);
         expect(out.release).toMatchObject({ platform: 'kubernetes', namespace: 'orbitron-dep42', status: 'healthy' });
     });
@@ -156,13 +157,35 @@ describe('ReleaseService.release', () => {
         expect(out.release?.platform).toBe('docker');
     });
 
+    it('reports the Trivy scan of the built image as a non-blocking check, REAL only when the runner scanned it', async () => {
+        const stdout = JSON.stringify({ counts: { CRITICAL: 0, HIGH: 1 }, total: 1, top: [], dbUpdatedAt: '2026-12-20T00:00:00Z' });
+        const { rt } = fakeRuntime({}, { imageScan: { available: true, code: 0, stdout, stderr: '', ms: 3100 } });
+        setContainerRuntime(rt);
+        const out = await service().s.release(deployment('aws'), null);
+        expect(out.status).toBe('passed');
+        expect(out.checks.find((c) => c.id === 'trivy')).toMatchObject({
+            tool: 'trivy image',
+            executed: true,
+            ok: false,
+            blocking: false,
+            durationMs: 3100,
+            summary: '1 HIGH (vulnerability DB of 2026-12-20)',
+        });
+
+        const { rt: old } = fakeRuntime({}, {});
+        setContainerRuntime(old);
+        const notRun = (await service().s.release(deployment('aws'), null)).checks.find((c) => c.id === 'trivy');
+        expect(notRun).toMatchObject({ executed: false, ok: null, blocking: false });
+        expect(notRun?.durationMs).toBeUndefined();
+    });
+
     it('a cloud target is released as a container, as before', async () => {
         const { rt, released } = fakeRuntime({ kubernetes: true }, {});
         setContainerRuntime(rt);
         const { s } = service();
         const out = await s.release(deployment('aws'), null);
         expect(released[0].platform).toBeUndefined();
-        expect(out.checks.map((c) => c.tool)).toEqual(['docker build', 'HTTP probe']);
+        expect(out.checks.map((c) => c.tool)).toEqual(['docker build', 'trivy image', 'HTTP probe']);
         expect(out.summary).toMatch(/^running at http:\/\/localhost:\d+$/);
     });
 
@@ -197,6 +220,7 @@ describe('ReleaseService.release', () => {
         expect(out.status).toBe('failed');
         expect(out.checks.map((c) => [c.tool, c.ok])).toEqual([
             ['docker build', true],
+            ['trivy image', null],
             ['kubectl apply', true],
             ['kubectl rollout', false],
             ['rollback', true],
@@ -232,7 +256,7 @@ describe('ReleaseService.release', () => {
         const out = await s.release(deployment('kubernetes', previous), null);
 
         expect(out.status).toBe('failed');
-        expect(out.checks[1]).toMatchObject({ tool: 'kubectl apply', executed: true, ok: false });
+        expect(out.checks[2]).toMatchObject({ tool: 'kubectl apply', executed: true, ok: false });
         expect(out.summary).toMatch(/^kubectl apply failed: Error from server \(Forbidden\).*; the previous release keeps running$/);
         expect(ran).toEqual([]);
         expect(out.release).toMatchObject({ status: 'healthy', image: 'orbitron-app-dep42:old', url: 'http://localhost:4512' });

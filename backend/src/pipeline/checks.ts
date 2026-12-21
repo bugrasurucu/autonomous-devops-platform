@@ -3,7 +3,7 @@ import { Bundle, infraFilesForJobs } from './bundle';
 import type { Check, Finding, StageStatus } from './types';
 
 /** Turns a scanner result into a Check with structured findings. */
-export function toCheck(id: string, r: ExternalToolResult, blocking: boolean, durationMs: number): Check {
+export function toCheck(id: string, r: ExternalToolResult, blocking: boolean, durationMs?: number): Check {
     const d: any = r.details ?? {};
     let findings: Finding[] | undefined;
     if (id === 'checkov' && Array.isArray(d.failedChecks)) {
@@ -14,6 +14,13 @@ export function toCheck(id: string, r: ExternalToolResult, blocking: boolean, du
             level: f.level === 'error' ? ('error' as const) : f.level === 'warning' ? ('warning' as const) : ('info' as const),
             message: f.message,
             file: `${f.file ?? 'Dockerfile'}:${f.line ?? '?'}`,
+        }));
+    } else if (id === 'trivy' && Array.isArray(d.top)) {
+        findings = d.top.map((v: any) => ({
+            id: v.id,
+            level: v.severity === 'CRITICAL' || v.severity === 'HIGH' ? ('error' as const) : v.severity === 'MEDIUM' ? ('warning' as const) : ('info' as const),
+            message: `${v.severity} ${v.package} ${v.installed}${v.fixed ? ` (fixed in ${v.fixed})` : ' (no fix yet)'}`,
+            file: v.target,
         }));
     } else if (id === 'validate' && Array.isArray(d.diagnostics)) {
         findings = d.diagnostics.map((x: any) => ({

@@ -8,7 +8,7 @@ Each stage of a run carries one label. Nothing is filled in to look complete.
 
 | Label | Meaning |
 |-------|---------|
-| `REAL` | A tool's own output: OpenTofu, Checkov, Hadolint, an HTTP probe |
+| `REAL` | A tool's own output: OpenTofu, Checkov, Hadolint, Trivy, an HTTP probe |
 | `FAILED` | The tool ran and the check did not pass. The run stops there |
 | `HELD` | Waiting for a person, such as the approval before production |
 | `NOT RUN` | The tool was not available, so nothing was recorded. The reason is shown next to it |

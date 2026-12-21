@@ -290,6 +290,8 @@ function createRunner({
     // Releases build and run repository code on this Docker host; off unless the runner itself is told so.
     release = process.env.RUNNER_RELEASE === 'on',
     buildTimeoutMs = Number(process.env.BUILD_TIMEOUT_MS) || 900000,
+    // Trivy scans a built image from a tmpfs copy of `docker save`; images larger than this are reported NOT RUN.
+    imageScanMb = Number(process.env.IMAGE_SCAN_MB) || 2048,
     // Where the runner reaches published container ports (host.docker.internal when the runner itself is a container).
     probeHost = process.env.PROBE_HOST || '127.0.0.1',
     // Host address released apps are published on. 127.0.0.1 keeps them off the network, but then the probe must reach the
@@ -350,12 +352,16 @@ function createRunner({
      * caller is a docker flag. No network except `validate` (provider download), read-only root, tmpfs workdir,
      * all capabilities dropped, non-root, memory/cpu/pid limits, no env, no pulls, removed afterwards.
      */
-    /** Streams `files` into a fresh container as a tar on stdin and collects its output. `argsFor(name)` is built by us only. */
+    /**
+     * Streams `files` into a fresh container as a tar on stdin and collects its output. `argsFor(name)` is built by us only.
+     * `files` may instead be a function returning a child process whose stdout is the stream (e.g. `docker save`).
+     */
     const runJob = (files, argsFor, timeoutMs, ctx) => new Promise((resolve) => {
+        const feed = typeof files === 'function' ? files : null;
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-job-'));
         const finish = (r) => { fs.rm(dir, { recursive: true, force: true }, () => {}); resolve(r); };
         try {
-            for (const f of files) {
+            for (const f of feed ? [] : files) {
                 const target = path.join(dir, f.name);
                 if (!target.startsWith(dir + path.sep)) continue;
                 fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -364,7 +370,8 @@ function createRunner({
         } catch (e) { return finish({ available: false, code: 1, stdout: '', stderr: `could not stage artifacts: ${e.message}`, timedOut: false }); }
         const name = `orbitron-job-${crypto.randomBytes(8).toString('hex')}`;
         const args = argsFor(name);
-        const tar = spawn('tar', ['-c', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        const tar = feed ? feed() : spawn('tar', ['-c', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        tar.on('error', () => {});
         const job = spawn(dockerBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '', stderr = '', timedOut = false, done = false;
         const cap = (cur, chunk) => (cur.length < SCAN_MAX_OUT ? cur + chunk.toString() : cur);
@@ -488,6 +495,10 @@ function createRunner({
             const buildSeconds = Math.round((Date.now() - started) / 1000);
             const base = { image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, platform: plan ? 'kubernetes' : 'docker' };
             if (build.code !== 0) return { ...base, ok: false, stage: 'build', timedOut: build.timedOut, log: build.out.slice(-6000) };
+            // reported, never blocking: the approver sees the image's known vulnerabilities (or that the scan did not run)
+            const scanStarted = Date.now();
+            const s = await scanImage(image);
+            base.imageScan = { available: s.available, code: s.code, stdout: s.stdout, stderr: s.stderr.slice(0, 1000), timedOut: s.timedOut, ms: Date.now() - scanStarted };
             if (plan) {
                 const k = await kubeRelease(b.name, image, plan, run.port);
                 const { log, ...rest } = k;
@@ -706,6 +717,15 @@ function createRunner({
             '--network', tool === 'validate' ? 'bridge' : 'none', ...lockedDown(tool === 'validate' ? 1536 : 512), ...mirror,
             '--memory', tool === 'validate' ? '3g' : '1g', '--memory-swap', tool === 'validate' ? '3g' : '1g', '--cpus', '2', scannerImage, tool], scanTimeoutMs, ctx);
     };
+
+    /**
+     * Trivy on an image this runner just built: `docker save` is streamed into the same locked-down scanner job (no
+     * network; the vulnerability DB is baked into the scanner image). The workdir must hold the whole image tar.
+     */
+    const scanImage = (image) => runJob(() => spawn(dockerBin, ['save', image], { stdio: ['ignore', 'pipe', 'ignore'] }),
+        (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never', '--network', 'none', ...lockedDown(imageScanMb),
+            '--memory', `${imageScanMb + 1024}m`, '--memory-swap', `${imageScanMb + 1024}m`, '--cpus', '2', scannerImage, 'trivy-image'],
+        scanTimeoutMs);
 
     /**
      * Trusted job: (re)fills the provider mirror from the runner's own MIRROR_PROVIDERS list. The only job that mounts

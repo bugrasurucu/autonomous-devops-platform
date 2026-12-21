@@ -9,7 +9,7 @@ Thanks for helping. This page covers how the repository is laid out, how to run 
 | `backend/` | NestJS API: pipeline, agents, incidents, billing. Prisma schema and migrations in `backend/prisma`; `npm install` generates the client into `backend/src/generated`, which is not committed |
 | `frontend/` | Next.js web console and landing page |
 | `runner/` | The service that talks to Docker. No dependencies; tests use `node --test` |
-| `scanner/` | The job image with OpenTofu, Checkov and Hadolint |
+| `scanner/` | The job image with OpenTofu, Checkov, Hadolint and Trivy |
 | `charts/orbitron/` | Helm chart |
 | `e2e/` | Browser tests of the web console with Playwright and axe |
 | `docs/` | The documentation. The web console serves the same pages at `/docs` |

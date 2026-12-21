@@ -27,6 +27,7 @@ case "$1" in
         *" status "*) cat "${dir}/status.json" 2>/dev/null ;;
         *" logs "*) echo "app line 1"; echo "app line 2" ;;
       esac ;;
+    *" trivy-image "*) cat > "${dir}/image.tar"; [ -n "$FAKE_NO_TRIVY" ] && { echo "unknown tool" >&2; exit 64; }; echo '{"counts":{"CRITICAL":1,"HIGH":2},"total":3,"top":[]}' ;;
     *" -i "*) cat > "${dir}/last.tar"; [ "$FAKE_SLOW" = 1 ] && sleep 5 ;;
   esac ;;
   volume) [ "$2" = inspect ] && [ "$FAKE_NOVOL" = 1 ] && exit 1 ;;
@@ -90,6 +91,40 @@ function fakeSource({ withDockerfile = true, status = 200, extra } = {}) {
     return { fetchImpl, seen };
 }
 const REL = { name: NAME, host: 'github', repo: 'acme/api', ref: 'abc123', tag: 'abc123', port: 4510, containerPort: 3000 };
+
+test('release scans the built image with Trivy in a locked-down job, fed by docker save, before running it', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const r = await t.call('POST', '/v1/release', REL);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.strictEqual(r.body.imageScan.available, true);
+    assert.strictEqual(r.body.imageScan.code, 0);
+    assert.deepStrictEqual(JSON.parse(r.body.imageScan.stdout).counts, { CRITICAL: 1, HIGH: 2 });
+    assert.strictEqual(typeof r.body.imageScan.ms, 'number');
+    assert.strictEqual(fs.readFileSync(path.join(t.dir, 'image.tar'), 'utf8').trim(), 'IMAGE-TAR');
+    const c = t.calls();
+    const save = c.indexOf('save orbitron-app-dep1:abc123');
+    const scan = c.findIndex((x) => x.endsWith(' orbitron-scanner:latest trivy-image'));
+    const run = c.findIndex((x) => x.startsWith('run -d'));
+    assert.ok(save > 0 && scan > 0 && run > scan, c.join('\n'));
+    for (const flag of ['--network none', '--read-only', '--cap-drop ALL', '--pull never', '--user 10001:10001']) assert.ok(c[scan].includes(flag), flag);
+    t.close();
+});
+
+test('a scanner image without Trivy answers code 64 and the release still runs', async () => {
+    const src = fakeSource();
+    process.env.FAKE_NO_TRIVY = '1';
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    try {
+        const r = await t.call('POST', '/v1/release', REL);
+        assert.strictEqual(r.body.ok, true);
+        assert.strictEqual(r.body.imageScan.code, 64);
+        assert.match(r.body.imageScan.stderr, /unknown tool/);
+    } finally {
+        delete process.env.FAKE_NO_TRIVY;
+        t.close();
+    }
+});
 
 test('release builds the repository at the ref from the fixed host and runs it locked down', async () => {
     const src = fakeSource();
