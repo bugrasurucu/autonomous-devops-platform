@@ -1,5 +1,5 @@
 import { PLANS } from '../common/plans';
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantsService } from '../tenants/tenants.service';
@@ -88,7 +88,7 @@ export class BillingService {
                         number: inv.number || inv.id,
                         amountUsd: (inv.amount_paid || inv.amount_due || 0) / 100,
                         currency: (inv.currency || 'usd').toUpperCase(),
-                        status: inv.status || 'paid',
+                        status: inv.status || 'unknown',
                         periodStart: new Date((inv.period_start || Date.now() / 1000) * 1000).toISOString(),
                         periodEnd: new Date((inv.period_end || Date.now() / 1000) * 1000).toISOString(),
                         pdfUrl: inv.invoice_pdf || inv.hosted_invoice_url || null,
@@ -124,8 +124,9 @@ export class BillingService {
         }
     }
 
-    async createCheckoutSession(orgId: string, plan: Plan, returnUrl: string, userId?: string) {
+    async createCheckoutSession(orgId: string, plan: Plan, returnUrl: string) {
         returnUrl = this.safeReturnUrl(returnUrl);
+        if (!Object.hasOwn(PLAN_LIMITS, plan ?? '')) throw new BadRequestException(`Plan must be one of ${Object.keys(PLAN_LIMITS).join(', ')}`);
         if (plan === 'free') throw new BadRequestException('Free plan has no checkout');
 
         const org = await this.prisma.organization.findUnique({ where: { id: orgId } });
@@ -138,15 +139,6 @@ export class BillingService {
                 throw new BadRequestException('Billing is not configured (STRIPE_SECRET_KEY missing). Paid plans are unavailable.');
             }
             await this.tenants.updatePlan(orgId, plan);
-            if (userId) {
-                const limit = PLAN_LIMITS[plan]?.deploysPerMonth ?? 5;
-                await this.prisma.user
-                    .update({
-                        where: { id: userId },
-                        data: { plan, deployLimit: limit === -1 ? 999999 : limit },
-                    })
-                    .catch(() => {});
-            }
             return {
                 upgraded: true,
                 plan,
@@ -154,6 +146,9 @@ export class BillingService {
                 sessionId: `local-upgrade-${Date.now()}`,
             };
         }
+
+        // a second checkout would start a second subscription next to the first; the portal changes the one there is
+        if (org.stripeSubId && org.stripeCustomerId) return this.createPortalSession(orgId, returnUrl);
 
         const priceId = PRICE_IDS[plan];
         if (!priceId) throw new BadRequestException(`No price configured for plan: ${plan}`);
@@ -199,7 +194,11 @@ export class BillingService {
         if (!this.stripe) return;
 
         const webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET');
-        if (!webhookSecret) return;
+        if (!webhookSecret) {
+            // an error answer makes Stripe send the event again, so a payment is not lost while this is being set up
+            this.logger.error('A Stripe webhook arrived but STRIPE_WEBHOOK_SECRET is not set; no plan was changed');
+            throw new ServiceUnavailableException('Webhook secret is not configured');
+        }
 
         let event: any;
         try {
@@ -230,6 +229,7 @@ export class BillingService {
                 });
                 if (org) {
                     await this.tenants.updatePlan(org.id, 'free');
+                    await this.prisma.organization.update({ where: { id: org.id }, data: { stripeSubId: null } });
                     this.logger.log(`Subscription cancelled — reverted to free: org=${org.id}`);
                 }
                 break;

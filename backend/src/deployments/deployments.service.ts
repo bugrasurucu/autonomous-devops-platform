@@ -186,6 +186,7 @@ export class DeploymentsService {
 
     async restart(userId: string, deployId: string) {
         const d = await this.own(userId, deployId);
+        this.busy(d);
         if (!d.release) throw new BadRequestException('This deployment has not been released');
         return this.releases.heal(d);
     }
