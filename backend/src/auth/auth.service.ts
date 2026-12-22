@@ -7,6 +7,7 @@ import { isAdminEmail, PLANS } from '../common/plans';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { signOAuthState, verifyOAuthState, encryptSecret, decryptSecret } from '../common/crypto.util';
+import { githubOAuth } from '../common/github-oauth';
 
 /** Fields that must never leave the API boundary. */
 const SENSITIVE_USER_FIELDS = ['passwordHash', 'githubToken', 'twoFactorSecret', 'twoFactorLastStep', 'twoFactorRecoveryHashes'] as const;
@@ -195,12 +196,15 @@ export class AuthService {
         return { deleted: true };
     }
 
-    async getGithubOAuthUrl() {
-        const clientId = process.env.GITHUB_CLIENT_ID;
-        const redirectUri = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api'}/auth/github/callback`;
-        const scope = 'user:email';
-        const state = signOAuthState('github-login', oauthStateSecret());
-        return `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(state)}`;
+    /** Where "Continue with GitHub" goes, or null when this installation has no GitHub OAuth app. */
+    getGithubOAuthUrl(): string | null {
+        const oauth = githubOAuth((key) => process.env[key]);
+        return oauth.configured ? oauth.authorizeUrl('user:email', signOAuthState('github-login', oauthStateSecret())) : null;
+    }
+
+    /** True for a state signed by getGithubOAuthUrl(): the shared callback is finishing a sign-in, not a connection. */
+    isGithubLoginState(state?: string): boolean {
+        return Boolean(state) && verifyOAuthState(state, oauthStateSecret()) === 'github-login';
     }
 
     /**
@@ -390,20 +394,12 @@ export class AuthService {
 
     async githubLogin(code: string, state?: string) {
         // CSRF / login-fixation protection: the state must be one we signed in getGithubOAuthUrl().
-        if (!state || verifyOAuthState(state, oauthStateSecret()) !== 'github-login') {
+        if (!this.isGithubLoginState(state)) {
             throw new UnauthorizedException('Invalid or expired OAuth state');
         }
-        const clientId = process.env.GITHUB_CLIENT_ID;
-        const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-        const redirectUri = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api'}/auth/github/callback`;
 
         // 1. Get Access Token
-        const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-            method: 'POST',
-            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code, redirect_uri: redirectUri }),
-        });
-        const tokenData: any = await tokenRes.json();
+        const tokenData = await githubOAuth((key) => process.env[key]).exchange(code);
         if (tokenData.error || !tokenData.access_token) {
             throw new UnauthorizedException('GitHub OAuth failed');
         }
@@ -417,13 +413,19 @@ export class AuthService {
         const emailsRes = await fetch('https://api.github.com/user/emails', {
             headers: { Authorization: `Bearer ${tokenData.access_token}` },
         });
-        const ghEmails: any[] = await emailsRes.json();
-        const primaryEmail = ghEmails.find((e) => e.primary)?.email || ghUser.email || ghEmails[0]?.email;
+        const ghEmails: any = await emailsRes.json();
+        // Only an address GitHub has verified: it decides which Orbitron account is opened
+        const verified: any[] = Array.isArray(ghEmails) ? ghEmails.filter((e) => e.verified) : [];
+        const primaryEmail = (verified.find((e) => e.primary) ?? verified[0])?.email;
 
-        if (!primaryEmail) throw new UnauthorizedException('No email found in GitHub account');
+        if (!primaryEmail) throw new UnauthorizedException('No verified email found in GitHub account');
 
         // 3. Upsert User
         let user = await this.prisma.user.findUnique({ where: { email: primaryEmail } });
+        // An account with a password and two-factor sign-in keeps both: GitHub must not be a way around the code
+        if (user?.twoFactorEnabled && user.passwordHash) {
+            throw new UnauthorizedException({ statusCode: 401, message: '2FA_REQUIRED', twoFactorRequired: true });
+        }
         if (!user) {
             user = await this.prisma.user.create({
                 data: {

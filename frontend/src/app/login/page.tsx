@@ -6,6 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import Link from 'next/link';
 
+const GITHUB_ERRORS: Record<string, string> = {
+    github_failed: 'GitHub sign-in failed. Try again, or sign in with your email.',
+    github_unconfigured: 'GitHub sign-in is not set up on this installation. Sign in with your email.',
+    github_2fa: 'This account uses two-factor sign-in. Sign in with your email, password and code.',
+};
+
 export default function LoginPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -33,9 +39,7 @@ export default function LoginPage() {
                 .then(() => router.push('/dashboard'))
                 .catch(e => { setError(e.message); setLoading(false); });
         }
-        if (err === 'github_failed') {
-            setError('GitHub sign-in failed. Try again, or sign in with your email.');
-        }
+        if (err && GITHUB_ERRORS[err]) setError(GITHUB_ERRORS[err]);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once for the URL the page was opened with
     }, []);
 
