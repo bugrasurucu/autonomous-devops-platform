@@ -91,6 +91,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       MODEL_PRICES: ${MODEL_PRICES:-}
       LIVE_PRICING: ${LIVE_PRICING:-}
+      KUBERNETES_NODE: ${KUBERNETES_NODE:-}
       # the runner: set RUNNER_TOKEN and start the "live" profile; the API reaches it on the compose network
       RUNNER_URL: ${RUNNER_URL:-http://runner:4600}
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}

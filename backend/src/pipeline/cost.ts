@@ -1,6 +1,7 @@
 import { getLiveAwsRates } from '../pricing/aws-pricing';
 import { getLiveAzureRates } from '../pricing/azure-pricing';
 import { GCP_LIST_PRICES, getLiveGcpRates } from '../pricing/gcp-pricing';
+import { kubernetesNode } from '../pricing/kubernetes-node';
 import type { Provider } from './bundle/common';
 
 /**
@@ -80,7 +81,7 @@ export function sizing(provider: Provider, environment: string) {
                 dbGb: 32,
             };
         default:
-            return { replicas: prod ? 2 : 1 };
+            return { replicas: prod ? 2 : 1, requestVcpu: prod ? 0.25 : 0.1, requestGib: prod ? 0.5 : 0.25 };
     }
 }
 
@@ -236,6 +237,31 @@ function azureLines(environment: string, hasPostgres: boolean): { lines: CostLin
     return { lines, excluded: ['Log Analytics ingestion', 'active Container Apps time and requests', 'egress'] };
 }
 
+const KUBERNETES_EXCLUDED = ['the control plane', 'ingress or load balancer', 'databases', 'autoscaling above the minimum replicas', 'egress'];
+
+function kubernetesLines(environment: string): { lines: CostLine[]; excluded: string[] } {
+    const s = sizing('kubernetes', environment) as { replicas: number; requestVcpu: number; requestGib: number };
+    const node = kubernetesNode();
+    if (!node) return { lines: [], excluded: ['the workload itself: KUBERNETES_NODE is not in the form price/vCPU/GiB'] };
+    const live = node.sku ? getLiveAzureRates()?.nodeHour?.[node.sku] : undefined;
+    const hour = live ?? node.hourUsd;
+    if (!hour) return { lines: [], excluded: [`the workload itself: no price is known for a ${node.sku} node (set LIVE_PRICING=azure)`] };
+    const share = s.replicas * Math.max(s.requestVcpu / node.vcpu, s.requestGib / node.gib);
+    const what = `${node.sku ?? 'your'} node (${node.vcpu} vCPU / ${node.gib} GiB)`;
+    return {
+        lines: [
+            {
+                service: 'Share of a cluster node',
+                sku: `${s.replicas} pod${s.replicas > 1 ? 's' : ''} x ${s.requestVcpu} vCPU / ${s.requestGib} GiB requested`,
+                monthlyUsd: r2(HOURS * hour * share),
+                source: live ? 'live' : 'estimate',
+                notes: `${r2(share * 100)}% of a ${what} at $${hour}/h; idle capacity is not counted`,
+            },
+        ],
+        excluded: KUBERNETES_EXCLUDED,
+    };
+}
+
 export function estimateCost(provider: Provider, environment: string, hasPostgres: boolean, budgetUsd = 0): CostReport {
     const env = (environment || 'production').toLowerCase();
     const { lines, excluded } =
@@ -245,7 +271,7 @@ export function estimateCost(provider: Provider, environment: string, hasPostgre
               ? gcpLines(env, hasPostgres)
               : provider === 'azure'
                 ? azureLines(env, hasPostgres)
-                : { lines: [] as CostLine[], excluded: ['the Kubernetes target runs on a cluster you already pay for; its share depends on the cluster'] };
+                : kubernetesLines(env);
     const monthlyUsd = r2(lines.reduce((n, l) => n + l.monthlyUsd, 0));
     return {
         provider,
