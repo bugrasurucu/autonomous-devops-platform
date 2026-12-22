@@ -198,5 +198,6 @@ export async function refreshAwsRates(region = process.env.PRICING_REGION || 'us
 export function startAwsPricing(): void {
     if (!liveEnabled('aws')) return;
     void refreshAwsRates();
-    setInterval(() => void refreshAwsRates(), TTL_MS).unref();
+    // hourly, but prices younger than a day are kept: only a failed fetch is tried again sooner
+    setInterval(() => void refreshAwsRates(), 3600 * 1000).unref();
 }

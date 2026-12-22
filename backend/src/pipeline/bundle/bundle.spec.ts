@@ -139,6 +139,15 @@ describe('generateBundle', () => {
         expect(dep).toContain('runAsNonRoot: true');
     });
 
+    it('requests on Kubernetes what the cost model charges for', () => {
+        for (const environment of ['production', 'staging']) {
+            const s = sizing('kubernetes', environment) as { replicas: number; requestVcpu: number; requestGib: number };
+            const dep = file(generateBundle(base, { ...target, provider: 'kubernetes', region: 'default', environment }), 'k8s/deployment.yaml');
+            expect(dep).toContain(`replicas: ${s.replicas}`);
+            expect(dep).toMatch(new RegExp(`requests:\\s+cpu: ${s.requestVcpu * 1000}m\\s+memory: ${s.requestGib * 1024}Mi`));
+        }
+    });
+
     it('builds one folder of a monorepo, with a workflow and an image of its own', () => {
         const b = generateBundle({ ...base, directory: 'apps/shop' }, { ...target, provider: 'kubernetes' });
         expect(b.files.map((f) => f.path)).toEqual(expect.arrayContaining(['Dockerfile', '.dockerignore', '.github/workflows/deploy-shop-api.yml']));

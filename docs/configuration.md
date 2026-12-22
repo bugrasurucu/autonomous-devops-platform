@@ -11,6 +11,7 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | `RELEASE_PUBLIC_HOST`, `RELEASE_BIND` | Where people open released apps, and which host address they are published on |
 | `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL` | Model providers. Users can add their own keys in Settings |
 | `LIVE_PRICING` | Any of `aws`, `azure` and `gcp`, comma-separated |
+| `KUBERNETES_NODE` | The node Kubernetes workloads are priced against, as `price/vCPU/GiB`. Default `Standard_D2s_v5/2/8`. See [What is real](what-is-real.md#prices) |
 | `GCP_PRICING_API_KEY` | Google Cloud API key for live Google Cloud prices. See [What is real](what-is-real.md#prices) |
 | `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
 | `RUNNER_KUBERNETES` | `on` (on the runner) to release the Kubernetes target to a cluster. See [Kubernetes releases](#kubernetes-releases) |
