@@ -32,7 +32,8 @@ Scan and provision jobs run one tool in one container, with the files streamed i
 - non-root user (uid 10001), read-only root filesystem, memory-backed work directory
 - all capabilities dropped, `no-new-privileges`, at most 256 processes
 - 1 GB of memory (3 GB for `validate` and provisioning), 2 CPUs, a timeout, and a kill when the caller disconnects. An apply in a real account is the exception: it is never cut off, and at its time limit OpenTofu is asked to stop and write its state
-- no network for Checkov and Hadolint. `validate` and provisioning install providers from a read-only mirror that only the runner fills, from its own `MIRROR_PROVIDERS` list
+- no network for Checkov, Hadolint and the Trivy image scan. `validate` and provisioning install providers from a read-only mirror that only the runner fills, from its own `MIRROR_PROVIDERS` list
+- the Trivy image scan gets the image from `docker save` on stdin, into a work directory of `IMAGE_SCAN_MB` (runner setting, default 2048) plus 1 GB of memory. A larger image is reported `NOT RUN`
 - inputs are checked twice: no absolute or `..` paths, at most 50 files, 256 KB each, 4 MB in total
 
 Released apps run as `orbitron-live-<id>` with a memory and CPU limit, 512 processes, `no-new-privileges`, several capabilities dropped and log rotation.

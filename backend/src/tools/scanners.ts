@@ -190,6 +190,47 @@ function parseHadolint(findings: unknown[]): ExternalToolResult {
     };
 }
 
+const TRIVY_SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN'] as const;
+
+/**
+ * Trivy on the image a release just built (the runner streams `docker save` into an offline scanner job). `o` is
+ * undefined when the runner did not scan at all (it predates image scanning). Only a parsed report counts as REAL.
+ */
+export function parseTrivyImage(o: ScanOutcome | undefined): ExternalToolResult {
+    const tool = 'trivy image';
+    if (!o) return { tool, executed: false, ok: null, summary: 'the runner did not scan the image (update the runner and scanner images)' };
+    if (!o.available) return unavailable(tool, o);
+    if (o.timedOut) return timedOut(tool);
+    const why = (o.stderr.split('\n').find(Boolean) ?? 'unknown error').slice(0, 160);
+    if (o.code === 64)
+        return { tool, executed: false, ok: null, summary: 'the scanner image has no Trivy - rebuild it: docker compose --profile live build scanner' };
+    if (o.code === 71 || o.code === 72) return { tool, executed: false, ok: null, summary: `image not scanned: ${why}` };
+    let parsed: any = null;
+    try {
+        parsed = JSON.parse(o.stdout);
+    } catch {
+        /* fall through */
+    }
+    if (o.code !== 0 || !parsed?.counts) return { tool, executed: true, ok: null, summary: `trivy failed to produce a report: ${why}` };
+    const counts = Object.fromEntries(TRIVY_SEVERITIES.map((s) => [s, Number(parsed.counts[s] ?? 0)])) as Record<(typeof TRIVY_SEVERITIES)[number], number>;
+    const total = TRIVY_SEVERITIES.reduce((n, s) => n + counts[s], 0);
+    const db = typeof parsed.dbUpdatedAt === 'string' ? parsed.dbUpdatedAt.slice(0, 10) : null;
+    const listed = TRIVY_SEVERITIES.filter((s) => counts[s] > 0).map((s) => `${counts[s]} ${s}`);
+    return {
+        tool,
+        executed: true,
+        ok: counts.CRITICAL + counts.HIGH === 0,
+        summary: `${total === 0 ? 'no known vulnerabilities' : listed.join(', ')}${db ? ` (vulnerability DB of ${db})` : ''}`,
+        details: {
+            counts,
+            total,
+            top: Array.isArray(parsed.top) ? parsed.top.slice(0, 15) : [],
+            dbUpdatedAt: parsed.dbUpdatedAt ?? null,
+            os: parsed.os ?? null,
+        },
+    };
+}
+
 export async function runIacValidate(files: ArtifactFile[], binaries = ['tofu', 'terraform']): Promise<ExternalToolResult> {
     const remote = remoteScanner();
     if (remote) {

@@ -147,7 +147,7 @@ services:
       - orbitron
     restart: unless-stopped
 
-  # Scanner job image (OpenTofu + Checkov + Hadolint). Only built here; the runner starts it as an ephemeral,
+  # Scanner job image (OpenTofu + Checkov + Hadolint + Trivy). Only built here; the runner starts it as an ephemeral,
   # locked-down container per scan. `docker compose --profile live build scanner` after changing it.
   scanner:
     profiles: ["live"]

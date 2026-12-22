@@ -5,7 +5,9 @@ import { containerNameFor, remediateContainer, RemediationResult } from '../inci
 import { PrismaService } from '../prisma/prisma.service';
 import { parseAllDocuments } from 'yaml';
 import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult, ReleasePlatform } from '../runtime/container-runtime';
+import { parseTrivyImage } from '../tools/scanners';
 import type { Bundle } from './bundle';
+import { toCheck } from './checks';
 import { DOCKERIGNORE } from './bundle/dockerfile';
 import { publicReadToken, type RepoAnalysis } from './repo-analyzer';
 import type { Check, ReleaseEntry, ReleaseState, StageStatus } from './types';
@@ -210,6 +212,8 @@ export class ReleaseService {
                 durationMs: Date.now() - t0,
             },
         ];
+        // Trivy on the built image: reported for the approver, never blocking; NOT RUN when no scan result came back
+        if (res.ok || res.stage !== 'build') checks.push(toCheck('trivy', parseTrivyImage(res.imageScan), false, res.imageScan?.ms));
         if (clusterNote) checks.push(clusterNote);
         if (cluster && res.stage !== 'build') {
             const applied = res.stage === 'rollout' || res.stage === 'run';
