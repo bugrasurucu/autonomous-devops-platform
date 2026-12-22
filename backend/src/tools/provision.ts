@@ -97,7 +97,7 @@ export interface ProvisionResult {
     ok: boolean | null;
     mode: ProvisionMode;
     summary: string;
-    changes?: { create: number; update: number; delete: number; resources: Array<{ address: string; actions: string[] }> };
+    changes?: { create: number; update: number; delete: number; resources: Array<{ address: string; actions: string[]; reason?: string }> };
     outputs?: Record<string, unknown>;
 }
 
@@ -267,7 +267,7 @@ export async function destroyInfrastructure(deployId: string, approved: boolean)
 }
 
 export function summarizePlanJson(json: string): NonNullable<ProvisionResult['changes']> {
-    const empty = { create: 0, update: 0, delete: 0, resources: [] as Array<{ address: string; actions: string[] }> };
+    const empty = { create: 0, update: 0, delete: 0, resources: [] as Array<{ address: string; actions: string[]; reason?: string }> };
     try {
         const parsed = JSON.parse(json);
         for (const rc of parsed.resource_changes ?? []) {
@@ -277,7 +277,7 @@ export function summarizePlanJson(json: string): NonNullable<ProvisionResult['ch
             else if (actions.includes('delete')) empty.delete++;
             else if (actions.includes('update')) empty.update++;
             if (actions.includes('delete') && actions.includes('create')) empty.delete++;
-            empty.resources.push({ address: rc.address, actions });
+            empty.resources.push({ address: rc.address, actions, ...(rc.action_reason ? { reason: rc.action_reason } : {}) });
         }
     } catch {
         /* leave zeros */

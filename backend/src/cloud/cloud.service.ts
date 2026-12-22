@@ -152,10 +152,10 @@ export class CloudService {
                 level: r.actions.includes('delete') ? 'warning' : 'info',
                 message: r.address,
             }));
-        // a new revision of an ECS task definition always replaces the old one; nothing that runs or stores data is removed by it
-        const what = changes.resources
-            .filter((r) => r.actions.includes('delete') && !(r.actions.includes('create') && r.address.startsWith('aws_ecs_task_definition.')))
-            .map((r) => r.address);
+        // Two replacements lose nothing: a new revision of an ECS task definition, and a resource whose creation never finished
+        const harmless = (r: (typeof changes.resources)[number]) =>
+            r.actions.includes('create') && (r.address.startsWith('aws_ecs_task_definition.') || r.reason === 'replace_because_tainted');
+        const what = changes.resources.filter((r) => r.actions.includes('delete') && !harmless(r)).map((r) => r.address);
         if (what.length) {
             return check({
                 summary: `${counts}. Orbitron does not delete or replace resources in an AWS account (${what.slice(0, 3).join(', ')}${what.length > 3 ? ', ...' : ''}); apply this change with the generated workflow`,

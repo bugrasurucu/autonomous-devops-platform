@@ -10,7 +10,7 @@ Orbitron stores no AWS key. For each job it signs a token that lasts five minute
 
 ## What it does not do
 
-- It never deletes or replaces anything in your account. A plan that would do so fails the run and names the resources; apply that change with the generated workflow. A new revision of the ECS task definition is the only exception.
+- It never deletes or replaces anything in your account. A plan that would do so fails the run and names the resources; apply that change with the generated workflow. There are two exceptions, both listed for you before you approve: a new revision of the ECS task definition, and a resource whose creation never finished because an earlier apply failed or was stopped.
 - It does not remove the infrastructure when you delete the deployment. Run `tofu destroy` in the generated `infra` folder.
 - It does not push your image. Merge the generated files, and the workflow builds the image, pushes it to ECR and updates the service. Until then the ECS service has nothing to run. Orbitron and the workflow use the same state, so either can go first.
 - Google Cloud and Azure still go through the generated workflow only.
