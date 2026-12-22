@@ -611,13 +611,13 @@ test('Kubernetes releases are off unless the runner enables them; capabilities s
         assert.strictEqual(r.status, 403);
         assert.match(r.body.error, /RUNNER_KUBERNETES=on/);
         assert.deepStrictEqual(off.calls(), []);
-        assert.deepStrictEqual((await off.call('GET', '/v1/capabilities')).body, { release: true, kubernetes: false, provision: false, images: null });
+        assert.deepStrictEqual((await off.call('GET', '/v1/capabilities')).body, { release: true, kubernetes: false, provision: false, cloud: false, images: null });
     } finally {
         off.close();
     }
     const on = await setup(KUBE);
     try {
-        assert.deepStrictEqual((await on.call('GET', '/v1/capabilities')).body, { release: true, kubernetes: true, provision: false, images: 'kind:orbitron' });
+        assert.deepStrictEqual((await on.call('GET', '/v1/capabilities')).body, { release: true, kubernetes: true, provision: false, cloud: false, images: 'kind:orbitron' });
         assert.strictEqual((await on.call('POST', '/v1/release', { ...REL, platform: 'swarm' })).status, 400);
     } finally {
         on.close();
@@ -808,4 +808,41 @@ test('inspect, logs, restart, update, run and remove follow a Kubernetes release
     } finally {
         t.close();
     }
+});
+
+const CLOUD = { cloud: true };
+const cloudBody = (over = {}) => ({
+    action: 'plan', deployId: 'dep-1', region: 'us-east-1', files: TF,
+    backend: { bucket: 'state-bucket', key: 'app-stg.tfstate', region: 'eu-west-1' },
+    credentials: { accessKeyId: 'ASIAEXAMPLE', secretAccessKey: 'verysecret', sessionToken: 'sessiontoken' }, ...over,
+});
+
+test('real accounts are disabled unless the runner itself enables them, whatever else is on', async () => {
+    const t = await setup(PROV);
+    assert.strictEqual((await t.call('POST', '/v1/cloud', cloudBody())).status, 403);
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
+});
+
+test('a cloud job gets its credentials by name, never on the command line', async () => {
+    const t = await setup(CLOUD);
+    assert.strictEqual((await t.call('POST', '/v1/cloud', cloudBody())).status, 200);
+    const all = JSON.stringify(t.calls());
+    assert.ok(all.includes('AWS_SECRET_ACCESS_KEY'));
+    assert.ok(!all.includes('verysecret') && !all.includes('sessiontoken'));
+    t.close();
+});
+
+test('a cloud request with anything malformed or unapproved runs no container', async () => {
+    const t = await setup(CLOUD);
+    const digest = 'a'.repeat(64);
+    const bad = [
+        { action: 'destroy' }, { deployId: '../x' }, { region: 'moon' }, { files: [] }, { files: [{ name: 'x.sh', content: '' }] },
+        { backend: { bucket: 'B', key: 'app.tfstate', region: 'us-east-1' } }, { backend: { bucket: 'state-bucket', key: '../x', region: 'us-east-1' } }, { backend: undefined },
+        { credentials: undefined }, { credentials: { accessKeyId: 'a', secretAccessKey: 'b' } }, { credentials: { accessKeyId: 'a\nX=1', secretAccessKey: 'b', sessionToken: 'c' } },
+        { action: 'apply', digest }, { action: 'apply', digest, approved: 'true' }, { action: 'apply', approved: true }, { action: 'apply', approved: true, digest: 'x' },
+    ];
+    for (const over of bad) assert.strictEqual((await t.call('POST', '/v1/cloud', cloudBody(over))).status, 400, JSON.stringify(over));
+    assert.deepStrictEqual(t.calls(), []);
+    t.close();
 });

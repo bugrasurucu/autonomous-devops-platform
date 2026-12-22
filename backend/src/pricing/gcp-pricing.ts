@@ -264,5 +264,6 @@ export function startGcpPricing(): void {
         return;
     }
     void refreshGcpRates();
-    setInterval(() => void refreshGcpRates(), TTL_MS).unref();
+    // hourly, but prices younger than a day are kept: only a failed fetch is tried again sooner
+    setInterval(() => void refreshGcpRates(), 3600 * 1000).unref();
 }

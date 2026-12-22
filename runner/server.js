@@ -39,6 +39,12 @@ const PROVISION_HOSTS = new Set(['host.docker.internal', 'localstack']);
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d$/;
 const PROVISION_ACTIONS = new Set(['plan', 'apply', 'destroy']);
+// Real AWS accounts: there is no destroy here, on purpose.
+const CLOUD_ACTIONS = new Set(['plan', 'apply', 'discard']);
+const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const STATE_KEY_RE = /^[a-z0-9][a-z0-9-]{0,62}\.tfstate$/;
+const CREDENTIAL_RE = /^[A-Za-z0-9+/=_-]{1,8192}$/;
+const DIGEST_RE = /^[0-9a-f]{64}$/;
 const VOLUME_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const DEFAULT_MIRROR = 'hashicorp/aws=~> 6.0;hashicorp/random=~> 3.0;hashicorp/null=~> 3.0;hashicorp/archive=~> 2.0';
 const MIRROR_ITEM_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*=[~><=! 0-9.,-]{1,40}$/;
@@ -280,7 +286,13 @@ function createRunner({
     scanTimeoutMs = 180000,
     provisionTimeoutMs = 600000,
     // Provisioning is OFF unless the runner itself is told so; the API cannot turn it on.
-    provision = process.env.RUNNER_PROVISION === 'localstack',
+    // `localstack`, `aws` (real accounts, with the short-lived credentials of each request) or both, separated by a comma.
+    provision = (process.env.RUNNER_PROVISION || '').split(',').includes('localstack'),
+    cloud = (process.env.RUNNER_PROVISION || '').split(',').includes('aws'),
+    // below the hour a role session lasts, so a job is stopped in order instead of losing its access half way
+    cloudApplyTimeoutMs = 50 * 60000,
+    // tests only: a local AWS API instead of the real one
+    cloudEndpoint = process.env.CLOUD_AWS_ENDPOINT || '',
     provisionEndpoint = process.env.PROVISION_ENDPOINT || 'http://host.docker.internal:4566',
     provisionNetwork = process.env.PROVISION_NETWORK || 'bridge',
     // Provider mirror: filled by a trusted job from THIS list (never from a request), mounted read-only into jobs.
@@ -356,7 +368,7 @@ function createRunner({
      * Streams `files` into a fresh container as a tar on stdin and collects its output. `argsFor(name)` is built by us only.
      * `files` may instead be a function returning a child process whose stdout is the stream (e.g. `docker save`).
      */
-    const runJob = (files, argsFor, timeoutMs, ctx) => new Promise((resolve) => {
+    const runJob = (files, argsFor, timeoutMs, ctx, { env = {}, graceful = false } = {}) => new Promise((resolve) => {
         const feed = typeof files === 'function' ? files : null;
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-job-'));
         const finish = (r) => { fs.rm(dir, { recursive: true, force: true }, () => {}); resolve(r); };
@@ -372,16 +384,21 @@ function createRunner({
         const args = argsFor(name);
         const tar = feed ? feed() : spawn('tar', ['-c', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'ignore'] });
         tar.on('error', () => {});
-        const job = spawn(dockerBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        const job = spawn(dockerBin, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
         let stdout = '', stderr = '', timedOut = false, done = false;
         const cap = (cur, chunk) => (cur.length < SCAN_MAX_OUT ? cur + chunk.toString() : cur);
         job.stdout.on('data', (c) => { stdout = cap(stdout, c); });
         job.stderr.on('data', (c) => { stderr = cap(stderr, c); });
         tar.stdout.pipe(job.stdin);
         job.stdin.on('error', () => {});
-        const timer = setTimeout(() => { timedOut = true; execFile(dockerBin, ['rm', '-f', name], () => {}); job.kill('SIGKILL'); end(137); }, timeoutMs);
+        const timer = setTimeout(() => {
+            timedOut = true;
+            // a graceful job gets time to write its state; its own exit ends the wait
+            if (graceful) { execFile(dockerBin, ['stop', '-t', '600', name], () => {}); return; }
+            execFile(dockerBin, ['rm', '-f', name], () => {}); job.kill('SIGKILL'); end(137);
+        }, timeoutMs);
         // the caller went away (timeout, restart): stop the job instead of leaving it running with the lock held
-        if (ctx) ctx.onAbort(() => { if (!done) { execFile(dockerBin, ['rm', '-f', name], () => {}); job.kill('SIGKILL'); end(137); } });
+        if (ctx && !graceful) ctx.onAbort(() => { if (!done) { execFile(dockerBin, ['rm', '-f', name], () => {}); job.kill('SIGKILL'); end(137); } });
         const end = (code, spawnErr) => {
             if (done) return; done = true; clearTimeout(timer);
             if (spawnErr) return finish({ available: false, code: 1, stdout: '', stderr: String(spawnErr.message).slice(0, 300), timedOut: false });
@@ -771,10 +788,55 @@ function createRunner({
         } finally { provisionLocks.delete(id); }
     };
 
+    /** The .tf files of a request, checked. */
+    const tfFiles = (input) => {
+        if (!Array.isArray(input) || input.length === 0 || input.length > SCAN_MAX_FILES) throw bad(`files must be 1-${SCAN_MAX_FILES}`);
+        let total = 0;
+        return input.map((f) => {
+            const rel = safeRelPath(f && f.name);
+            if (!rel || !/\.tf$/i.test(rel) || typeof f.content !== 'string') throw bad('Only valid .tf files are accepted');
+            total += Buffer.byteLength(f.content);
+            if (Buffer.byteLength(f.content) > SCAN_MAX_FILE || total > SCAN_MAX_TOTAL) throw bad('Artifacts too large');
+            return { name: rel, content: f.content };
+        });
+    };
+
+    /**
+     * Plans or applies in a customer's AWS account. The request brings short-lived credentials, passed by name so they show
+     * in no process list. An apply is never cut off: neither a caller that went away nor the time limit kills it half way.
+     */
+    const runCloud = async (b, files, ctx) => {
+        const key = `cloud-${b.deployId}`;
+        if (provisionLocks.has(key)) throw Object.assign(new Error('another cloud job is running for this deployment'), { status: 409 });
+        if (cloudEndpoint && !PROVISION_HOSTS.has(new URL(cloudEndpoint).hostname)) throw bad('CLOUD_AWS_ENDPOINT must point at this machine');
+        provisionLocks.add(key);
+        try {
+            const vol = `orbitron-cloud-${b.deployId}`;
+            const dropVolume = () => new Promise((r) => execFile(dockerBin, ['volume', 'rm', '-f', vol], () => r()));
+            if (b.action === 'discard') { await dropVolume(); return { available: true, code: 0, stdout: '', stderr: '', timedOut: false }; }
+            if (b.action === 'apply' && !(await volumeExists(vol))) return { available: true, code: 21, stdout: '', stderr: 'the approved plan is not here', timedOut: false };
+            const env = {
+                AWS_ACCESS_KEY_ID: b.credentials.accessKeyId, AWS_SECRET_ACCESS_KEY: b.credentials.secretAccessKey, AWS_SESSION_TOKEN: b.credentials.sessionToken,
+                AWS_REGION: b.region, STATE_BUCKET: b.backend.bucket, STATE_KEY: b.backend.key, STATE_REGION: b.backend.region,
+                ...(b.action === 'apply' ? { PLAN_DIGEST: b.digest } : {}), ...(cloudEndpoint ? { AWS_ENDPOINT_URL: cloudEndpoint } : {}),
+            };
+            const mirror = await mirrorMount();
+            const apply = b.action === 'apply';
+            const res = await runJob(files, (name) => ['run', '--rm', '-i', '--name', name, '--pull', 'never', '--network', 'bridge',
+                ...(cloudEndpoint ? ['--add-host', 'host.docker.internal:host-gateway'] : []),
+                ...lockedDown(1536), '-v', `${vol}:/state`, ...mirror, '--memory', '3g', '--memory-swap', '3g', '--cpus', '2',
+                ...Object.keys(env).flatMap((k) => ['-e', k]), '--entrypoint', '/usr/local/bin/cloud', scannerImage, b.action],
+            apply ? cloudApplyTimeoutMs : provisionTimeoutMs, ctx, { env, graceful: apply });
+            // a saved plan holds values of the state, so it is kept only while it waits for an approval
+            if (apply || res.code !== 0) await dropVolume();
+            return res;
+        } finally { provisionLocks.delete(key); }
+    };
+
     const routes = {
         'POST /v1/release': async (_q, b) => runRelease(b),
         // what this runner may do; the API cannot change it (the runner's own environment decides)
-        'GET /v1/capabilities': async () => ({ release, kubernetes: release && kubernetes, provision, images: release && kubernetes ? kubeImages : null }),
+        'GET /v1/capabilities': async () => ({ release, kubernetes: release && kubernetes, provision, cloud, images: release && kubernetes ? kubeImages : null }),
         // run an image an earlier release built for the same deployment (rollback)
         'POST /v1/run': async (_q, b) => {
             if (!release) throw Object.assign(new Error('releases are disabled on this runner'), { status: 403 });
@@ -833,19 +895,25 @@ function createRunner({
             if ((b.action === 'apply' || b.action === 'destroy') && b.approved !== true) throw bad('apply/destroy require approved=true');
             const region = b.region === undefined ? 'us-east-1' : b.region;
             if (typeof region !== 'string' || !REGION_RE.test(region)) throw bad('Invalid region');
-            let files = [];
-            if (b.action !== 'destroy') {
-                if (!Array.isArray(b.files) || b.files.length === 0 || b.files.length > SCAN_MAX_FILES) throw bad(`files must be 1-${SCAN_MAX_FILES}`);
-                let total = 0;
-                for (const f of b.files) {
-                    const rel = safeRelPath(f && f.name);
-                    if (!rel || !/\.tf$/i.test(rel) || typeof f.content !== 'string') throw bad('Only valid .tf files are accepted');
-                    total += Buffer.byteLength(f.content);
-                    if (Buffer.byteLength(f.content) > SCAN_MAX_FILE || total > SCAN_MAX_TOTAL) throw bad('Artifacts too large');
-                    files.push({ name: rel, content: f.content });
-                }
-            }
+            const files = b.action === 'destroy' ? [] : tfFiles(b.files);
             return runProvision(b.action, b.deployId, files, region, ctx);
+        },
+        'POST /v1/cloud': async (_q, b, ctx) => {
+            if (!cloud) throw Object.assign(new Error('real accounts are disabled on this runner'), { status: 403 });
+            if (!CLOUD_ACTIONS.has(b.action)) throw bad('Unknown action');
+            if (typeof b.deployId !== 'string' || !ID_RE.test(b.deployId)) throw bad('Invalid deployId');
+            if (b.action === 'discard') return runCloud(b, [], ctx);
+            const matches = (re, v) => typeof v === 'string' && re.test(v);
+            if (!matches(REGION_RE, b.region)) throw bad('Invalid region');
+            const s = b.backend || {}, c = b.credentials || {};
+            if (!matches(BUCKET_RE, s.bucket) || !matches(STATE_KEY_RE, s.key) || !matches(REGION_RE, s.region)) throw bad('Invalid state location');
+            if (![c.accessKeyId, c.secretAccessKey, c.sessionToken].every((v) => matches(CREDENTIAL_RE, v))) throw bad('Short-lived credentials are required');
+            if (b.action === 'apply') {
+                if (b.approved !== true) throw bad('apply requires approved=true');
+                if (!matches(DIGEST_RE, b.digest)) throw bad('apply requires the digest of the approved plan');
+                return runCloud(b, [], ctx);
+            }
+            return runCloud(b, tfFiles(b.files), ctx);
         },
         'POST /v1/mirror/refresh': async (_q, _b, ctx) => refreshMirror(ctx),
         'POST /v1/remove': async (_q, b) => {
@@ -951,7 +1019,7 @@ function createRunner({
             if (!authorized(req)) return send(401, { error: 'unauthorized' });
             const handler = routes[`${req.method} ${url.pathname}`];
             if (!handler) return send(404, { error: 'not found' });
-            const body = req.method === 'POST' ? await readJson(req, (url.pathname === '/v1/scan' || url.pathname === '/v1/provision') ? SCAN_BODY_LIMIT : MAX_BODY) : {};
+            const body = req.method === 'POST' ? await readJson(req, (url.pathname === '/v1/scan' || url.pathname === '/v1/provision' || url.pathname === '/v1/cloud') ? SCAN_BODY_LIMIT : MAX_BODY) : {};
             const aborts = [];
             res.on('close', () => { if (!res.writableEnded) aborts.forEach((f) => f()); });
             send(200, await handler(url.searchParams, body, { onAbort: (f) => aborts.push(f) }));

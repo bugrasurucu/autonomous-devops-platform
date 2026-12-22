@@ -61,11 +61,13 @@ export class GithubService {
                 const userRes = await fetch(`https://api.github.com/users/${encodeURIComponent(rawUsername)}`, {
                     headers: { 'User-Agent': 'Orbitron-DevOps-Platform' },
                 });
+                if (userRes.status === 404) throw new BadRequestException(`GitHub has no user named ${rawUsername}`);
                 if (userRes.ok) {
                     const ghUser: any = await userRes.json();
                     resolvedLogin = ghUser.login || rawUsername;
                 }
-            } catch {
+            } catch (e) {
+                if (e instanceof BadRequestException) throw e;
                 // Allow offline/fallback connection with provided username
             }
             const marker = this.encrypt(`PUBLIC_USER:${resolvedLogin}`);
@@ -171,23 +173,6 @@ export class GithubService {
             }));
     }
 
-    async getRepo(userId: string, owner: string, repo: string): Promise<any> {
-        const token = await this.getDecryptedToken(userId);
-        const res = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
-            headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'DevOps-Platform' },
-        });
-        if (!res.ok) throw new BadRequestException('Repo not found or no access');
-        const data: any = await res.json();
-
-        return {
-            fullName: data.full_name,
-            description: data.description,
-            language: data.language,
-            defaultBranch: data.default_branch,
-            cloneUrl: data.clone_url,
-        };
-    }
-
     /** The user's GitHub token for API and source downloads, or null when only a username is connected. */
     async getRepoToken(userId: string): Promise<string | null> {
         const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { githubToken: true } });
@@ -198,12 +183,6 @@ export class GithubService {
         } catch {
             return null;
         }
-    }
-
-    private async getDecryptedToken(userId: string): Promise<string> {
-        const user = await this.prisma.user.findUnique({ where: { id: userId } });
-        if (!user?.githubToken) throw new BadRequestException('GitHub not connected');
-        return this.decrypt(user.githubToken);
     }
 
     private encrypt(text: string): string {

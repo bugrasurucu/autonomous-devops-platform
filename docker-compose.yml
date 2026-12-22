@@ -91,12 +91,16 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       MODEL_PRICES: ${MODEL_PRICES:-}
       LIVE_PRICING: ${LIVE_PRICING:-}
+      KUBERNETES_NODE: ${KUBERNETES_NODE:-}
       # the runner: set RUNNER_TOKEN and start the "live" profile; the API reaches it on the compose network
       RUNNER_URL: ${RUNNER_URL:-http://runner:4600}
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}
       RELEASE_PUBLIC_HOST: ${RELEASE_PUBLIC_HOST:-localhost}
       WATCH_INTERVAL_S: ${WATCH_INTERVAL_S:-30}
       PROVISION_MODE: ${PROVISION_MODE:-disabled}
+      # real AWS accounts (docs/aws-accounts.md)
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_PRIVATE_KEY: ${OIDC_PRIVATE_KEY:-}
     ports:
       - "3001:3001"
     healthcheck:
@@ -125,7 +129,7 @@ services:
       RUNNER_RELEASE: ${RUNNER_RELEASE:-on}
       PROBE_HOST: host.docker.internal
       RELEASE_BIND: ${RELEASE_BIND:-0.0.0.0}
-      # LocalStack provisioning jobs (off unless you set RUNNER_PROVISION=localstack on the runner)
+      # Provisioning jobs, off by default: localstack, aws (real accounts, docs/aws-accounts.md) or localstack,aws
       RUNNER_PROVISION: ${RUNNER_PROVISION:-}
       PROVISION_ENDPOINT: http://localstack:4566
       PROVISION_NETWORK: orbitron-net

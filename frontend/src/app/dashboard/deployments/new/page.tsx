@@ -20,6 +20,7 @@ export default function NewDeploymentPage() {
     const targets = useData(() => api.deployments.targets());
     const github = useData(() => api.github.status().catch(() => ({ connected: false })));
     const usage = useData(() => api.settings.usage());
+    const cloud = useData(() => api.cloud.overview().catch(() => null));
 
     const [repo, setRepo] = useState('');
     const [branch, setBranch] = useState('');
@@ -28,6 +29,8 @@ export default function NewDeploymentPage() {
     const [provider, setProvider] = useState<Provider>('aws');
     const [region, setRegion] = useState('');
     const [environment, setEnvironment] = useState('staging');
+    /** the AWS account this run would plan against, when one is connected for the environment */
+    const account = provider === 'aws' ? cloud.data?.connections.find((c) => c.environment === environment)?.account : undefined;
     const [budget, setBudget] = useState('100');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -232,13 +235,17 @@ export default function NewDeploymentPage() {
                             <li>Read the repository and detect the runtime, port and databases.</li>
                             <li>Write the Dockerfile (only if the repository has none), OpenTofu for {target?.name ?? provider}, and a GitHub Actions workflow.</li>
                             <li>Run tofu validate, Checkov and Hadolint on those files.</li>
-                            <li>Price the resources{t.provisioning === 'localstack' && provider === 'aws' ? ', then apply them to LocalStack' : ''}.</li>
-                            {environment === 'production' && <li>Wait for your approval.</li>}
+                            <li>Price the resources{!account && t.provisioning === 'localstack' && provider === 'aws' ? ', then apply them to LocalStack' : ''}.</li>
+                            {account && <li>Plan the changes in AWS account {account} with read-only access.</li>}
+                            {(environment === 'production' || account) && <li>Wait for your approval.</li>}
+                            {account && <li>Apply the plan you approved in that account. AWS bills you for what it creates.</li>}
                             <li>{t.runner === 'runner' ? 'Build the image, run it and check that it answers over HTTP.' : 'Release is skipped: no runner is configured.'}</li>
                         </ol>
-                        <p className="small muted" style={{ marginTop: 12 }}>
-                            Nothing is created in a real cloud account. To deploy for real, open the generated files as a pull request and let your CI apply them.
-                        </p>
+                        {!account && (
+                            <p className="small muted" style={{ marginTop: 12 }}>
+                                Nothing is created in a real cloud account. To deploy for real, open the generated files as a pull request and let your CI apply them.
+                            </p>
+                        )}
                         {error && (
                             <div style={{ marginTop: 14 }}>
                                 <ErrorNote error={error} />

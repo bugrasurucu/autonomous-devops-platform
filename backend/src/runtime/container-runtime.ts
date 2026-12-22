@@ -31,8 +31,22 @@ export interface RunnerCapabilities {
     release: boolean;
     kubernetes: boolean;
     provision: boolean;
+    /** plans and applies in real AWS accounts, with the short-lived credentials of each request */
+    cloud?: boolean;
     /** kind:<cluster> or registry:<host>, when Kubernetes releases are on */
     images: string | null;
+}
+
+export interface CloudJob {
+    action: 'plan' | 'apply' | 'discard';
+    deployId: string;
+    region?: string;
+    backend?: { bucket: string; key: string; region: string };
+    credentials?: { accessKeyId: string; secretAccessKey: string; sessionToken: string };
+    files?: Array<{ name: string; content: string }>;
+    /** of the approved plan; the runner applies no other */
+    digest?: string;
+    approved?: boolean;
 }
 
 export interface ReleaseRequest {
@@ -269,6 +283,7 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
                 release: r.release === true,
                 kubernetes: r.kubernetes === true,
                 provision: r.provision === true,
+                cloud: r.cloud === true,
                 images: typeof r.images === 'string' ? r.images : null,
             };
         } catch {
@@ -347,6 +362,22 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
         }
     }
     /** tofu plan/apply/destroy against LocalStack in an ephemeral job; the runner decides endpoint, network and credentials. */
+    /** Plans or applies in a real AWS account. An apply can take most of an hour (a Multi-AZ database). */
+    async cloud(body: CloudJob): Promise<ScanOutcome> {
+        try {
+            const r = await this.call('POST', '/v1/cloud', body, false, body.action === 'apply' ? 65 * 60_000 : PROVISION_TIMEOUT_MS);
+            return {
+                available: r.available !== false,
+                code: Number(r.code ?? 1),
+                stdout: String(r.stdout ?? ''),
+                stderr: String(r.stderr ?? ''),
+                timedOut: Boolean(r.timedOut),
+            };
+        } catch (e: any) {
+            return { available: false, code: 1, stdout: '', stderr: String(e?.message ?? e), timedOut: false };
+        }
+    }
+
     async provision(
         action: ProvisionAction,
         body: { deployId: string; files?: Array<{ name: string; content: string }>; region?: string; approved?: boolean },

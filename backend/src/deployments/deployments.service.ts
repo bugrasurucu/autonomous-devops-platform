@@ -6,7 +6,7 @@ import { isAdminEmail, monthStart, PLANS } from '../common/plans';
 import { GithubService } from '../github/github.service';
 import { compareProviders } from '../pipeline/cost';
 import { Bundle, Provider, resolveTarget } from '../pipeline/bundle';
-import { needsApproval, PipelineService } from '../pipeline/pipeline.service';
+import { needsApproval, usesCloudAccount, PipelineService } from '../pipeline/pipeline.service';
 import { openPullRequest } from '../pipeline/pull-request';
 import { ReleaseService } from '../pipeline/release.service';
 import { parseDirectory, parseRepoRef, RepoAnalysis } from '../pipeline/repo-analyzer';
@@ -137,7 +137,7 @@ export class DeploymentsService {
 
     async get(userId: string, deployId: string) {
         const d = await this.own(userId, deployId);
-        return { ...d, active: this.pipeline.isActive(d.id), needsApproval: needsApproval(d.environment) };
+        return { ...d, active: this.pipeline.isActive(d.id), needsApproval: needsApproval(d) };
     }
 
     async approve(userId: string, deployId: string) {
@@ -161,6 +161,7 @@ export class DeploymentsService {
             where: { id: d.id },
             data: { status: 'cancelled', pipeline: stages, error: 'Rejected at approval', completedAt: new Date() },
         });
+        await this.pipeline.discardPlan(d);
         this.pipeline.notify(next);
         return { ok: true };
     }
@@ -186,6 +187,7 @@ export class DeploymentsService {
 
     async restart(userId: string, deployId: string) {
         const d = await this.own(userId, deployId);
+        this.busy(d);
         if (!d.release) throw new BadRequestException('This deployment has not been released');
         return this.releases.heal(d);
     }
@@ -254,7 +256,15 @@ export class DeploymentsService {
         const d = await this.own(userId, deployId);
         this.busy(d);
         const results: Array<{ step: string; summary: string }> = [];
-        if (d.provider === 'aws' && provisionMode() !== 'disabled') {
+        // Orbitron never deletes in a real account; say what stays instead of implying it is gone
+        const inAccount = usesCloudAccount(d);
+        if (inAccount) {
+            await this.pipeline.discardPlan(d);
+            results.push({
+                step: 'infrastructure',
+                summary: `resources in your AWS account were not touched: remove them with "tofu destroy" in the generated infra folder`,
+            });
+        } else if (d.provider === 'aws' && provisionMode() !== 'disabled') {
             const r = await destroyInfrastructure(d.deployId, true);
             results.push({ step: 'infrastructure', summary: r.summary });
         }

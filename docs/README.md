@@ -23,5 +23,6 @@ Each stage of a run carries one label. Nothing is filled in to look complete.
 | Know what is built, what is modelled and what is planned | [What is real](what-is-real.md) |
 | Understand each stage, the agents and the generated files | [The pipeline](pipeline.md) |
 | Bring in alerts and send notifications | [Incidents and notifications](incidents.md) |
+| Let it create infrastructure in your AWS account | [Applying to your AWS account](aws-accounts.md) |
 | Run it for a team | [Configuration](configuration.md) and [Self-hosting](self-hosting.md) |
 | Check the boundaries before you trust it | [Security model](security.md) and [Architecture](architecture.md) |

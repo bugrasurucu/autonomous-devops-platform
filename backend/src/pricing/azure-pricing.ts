@@ -4,6 +4,7 @@
  * Pure parsing + opt-in (LIVE_PRICING=azure) cached refresh; any failure keeps the static estimates.
  */
 import { Logger } from '@nestjs/common';
+import { kubernetesNode } from './kubernetes-node';
 import { liveEnabled } from './live-pricing';
 
 export interface AzureItem {
@@ -22,6 +23,8 @@ export interface AzureRates {
     pgB1msHour: number;
     pgStorageGbMonth: number;
     acrBasicDay: number;
+    /** Linux pay-as-you-go price per hour of the VM size the Kubernetes target is charged against */
+    nodeHour?: Record<string, number>;
 }
 
 const pick = (items: AzureItem[], f: (i: AzureItem) => boolean): number | null => {
@@ -58,6 +61,11 @@ export function parseAzureRates(region: string, containerApps: AzureItem[], post
         pgStorageGbMonth: pgStorageGbMonth,
         acrBasicDay: acrBasicDay,
     };
+}
+
+/** Pure: the Linux pay-as-you-go hour of a VM size. The same size is also listed for Windows, Spot and Low Priority. */
+export function parseNodeHour(items: AzureItem[], sku: string): number | null {
+    return pick(items, (i) => i.skuName === sku && !/Windows/i.test(i.productName) && !/Spot|Low Priority/i.test(i.meterName) && i.unitOfMeasure === '1 Hour');
 }
 
 const HOURS = 730;
@@ -132,18 +140,24 @@ export async function refreshAzureRates(region = process.env.AZURE_PRICING_REGIO
     inflight = (async () => {
         try {
             const base = `armRegionName eq '${region}' and priceType eq 'Consumption'`;
-            const [ca, pg, acr] = await Promise.all([
+            const sku = kubernetesNode()?.sku;
+            const [ca, pg, acr, vm] = await Promise.all([
                 query(`${base} and serviceName eq 'Azure Container Apps' and skuName eq 'Standard'`),
                 query(
                     `${base} and serviceName eq 'Azure Database for PostgreSQL' and (contains(productName,'Flexible Server Burstable BS Series Compute') or productName eq 'Azure Database for PostgreSQL Flex Server Storage')`,
                 ),
                 query(`${base} and serviceName eq 'Container Registry' and skuName eq 'Basic'`),
+                // one missing node price must not cost the other lines theirs
+                sku ? query(`${base} and serviceName eq 'Virtual Machines' and armSkuName eq '${sku}'`).catch((): AzureItem[] => []) : [],
             ]);
             const rates = parseAzureRates(region, ca, pg, acr);
             if (!rates) {
                 logger.warn('Azure prices fetched but expected meters were not found; keeping estimates');
                 return cached;
             }
+            const node = sku ? parseNodeHour(vm, sku) : null;
+            if (node) rates.nodeHour = { [sku]: node };
+            else if (sku) logger.warn(`no live price found for a ${sku} node; keeping the estimate`);
             cached = rates;
             logger.log(`live Azure prices loaded for ${region}`);
             return rates;
@@ -160,5 +174,6 @@ export async function refreshAzureRates(region = process.env.AZURE_PRICING_REGIO
 export function startAzurePricing(): void {
     if (!liveEnabled('azure')) return;
     void refreshAzureRates();
-    setInterval(() => void refreshAzureRates(), TTL_MS).unref();
+    // hourly, but prices younger than a day are kept: only a failed fetch is tried again sooner
+    setInterval(() => void refreshAzureRates(), 3600 * 1000).unref();
 }

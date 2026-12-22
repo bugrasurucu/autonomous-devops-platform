@@ -101,7 +101,15 @@ export class AuthService {
      * Otherwise plan changes must go through Stripe checkout + webhook.
      */
     private async assertPlanChangeAllowed(userId: string, plan: string) {
-        if (plan === 'free') return; // downgrades are always allowed
+        if (plan === 'free') {
+            // a downgrade is always allowed, but a Stripe subscription would go on charging: it is cancelled in the portal
+            const paying = await this.prisma.organization.findFirst({
+                where: { stripeSubId: { not: null }, members: { some: { userId, role: 'owner' } } },
+                select: { id: true },
+            });
+            if (paying && process.env.STRIPE_SECRET_KEY) throw new ForbiddenException('Cancel the subscription in the billing portal first');
+            return;
+        }
         const user = await this.prisma.user.findUnique({ where: { id: userId } });
         if (user && isAdminEmail(user.email)) return;
 
@@ -115,7 +123,7 @@ export class AuthService {
     }
 
     async upgradePlan(userId: string, plan: string) {
-        if (!(plan in PLANS)) throw new ConflictException('Invalid plan: ' + plan);
+        if (!Object.hasOwn(PLANS, plan ?? '')) throw new ConflictException('Invalid plan: ' + plan);
         await this.assertPlanChangeAllowed(userId, plan);
         const limits = PLANS[plan as keyof typeof PLANS];
         const user = await this.prisma.user.update({

@@ -10,7 +10,7 @@ const RUN: { s: Stamp; label: string; tool: string; t: string; out: React.ReactN
     { s: 'real', label: 'REAL', tool: 'checkov', t: '2.1 s', out: <><em>3 failed</em> · 41 passed · CKV_AWS_18 S3 access logging</> },
     { s: 'real', label: 'REAL', tool: 'hadolint', t: '0.2 s', out: <><em>1 warning</em> · DL3008 pin apt package versions</> },
     { s: 'real', label: 'REAL', tool: 'tofu plan', t: '6.0 s', out: <><em>+1 to add</em>, 0 to change, 0 to destroy (LocalStack)</> },
-    { s: 'real', label: 'REAL', tool: 'aws prices', t: '2.2 s', out: <>production <em>$76.77/mo</em> from the public price list</> },
+    { s: 'real', label: 'REAL', tool: 'aws prices', t: '2.2 s', out: <>production <em>$154.43/mo</em> from the public price list</> },
     { s: 'held', label: 'HELD', tool: 'tofu apply', t: '—', out: <>waiting for your approval, nothing has been created</> },
     { s: 'notrun', label: 'NOT RUN', tool: 'gcp prices', t: '—', out: <>no API key configured, showing a static estimate instead</> },
 ];
@@ -29,10 +29,10 @@ const LEDGER: Row[] = [
 ];
 
 const PRICES: { cloud: string; lines: string; total: string; stamp: Stamp; label: string }[] = [
-    { cloud: 'AWS', lines: 'Fargate ARM 28.84 · RDS t4g.small 25.66 · ALB 22.27', total: '76.77', stamp: 'real', label: 'LIVE' },
-    { cloud: 'Azure', lines: 'Container Apps 23.65 · PostgreSQL B1ms 16.09 · ACR 5.07', total: '44.81', stamp: 'real', label: 'LIVE' },
-    { cloud: 'GCP', lines: 'Cloud Run 22.50 · Cloud SQL 21.90 · Load balancing 11.20', total: '55.60', stamp: 'notrun', label: 'ESTIMATE' },
-    { cloud: 'Kubernetes', lines: 'Node share 28.00 · CloudNativePG 8.50 · Ingress 9.00', total: '45.50', stamp: 'notrun', label: 'ESTIMATE' },
+    { cloud: 'AWS', lines: 'Fargate 36.04 · RDS t4g.small Multi-AZ 51.32 · ALB 22.27 · NAT, IPv4 and KMS 44.80', total: '154.43', stamp: 'real', label: 'LIVE' },
+    { cloud: 'Azure', lines: 'Container Apps 11.83 · PostgreSQL D2ds v5 133.62 · ACR 5.07', total: '150.52', stamp: 'real', label: 'LIVE' },
+    { cloud: 'GCP', lines: 'Cloud Run 52.56 · Cloud SQL high availability 102.02', total: '154.58', stamp: 'notrun', label: 'ESTIMATE' },
+    { cloud: 'Kubernetes', lines: '25% of a D2s v5 node; database not included', total: '17.52', stamp: 'real', label: 'LIVE' },
 ];
 
 const PLANS = [
@@ -132,7 +132,7 @@ export default function Landing() {
                 <div className="ln-wrap">
                     <h2>Prices from the price list, not from a guess.</h2>
                     <p className="intro">
-                        AWS and Azure lines are read from each cloud&apos;s public price list, no account or key needed. The rest are
+                        AWS, Azure and Kubernetes node prices are read from the clouds&apos; public price lists, no account or key needed. The rest are
                         marked ESTIMATE so you never mistake a model for a quote. Production workload, monthly, USD.
                     </p>
                     <div className="body ln-white">
@@ -148,7 +148,7 @@ export default function Landing() {
                                     </tr>
                                 ))}
                             </tbody>
-                            <tfoot><tr><td colSpan={4} style={{ fontWeight: 400, color: 'var(--ink-3)', fontSize: 14 }}>NAT gateway, data transfer and public IPv4 are not included. Live figures: us-east-1 and eastus.</td></tr></tfoot>
+                            <tfoot><tr><td colSpan={4} style={{ fontWeight: 400, color: 'var(--ink-3)', fontSize: 14 }}>An app with PostgreSQL, December 2026, us-east-1 and eastus. LIVE totals include some list-price lines, such as the NAT gateway. Data transfer and logs are not included.</td></tr></tfoot>
                         </table>
                     </div>
                 </div>

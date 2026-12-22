@@ -23,6 +23,13 @@ export function orgSlugBase(name: string): string {
     return base || words[0]?.slice(0, 40) || 'org';
 }
 
+/** One CSV cell. A value a spreadsheet would run as a formula gets a leading apostrophe, so it stays text. */
+export function csvCell(value: string | null | undefined): string {
+    const v = value ?? '';
+    const text = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 @Injectable()
 export class TenantsService {
     constructor(private prisma: PrismaService) {}
@@ -53,11 +60,20 @@ export class TenantsService {
         return membership?.org ?? null;
     }
 
+    /** The organization's plan and its owners': the deployment limit is counted per user, the token budget per organization. */
     async updatePlan(orgId: string, plan: Plan) {
-        return this.prisma.organization.update({
-            where: { id: orgId },
-            data: { plan, monthlyTokenBudget: PLAN_TOKEN_BUDGETS[plan] },
-        });
+        const deploys = PLANS[plan].deploysPerMonth;
+        const [org] = await this.prisma.$transaction([
+            this.prisma.organization.update({
+                where: { id: orgId },
+                data: { plan, monthlyTokenBudget: PLAN_TOKEN_BUDGETS[plan] },
+            }),
+            this.prisma.user.updateMany({
+                where: { orgMemberships: { some: { orgId, role: 'owner' } } },
+                data: { plan, deployLimit: deploys === -1 ? 999999 : deploys },
+            }),
+        ]);
+        return org;
     }
 
     /**
@@ -92,9 +108,7 @@ export class TenantsService {
         const logs = await this.getAuditLogs(userId, 200);
         if (format === 'csv') {
             const header = 'id,action,resource,ipAddress,createdAt,metadata';
-            const rows = logs.map((l) =>
-                [l.id, l.action, l.resource || '', l.ipAddress || '', l.createdAt.toISOString(), `"${(l.metadata || '').replace(/"/g, '""')}"`].join(','),
-            );
+            const rows = logs.map((l) => [l.id, l.action, l.resource, l.ipAddress, l.createdAt.toISOString(), l.metadata].map(csvCell).join(','));
             return { format: 'csv', count: logs.length, data: [header, ...rows].join('\n') };
         }
         return { format: 'json', count: logs.length, data: logs };

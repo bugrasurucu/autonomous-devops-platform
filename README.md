@@ -18,8 +18,8 @@ Every result says whether it ran. `REAL` is a tool's own output. `NOT RUN` means
 | Generate | Writes and stores the bundle: Dockerfile, OpenTofu or Kubernetes manifests, a GitHub Actions workflow |
 | Validate and scan | `tofu validate`, Checkov and Hadolint in throw-away containers with no network; Trivy on the built image at release |
 | Cost and budget | Prices the architecture, live from the AWS and Azure price lists, and from Google's catalog with an API key, when enabled |
-| Approval | Production waits for a person |
-| Provision | `tofu apply` against LocalStack when enabled |
+| Approval | Production waits for a person, and so does every change to a real AWS account |
+| Provision | Applies the approved plan in your AWS account, or runs `tofu apply` against LocalStack, when enabled |
 | Build, run and probe | Builds the image at the analyzed commit, runs it with limits (or applies the Kubernetes manifests to a cluster) and probes it, then keeps it answering |
 
 Each stage, the agents behind them and what the bundle contains: [The pipeline](docs/pipeline.md).
@@ -99,7 +99,7 @@ npm run test:e2e:release   # one full release from the browser, with a runner on
 
 ## Roadmap
 
-1. **Apply to real cloud accounts** from the runner, with short-lived OIDC credentials injected into the job, behind the same approval.
+1. **A first run against AWS itself.** [Applying to an AWS account](docs/aws-accounts.md) is built and tested against a local AWS API; Google Cloud and Azure come after it.
 2. **Google Cloud prices checked against the live catalog.** They are read from the Cloud Billing Catalog when `GCP_PRICING_API_KEY` is set, but the SKU matching has only been tested against sample responses, because the catalog answers only with a key from your own project.
 
 The reasoning behind the current design, and what was removed, is in the [design notes](docs/design-notes.md).
