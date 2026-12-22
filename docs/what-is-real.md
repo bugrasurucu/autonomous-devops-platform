@@ -11,6 +11,7 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | Releases to Kubernetes | Real with the runner and a cluster | The Kubernetes target's generated manifests, applied to a cluster you give the runner. Without one, it runs as a container and the release says so. CI releases to a kind cluster on every change |
 | Release watcher and incidents | Real | Plus an Alertmanager webhook and optional Prometheus rules |
 | `tofu plan` and `apply` | Real against LocalStack | Opt in on the API and on the runner. `apply` and `destroy` need approval on both |
+| Plan and apply in your AWS account | Built, not yet run against AWS itself | Tested end to end against a local AWS API and a token service that checks signatures and trust. Off by default. See [Applying to your AWS account](aws-accounts.md) |
 | AWS and Azure prices | Real when `LIVE_PRICING` is set | Public price lists, no account. Cached for 24 hours |
 | Google Cloud prices | Estimate, or live with an API key | With `GCP_PRICING_API_KEY`, read from the Cloud Billing Catalog. The matching is tested on sample responses only, not yet on Google's API |
 | Kubernetes prices | Real when `LIVE_PRICING` includes `azure`, or at your own node price | The workload's share of one node, from the requests in its manifests. The control plane, ingress and databases are not included |

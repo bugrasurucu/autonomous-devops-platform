@@ -7,11 +7,13 @@ import { Confirm, ErrorNote, Loading, PageHead, Panel, useData } from '@/compone
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { ago } from '@/lib/format';
+import { CloudAccounts } from './CloudAccounts';
 
 const SECTIONS = [
     { id: 'profile', label: 'Profile' },
     { id: 'models', label: 'Model keys' },
     { id: 'github', label: 'GitHub' },
+    { id: 'cloud', label: 'AWS accounts' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'security', label: 'Password and sign-in' },
     { id: 'data', label: 'Your data' },
@@ -45,6 +47,7 @@ function Settings() {
                     {section === 'profile' && <Profile />}
                     {section === 'models' && <ModelKeys />}
                     {section === 'github' && <GitHub />}
+                    {section === 'cloud' && <CloudAccounts />}
                     {section === 'notifications' && <Notifications />}
                     {section === 'security' && <Security />}
                     {section === 'data' && <YourData />}

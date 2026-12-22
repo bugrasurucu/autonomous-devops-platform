@@ -82,6 +82,7 @@ export default function DeploymentPage() {
     };
 
     const waitingApproval = d.status === 'awaiting_approval';
+    const cloudPlan = cloudPlanOf(d);
     const finished = !d.active && ['success', 'failed', 'cancelled'].includes(d.status);
     const verify = d.pipeline?.find((s) => s.id === 'verify');
 
@@ -122,9 +123,11 @@ export default function DeploymentPage() {
                 <div className="notice" style={{ marginBottom: 18, alignItems: 'center' }}>
                     <Icon name="lock" />
                     <div style={{ flex: 1 }}>
-                        <strong>Production waits for you.</strong> {verify?.summary ? `Scans: ${verify.summary}. ` : ''}
+                        <strong>{cloudPlan ? `AWS account ${cloudPlan.account} waits for you.` : 'Production waits for you.'}</strong> {verify?.summary ? `Scans: ${verify.summary}. ` : ''}
                         {d.costReport ? `Estimated ${usd(d.costReport.monthlyUsd)} a month${d.costReport.budgetUsd ? ` against a ${usd(d.costReport.budgetUsd, 0)} budget` : ''}. ` : ''}
-                        Approving continues with provisioning and the release.
+                        {cloudPlan
+                            ? `Approving creates ${cloudPlan.create} and changes ${cloudPlan.update} resources in that account, and you pay AWS for them. Orbitron cannot remove them for you afterwards.`
+                            : 'Approving continues with provisioning and the release.'}
                     </div>
                     <div className="row">
                         <button className="btn-ghost btn-sm" onClick={() => setConfirm('reject')} disabled={busy}>
@@ -221,7 +224,7 @@ function Ledger({ stages, ended }: { stages: Stage[]; ended: boolean }) {
                                             </div>
                                             {!!c.findings?.length && (
                                                 <ul className="findings">
-                                                    {c.findings.slice(0, 40).map((f, k) => (
+                                                    {c.findings.slice(0, c.cloudPlan ? undefined : 40).map((f, k) => (
                                                         <li key={`${f.id}-${k}`}>
                                                             <span className={`mono lvl-${f.level}`}>{f.level}</span>
                                                             <span>
@@ -230,7 +233,7 @@ function Ledger({ stages, ended }: { stages: Stage[]; ended: boolean }) {
                                                             </span>
                                                         </li>
                                                     ))}
-                                                    {c.findings.length > 40 && <li className="muted">and {c.findings.length - 40} more</li>}
+                                                    {!c.cloudPlan && c.findings.length > 40 && <li className="muted">and {c.findings.length - 40} more</li>}
                                                 </ul>
                                             )}
                                         </div>
@@ -602,11 +605,25 @@ function AnalysisView({ d }: { d: Deployment }) {
     );
 }
 
+/** The plan against a real account that this run would apply, if it changes anything. */
+const cloudPlanOf = (d: Deployment) => {
+    const plan = (d.pipeline ?? []).flatMap((s) => s.checks).find((c) => c.cloudPlan)?.cloudPlan;
+    return plan && plan.create + plan.update > 0 ? plan : undefined;
+};
+
 /* ── One dialog for every action that changes something ── */
 
 function ConfirmFor({ pending, d, busy, onConfirm, onClose }: { pending: Pending; d: Deployment; busy: boolean; onConfirm: (p: Exclude<Pending, null>) => void; onClose: () => void }) {
+    const cloudPlan = cloudPlanOf(d);
+    const inAccount = (d.pipeline ?? []).some((s) => s.checks.some((c) => c.id === 'cloud-plan'));
     const copy: Record<string, { title: string; body: React.ReactNode; label: string; danger?: boolean }> = {
-        approve: { title: 'Approve this production deployment?', body: 'The pipeline continues: it provisions what the target supports locally, builds the image and runs it.', label: 'Approve' },
+        approve: cloudPlan
+            ? {
+                  title: `Change AWS account ${cloudPlan.account}?`,
+                  body: `Orbitron applies the plan you see on this page and nothing else: ${cloudPlan.create} resources created, ${cloudPlan.update} changed. AWS bills you for them from then on.`,
+                  label: 'Approve and apply',
+              }
+            : { title: 'Approve this production deployment?', body: 'The pipeline continues: it provisions what the target supports locally, builds the image and runs it.', label: 'Approve' },
         reject: { title: 'Reject this deployment?', body: 'The run stops here. Nothing is provisioned or released.', label: 'Reject', danger: true },
         rerun: { title: 'Run the pipeline again?', body: 'It downloads the latest commit of the branch and runs every stage again. Production waits for approval again.', label: 'Run again' },
         restart: { title: d.release?.status === 'stopped' ? 'Start the release again?' : 'Restart the container?', body: 'The container restarts (with more memory if it was killed for memory) and is probed. If it was removed, it is started again from its image.', label: d.release?.status === 'stopped' ? 'Start again' : 'Restart' },
@@ -621,8 +638,8 @@ function ConfirmFor({ pending, d, busy, onConfirm, onClose }: { pending: Pending
             ),
             label: 'Open pull request',
         },
-        destroy: { title: 'Destroy what this deployment created?', body: `The container and its images are removed${d.provider === 'aws' ? ', and the LocalStack resources are destroyed' : ''}. The record and its files stay.`, label: 'Destroy', danger: true },
-        remove: { title: 'Delete this deployment?', body: 'Its resources are destroyed and the record, files and history are deleted. This cannot be undone.', label: 'Delete', danger: true },
+        destroy: { title: 'Destroy what this deployment created?', body: `The container and its images are removed${inAccount ? '. What was created in your AWS account stays there: remove it with tofu destroy in the generated infra folder' : d.provider === 'aws' ? ', and the LocalStack resources are destroyed' : ''}. The record and its files stay.`, label: 'Destroy', danger: true },
+        remove: { title: 'Delete this deployment?', body: `${inAccount ? 'What was created in your AWS account stays there and keeps costing money until you remove it.' : 'Its resources are destroyed.'} The record, files and history are deleted. This cannot be undone.`, label: 'Delete', danger: true },
     };
     const key: string | null = pending === null ? null : typeof pending === 'object' ? 'rollback' : pending;
     const c: { title: string; body: React.ReactNode; label: string; danger?: boolean } | null =

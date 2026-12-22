@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Deployment } from '../generated/prisma/client';
 import { AgentRuntimeService } from '../agents/agent-runtime.service';
+import { CloudService } from '../cloud/cloud.service';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { applyInfrastructure, provisionMode } from '../tools/provision';
@@ -12,7 +13,7 @@ import { deploymentCostUsd, deploymentsTotal, stageSeconds } from './metrics';
 import { localstackFiles } from './provision';
 import { ReleaseService } from './release.service';
 import { analyzeRepository, publicReadToken, RepoAnalysis } from './repo-analyzer';
-import { Check, freshPipeline, Review, STAGES, StageId, StageRecord, StageStatus } from './types';
+import { Check, CloudPlan, freshPipeline, Review, STAGES, StageId, StageRecord, StageStatus } from './types';
 
 interface StageResult {
     status: StageStatus;
@@ -21,7 +22,19 @@ interface StageResult {
     review?: Review;
 }
 
-export const needsApproval = (environment: string) => environment === 'production';
+/** The saved plan of this run that would change a real account, if there is one. */
+export function cloudPlanOf(d: Pick<Deployment, 'pipeline'>): CloudPlan | null {
+    const stages = (d.pipeline as unknown as StageRecord[] | null) ?? [];
+    const plan = stages.flatMap((s) => s.checks ?? []).find((c) => c.cloudPlan)?.cloudPlan;
+    return plan && plan.create + plan.update > 0 ? plan : null;
+}
+
+/** Whether this run looked at a real account, with or without something to change there. */
+export const usesCloudAccount = (d: Pick<Deployment, 'pipeline'>) =>
+    ((d.pipeline as unknown as StageRecord[] | null) ?? []).some((s) => (s.checks ?? []).some((c) => c.id === 'cloud-plan'));
+
+/** Production always, and any environment whose run would change a real AWS account. */
+export const needsApproval = (d: Pick<Deployment, 'environment' | 'pipeline'>) => d.environment === 'production' || cloudPlanOf(d) !== null;
 
 /**
  * Runs a deployment through its stages, in order, one deployment at a time per id. Every stage records the checks
@@ -39,6 +52,7 @@ export class PipelineService implements OnModuleInit {
         private readonly agents: AgentRuntimeService,
         private readonly github: GithubService,
         private readonly releases: ReleaseService,
+        private readonly cloud: CloudService,
     ) {}
 
     /** Runs that were in flight when the server stopped cannot finish; say so instead of leaving them "running". */
@@ -106,15 +120,22 @@ export class PipelineService implements OnModuleInit {
 
             for (const def of STAGES.slice(fromIndex)) {
                 if (def.id === 'approval') {
-                    if (needsApproval(d.environment) && !d.approvedAt) {
+                    const plan = cloudPlanOf(d);
+                    if (needsApproval(d) && !d.approvedAt) {
                         await this.setStage(id, 'approval', {
                             status: 'waiting',
-                            summary: 'Production changes wait for a person to approve them.',
+                            summary: plan
+                                ? `Approving creates ${plan.create} and changes ${plan.update} resources in AWS account ${plan.account}, on that account's bill.`
+                                : 'Production changes wait for a person to approve them.',
                             startedAt: new Date().toISOString(),
                         });
                         d = await this.prisma.deployment.update({ where: { id }, data: { status: 'awaiting_approval' } });
                         this.emit(d);
-                        await this.activity(d, `${d.projectName}: waiting for approval to apply and release to production`, 'warning');
+                        await this.activity(
+                            d,
+                            `${d.projectName}: waiting for approval to ${plan ? `change AWS account ${plan.account}` : 'apply and release to production'}`,
+                            'warning',
+                        );
                         this.events.emit('deploy.approval', { userId: d.userId, deployId: d.deployId, projectName: d.projectName, monthlyUsd: d.cost });
                         deploymentsTotal.inc({ provider: d.provider, environment: d.environment, result: 'awaiting_approval' });
                         return;
@@ -135,6 +156,7 @@ export class PipelineService implements OnModuleInit {
                 stageSeconds.observe({ stage: def.id, status: result.status }, (Date.now() - stageStart) / 1000);
                 d = await this.setStage(id, def.id, { ...result, finishedAt: new Date().toISOString() });
                 if (result.status === 'failed') {
+                    await this.discardPlan(d);
                     d = await this.prisma.deployment.update({
                         where: { id },
                         data: {
@@ -242,6 +264,9 @@ export class PipelineService implements OnModuleInit {
     private async verify(d: Deployment): Promise<StageResult> {
         const bundle = d.bundle as unknown as Bundle;
         const checks = await verifyBundle(bundle);
+        // the account is only looked at once the generated files passed their own checks
+        const cloudPlan = verdict(checks) === 'failed' ? null : await this.cloud.plan(d, bundle);
+        if (cloudPlan) checks.push(cloudPlan);
         const status = verdict(checks);
         const ran = checks.filter((c) => c.executed).length;
         const summary = ran === 0 ? 'No scanner could run (start the runner or install the tools)' : describeChecks(checks);
@@ -291,6 +316,11 @@ export class PipelineService implements OnModuleInit {
         return { status: report.lines.length ? 'passed' : 'skipped', summary: check.summary, checks: [check], review };
     }
 
+    /** A plan nobody will apply is removed from the runner. */
+    async discardPlan(d: Pick<Deployment, 'deployId' | 'pipeline'>) {
+        if (cloudPlanOf(d)) await this.cloud.discard(d.deployId);
+    }
+
     private async provision(d: Deployment): Promise<StageResult> {
         const skipped = (summary: string): StageResult => ({
             status: 'skipped',
@@ -302,6 +332,18 @@ export class PipelineService implements OnModuleInit {
                 d.provider === 'kubernetes'
                     ? "Kubernetes has no infrastructure to provision: the release stage applies the manifests to the runner's cluster when it has one, and the generated workflow applies them to yours"
                     : `LocalStack emulates AWS only; the generated workflow applies this ${d.provider.toUpperCase()} infrastructure in your account`,
+            );
+        }
+        if (await this.cloud.connectionFor(d)) {
+            const planned = cloudPlanOf(d);
+            if (planned) {
+                const check = await this.cloud.apply(d, planned.digest);
+                return { status: check.ok ? 'passed' : 'failed', summary: check.summary, checks: [check] };
+            }
+            const made = ((d.pipeline as unknown as StageRecord[]) ?? []).flatMap((s) => s.checks).find((c) => c.id === 'cloud-plan');
+            await this.cloud.discard(d.deployId);
+            return skipped(
+                made?.ok ? 'the AWS account already matches the generated files' : 'there is no plan for the connected AWS account, so nothing is applied',
             );
         }
         if (provisionMode() === 'disabled') return skipped('PROVISION_MODE is not "localstack", so nothing is applied');

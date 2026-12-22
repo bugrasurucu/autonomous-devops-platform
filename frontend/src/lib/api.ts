@@ -160,6 +160,18 @@ export const api = {
         usage: () => request<Usage>('/settings/usage'),
     },
 
+    cloud: {
+        overview: () =>
+            request<{
+                /** null when this server is not set up to reach AWS accounts */
+                issuer: string | null;
+                subjects: Record<string, string>;
+                connections: Array<{ environment: string; account: string; roleArn: string; stateBucket: string; stateRegion: string; verifiedAt: string | null }>;
+            }>('/cloud'),
+        save: (environment: string, data: { roleArn: string; stateBucket: string; stateRegion: string }) => request(`/cloud/${environment}`, { method: 'PUT', body: JSON.stringify(data) }),
+        remove: (environment: string) => request(`/cloud/${environment}`, { method: 'DELETE' }),
+    },
+
     github: {
         oauthUrl: () => request<{ url: string; configured?: boolean }>('/github/oauth-url'),
         status: () => request<{ connected: boolean; username?: string | null }>('/github/status'),

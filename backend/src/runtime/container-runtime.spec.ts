@@ -82,6 +82,7 @@ describe('RemoteRunnerRuntime', () => {
             release: true,
             kubernetes: true,
             provision: false,
+            cloud: false,
             images: 'kind:orbitron',
         });
         expect(now.calls[0]).toMatchObject({ url: 'http://runner:4600/v1/capabilities', method: 'GET' });

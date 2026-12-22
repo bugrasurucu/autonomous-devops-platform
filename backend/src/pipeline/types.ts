@@ -23,6 +23,16 @@ export interface Check {
     summary: string;
     findings?: Finding[];
     durationMs?: number;
+    /** a saved plan against a real account; approving the deployment applies exactly this one */
+    cloudPlan?: CloudPlan;
+}
+
+export interface CloudPlan {
+    /** SHA-256 of the plan file on the runner */
+    digest: string;
+    account: string;
+    create: number;
+    update: number;
 }
 
 export interface Review {
@@ -80,7 +90,7 @@ export const STAGES: Array<{ id: StageId; title: string; agentId: AgentId | null
     { id: 'verify', title: 'Validate and scan', agentId: 'pipeline-agent' },
     { id: 'cost', title: 'Cost and budget', agentId: 'finops-agent' },
     { id: 'approval', title: 'Approval', agentId: null },
-    { id: 'provision', title: 'Provision (LocalStack)', agentId: 'infra-agent' },
+    { id: 'provision', title: 'Provision infrastructure', agentId: 'infra-agent' },
     { id: 'release', title: 'Build, run and probe', agentId: 'sre-agent' },
 ];
 

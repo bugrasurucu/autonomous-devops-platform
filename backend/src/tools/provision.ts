@@ -8,8 +8,8 @@ import { ScanOutcome } from '../runtime/container-runtime';
  * Real OpenTofu provisioning against a LOCAL emulator (LocalStack Community) — free, no cloud account.
  *
  * Safety model:
- *  - Disabled unless PROVISION_MODE=localstack. There is deliberately no "aws" mode yet: pointing this
- *    at a real account needs scoped OIDC credentials and an isolated runner (see README roadmap).
+ *  - Disabled unless PROVISION_MODE=localstack. This path never reaches a real account; that is
+ *    src/cloud/cloud.service.ts, with its own runner route, credentials and approval.
  *  - The endpoint is fixed to localhost; callers cannot choose it. Credentials are dummy values.
  *  - apply / destroy require an explicit `approved` flag.
  *  - Each deployment gets its own workspace dir (local state) so destroy can find what apply created.
@@ -137,7 +137,7 @@ export function parseJobOutput(stdout: string): { planJson: string; outputJson: 
     return { planJson, outputJson };
 }
 
-function outputsFrom(json: string): Record<string, unknown> {
+export function outputsFrom(json: string): Record<string, unknown> {
     try {
         const parsed = JSON.parse(json || '{}');
         return Object.fromEntries(Object.entries(parsed).map(([k, v]: [string, any]) => [k, v?.sensitive ? '(sensitive)' : v?.value]));

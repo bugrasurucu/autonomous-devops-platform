@@ -110,8 +110,9 @@ model Organization {
   createdAt          DateTime @default(now()) @map("created_at")
   updatedAt          DateTime @updatedAt @map("updated_at")
 
-  members     OrganizationMember[]
-  tokenUsages TokenUsage[]
+  members          OrganizationMember[]
+  tokenUsages      TokenUsage[]
+  cloudConnections CloudConnection[]
 
   @@map("organizations")
 }
@@ -178,38 +179,38 @@ model ApiKey {
 }
 
 model Deployment {
-  id           String        @id @default(uuid())
-  userId       String        @map("user_id")
-  projectId    String?       @map("project_id")
-  deployId     String        @unique @map("deploy_id")
-  projectName  String        @map("project_name")
-  githubRepo   String?       @map("github_repo")
-  githubBranch String?       @map("github_branch")
+  id            String        @id @default(uuid())
+  userId        String        @map("user_id")
+  projectId     String?       @map("project_id")
+  deployId      String        @unique @map("deploy_id")
+  projectName   String        @map("project_name")
+  githubRepo    String?       @map("github_repo")
+  githubBranch  String?       @map("github_branch")
   /// folder of the repository that is built, for one service of a monorepo; null is the root
-  repoDirectory String?      @map("repo_directory")
-  status       DeployStatus  @default(pending)
-  provider     CloudProvider @default(aws)
-  region       String        @default("us-east-1")
-  environment  String        @default("production")
-  budget       Float         @default(0)
-  cost         Float         @default(0)
-  duration     Int           @default(0)
+  repoDirectory String?       @map("repo_directory")
+  status        DeployStatus  @default(pending)
+  provider      CloudProvider @default(aws)
+  region        String        @default("us-east-1")
+  environment   String        @default("production")
+  budget        Float         @default(0)
+  cost          Float         @default(0)
+  duration      Int           @default(0)
   /// commit the pipeline ran against
-  commit       String?
+  commit        String?
   /// RepoAnalysis from the analyze stage
-  analysis     Json?
+  analysis      Json?
   /// generated files: Dockerfile, infrastructure, manifests, workflow
-  bundle       Json?
+  bundle        Json?
   /// stage records with the checks that actually ran
-  pipeline     Json?
-  costReport   Json?         @map("cost_report")
+  pipeline      Json?
+  costReport    Json?         @map("cost_report")
   /// current release on the runner and its history (images kept for rollback)
-  release      Json?
-  approvedBy   String?       @map("approved_by")
-  approvedAt   DateTime?     @map("approved_at")
-  error        String?       @db.Text
-  completedAt  DateTime?     @map("completed_at")
-  createdAt    DateTime      @default(now()) @map("created_at")
+  release       Json?
+  approvedBy    String?       @map("approved_by")
+  approvedAt    DateTime?     @map("approved_at")
+  error         String?       @db.Text
+  completedAt   DateTime?     @map("completed_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -307,4 +308,22 @@ model NotificationChannel {
 
   @@index([userId])
   @@map("notification_channels")
+}
+
+/// An AWS account Orbitron may plan and apply to. It holds no secret: access is a short-lived role session.
+model CloudConnection {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  environment String
+  roleArn     String    @map("role_arn")
+  stateBucket String    @map("state_bucket")
+  stateRegion String    @map("state_region")
+  /// null until the role was assumed once and refused another organization's identity
+  verifiedAt  DateTime? @map("verified_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, environment])
+  @@map("cloud_connections")
 }

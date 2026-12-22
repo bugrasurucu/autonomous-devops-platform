@@ -23,6 +23,8 @@ export interface Check {
     summary: string;
     findings?: Finding[];
     durationMs?: number;
+    /** set on a plan against a real AWS account */
+    cloudPlan?: { digest: string; account: string; create: number; update: number };
 }
 
 export interface Review {

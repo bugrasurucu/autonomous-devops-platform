@@ -96,6 +96,7 @@ describe('pipeline (real PostgreSQL)', () => {
             { review } as any,
             { getRepoToken: async () => null } as any,
             { release } as any,
+            { plan: async () => null, connectionFor: async () => null, discard: async () => undefined } as any,
         );
     });
 
