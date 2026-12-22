@@ -82,6 +82,8 @@ export interface ReleaseResult {
     objects?: number;
     rolloutSeconds?: number;
     loadedInto?: string;
+    /** Trivy on the built image; absent when the build failed or the runner predates image scanning */
+    imageScan?: ScanOutcome & { ms?: number };
 }
 export interface RunRequest {
     name: string;
@@ -144,6 +146,18 @@ export interface ScanOutcome {
     stdout: string;
     stderr: string;
     timedOut?: boolean;
+}
+/** Normalises a scan outcome nested in a runner answer (the release's image scan); anything malformed is dropped. */
+export function toScanOutcome(x: any): (ScanOutcome & { ms?: number }) | undefined {
+    if (!x || typeof x !== 'object' || typeof x.available !== 'boolean') return undefined;
+    return {
+        available: x.available,
+        code: typeof x.code === 'number' ? x.code : 1,
+        stdout: String(x.stdout ?? ''),
+        stderr: String(x.stderr ?? ''),
+        timedOut: Boolean(x.timedOut),
+        ms: typeof x.ms === 'number' ? x.ms : undefined,
+    };
 }
 export const SCAN_TIMEOUT_MS = 200_000;
 export const PROVISION_TIMEOUT_MS = 620_000;
@@ -294,6 +308,7 @@ export class RemoteRunnerRuntime implements ContainerRuntime {
             objects: typeof r.objects === 'number' ? r.objects : undefined,
             rolloutSeconds: typeof r.rolloutSeconds === 'number' ? r.rolloutSeconds : undefined,
             loadedInto: typeof r.loadedInto === 'string' ? r.loadedInto : undefined,
+            imageScan: toScanOutcome(r.imageScan),
         };
     }
     async run(o: RunRequest) {

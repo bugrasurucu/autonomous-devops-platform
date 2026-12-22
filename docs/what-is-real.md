@@ -7,6 +7,7 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | Accounts, JWT, TOTP 2FA, rate limits, audit log | Real | bcrypt, 2FA with recovery codes, signed OAuth `state`. Audit entries never contain passwords, tokens or keys |
 | Repository analysis | Real | GitHub, GitLab and Bitbucket, private repositories through your GitHub connection. One folder of a monorepo can be deployed on its own |
 | `tofu validate`, Checkov, Hadolint | Real with the runner | Jobs with no network (validate uses a read-only provider mirror), dropped capabilities, read-only root |
+| Trivy scan of the built image | Real with the runner | Same locked-down job with no network. The vulnerability database is the one baked into the scanner image, and its date is shown with the result. `NOT RUN` when Trivy is missing, the image is larger than `IMAGE_SCAN_MB`, or the scan fails to report. Never blocks a release |
 | Build, run, probe, restart, rollback | Real with the runner | Needs a Docker host. Apps get ports 4500 to 4899. CI deploys `examples/node-service` from the console on every change |
 | Releases to Kubernetes | Real with the runner and a cluster | The Kubernetes target's generated manifests, applied to a cluster you give the runner. Without one, it runs as a container and the release says so. CI releases to a kind cluster on every change |
 | Release watcher and incidents | Real | Plus an Alertmanager webhook and optional Prometheus rules |

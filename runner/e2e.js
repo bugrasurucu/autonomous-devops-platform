@@ -140,6 +140,12 @@ const step = async (name, fn) => {
             assert.strictEqual(v1.body.ok, true, v1.body.log);
             assert.strictEqual(v1.body.dockerfile, 'generated');
             assert.strictEqual(v1.body.image, `orbitron-app-${id}:v1`);
+            // Trivy scanned the built image offline and returned a real report (node:24-alpine has an OS to scan)
+            assert.strictEqual(v1.body.imageScan.available, true, JSON.stringify(v1.body.imageScan));
+            assert.strictEqual(v1.body.imageScan.code, 0, v1.body.imageScan.stderr);
+            const scan = JSON.parse(v1.body.imageScan.stdout);
+            assert.ok(scan.counts && typeof scan.total === 'number' && scan.dbUpdatedAt, v1.body.imageScan.stdout.slice(0, 300));
+            assert.match(String(scan.os), /alpine/);
             assert.strictEqual((await probeUntil((p) => p.status === 200)).reachable, true);
 
             const info = await call('GET', `/v1/inspect?name=${name}`);
