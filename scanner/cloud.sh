@@ -43,6 +43,8 @@ case "$action" in
     ;;
   apply)
     [ -f "$SAVED/tfplan" ] && [ "$(sha256sum "$SAVED/tfplan" | cut -d' ' -f1)" = "${PLAN_DIGEST:-none}" ] || { echo "Error: the approved plan is not here" >&2; exit 21; }
+    # stopped before anything was applied: end here (the first process of a container ignores a stop it has no trap for)
+    trap 'echo "Error: stopped before the apply began; nothing was changed" >&2; exit 12' TERM INT
     cp -R "$SAVED"/. /work/ || exit 70
     init
     # a stop request is passed on, so OpenTofu finishes what it is creating and writes the state before it ends

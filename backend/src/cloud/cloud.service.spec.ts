@@ -30,9 +30,9 @@ const DEPLOYMENT: any = {
     bundle: BUNDLE,
 };
 const outcome = (over = {}) => ({ available: true, code: 0, stdout: '', stderr: '', timedOut: false, ...over });
-const planned = (changes: Array<[string, string[]]>) =>
+const planned = (changes: Array<[string, string[], string?]>) =>
     outcome({
-        stdout: `@@@DIGEST@@@\n${DIGEST}\n@@@PLAN_JSON@@@\n${JSON.stringify({ resource_changes: changes.map(([address, actions]) => ({ address, type: address.split('.')[0], change: { actions } })) })}`,
+        stdout: `@@@DIGEST@@@\n${DIGEST}\n@@@PLAN_JSON@@@\n${JSON.stringify({ resource_changes: changes.map(([address, actions, action_reason]) => ({ address, type: address.split('.')[0], action_reason, change: { actions } })) })}`,
     });
 
 const OK = '<R><AccessKeyId>ASIA1</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken></R>';
@@ -124,6 +124,13 @@ describe('CloudService', () => {
         runner.cloud.mockResolvedValue(planned([['aws_ecs_task_definition.app[0]', ['create', 'delete']]]));
         expect(await svc.plan(DEPLOYMENT, BUNDLE)).toMatchObject({ ok: true });
         runner.cloud.mockResolvedValue(planned([['aws_ecs_task_definition.app[0]', ['delete']]]));
+        expect(await svc.plan(DEPLOYMENT, BUNDLE)).toMatchObject({ ok: false });
+    });
+
+    it('finishes what a stopped apply left half made', async () => {
+        runner.cloud.mockResolvedValue(planned([['aws_nat_gateway.main[0]', ['delete', 'create'], 'replace_because_tainted']]));
+        expect(await svc.plan(DEPLOYMENT, BUNDLE)).toMatchObject({ ok: true, findings: [{ id: 'replace', message: 'aws_nat_gateway.main[0]' }] });
+        runner.cloud.mockResolvedValue(planned([['aws_nat_gateway.main[0]', ['delete', 'create'], 'replace_because_cannot_update']]));
         expect(await svc.plan(DEPLOYMENT, BUNDLE)).toMatchObject({ ok: false });
     });
 

@@ -27,9 +27,11 @@ case "$1" in
         *" status "*) cat "${dir}/status.json" 2>/dev/null ;;
         *" logs "*) echo "app line 1"; echo "app line 2" ;;
       esac ;;
+    *" /usr/local/bin/cloud "*) cat > /dev/null; n=0; while [ "$FAKE_SLOW" = 1 ] && [ ! -f "${dir}/stopped" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; [ -f "${dir}/stopped" ] && exit 12 ;;
     *" -i "*) cat > "${dir}/last.tar"; [ "$FAKE_SLOW" = 1 ] && sleep 5 ;;
   esac ;;
   volume) [ "$2" = inspect ] && [ "$FAKE_NOVOL" = 1 ] && exit 1 ;;
+  stop) touch "${dir}/stopped" ;;
   ps) [ "$FAKE_NONODES" = 1 ] || echo "orbitron-control-plane" ;;
   save) echo "IMAGE-TAR" ;;
   exec) case " $* " in *" config dump "*) echo 'snapshotter = "overlayfs"' ;; *" -i "*) cat > "${dir}/imported.tar" ;; esac ;;
@@ -810,4 +812,15 @@ test('a cloud request with anything malformed or unapproved runs no container', 
     for (const over of bad) assert.strictEqual((await t.call('POST', '/v1/cloud', cloudBody(over))).status, 400, JSON.stringify(over));
     assert.deepStrictEqual(t.calls(), []);
     t.close();
+});
+
+test('an apply over its time limit is asked to stop and waited for, never killed', async () => {
+    process.env.FAKE_SLOW = '1';
+    const t = await setup({ ...CLOUD, cloudApplyTimeoutMs: 150 });
+    try {
+        const r = await t.call('POST', '/v1/cloud', cloudBody({ action: 'apply', approved: true, digest: 'a'.repeat(64) }));
+        assert.deepStrictEqual([r.body.timedOut, r.body.code], [true, 12]);
+        assert.ok(t.calls().some((c) => c.startsWith('stop -t 600 orbitron-job-')));
+        assert.ok(!t.calls().some((c) => c.startsWith('rm -f')));
+    } finally { delete process.env.FAKE_SLOW; t.close(); }
 });

@@ -26,6 +26,8 @@ export function StageStamp({ status, ended = false }: { status: StageStatus; end
 export function CheckStamp({ check }: { check: Check }) {
     if (!check.executed) return <span className="stamp notrun">not run</span>;
     if (check.ok === false) return <span className={`stamp ${check.blocking ? 'failed' : 'held'}`}>{check.blocking ? 'failed' : 'findings'}</span>;
+    // the tool ran but gave no result, for example because it timed out: that is not a pass
+    if (check.ok === null) return <span className="stamp notrun">no verdict</span>;
     return <span className="stamp real">passed</span>;
 }
 
