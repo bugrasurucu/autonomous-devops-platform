@@ -1,6 +1,7 @@
-import { Controller, Post, Get, Put, Delete, Body, UseGuards, Request, Res, Query } from '@nestjs/common';
+import { Controller, Post, Get, Put, Delete, Body, UseGuards, Request, Res } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { consoleUrl } from '../common/console-url';
 import { LoginDto, RegisterDto } from './auth.dto';
 
 @Controller('auth')
@@ -77,21 +78,9 @@ export class AuthController {
         return this.authService.getTwoFactorStatus(req.user.userId);
     }
 
+    /** GitHub returns to /api/github/callback, the one address its OAuth app accepts. */
     @Get('github')
-    async githubOAuthLogin(@Request() req: any, @Res() res: any) {
-        const url = await this.authService.getGithubOAuthUrl();
-        res.redirect(url);
-    }
-
-    @Get('github/callback')
-    async githubOAuthCallback(@Query('code') code: string, @Query('state') state: string, @Res() res: any) {
-        const frontend = process.env.FRONTEND_URL || 'http://localhost:3000';
-        try {
-            const { token } = await this.authService.githubLogin(code, state);
-            // Token goes in the URL fragment (never sent to servers / not logged / not leaked via Referer).
-            res.redirect(`${frontend}/login#token=${encodeURIComponent(token)}`);
-        } catch (err) {
-            res.redirect(`${frontend}/login?error=github_failed`);
-        }
+    githubOAuthLogin(@Res() res: any) {
+        res.redirect(this.authService.getGithubOAuthUrl() ?? `${consoleUrl()}/login?error=github_unconfigured`);
     }
 }

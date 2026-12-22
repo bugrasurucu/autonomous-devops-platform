@@ -207,6 +207,7 @@ function GitHub() {
     const oauth = useData(() => api.github.oauthUrl().catch(() => null));
     const [token, setToken] = useState('');
     const [busy, setBusy] = useState(false);
+    const failed = useSearchParams().get('github') === 'error';
 
     const connect = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -249,6 +250,7 @@ function GitHub() {
                 </div>
             ) : (
                 <>
+                    {failed && <p role="alert" className="small" style={{ color: 'var(--danger)', marginBottom: 14 }}>GitHub did not complete the connection. Try again, or use an access token.</p>}
                     {oauth.data?.url && oauth.data.configured !== false && (
                         <a className="btn-primary" href={oauth.data.url} style={{ marginBottom: 16 }}>
                             Connect with GitHub

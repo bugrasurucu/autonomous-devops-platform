@@ -1,14 +1,17 @@
-import { Controller, Get, Post, Delete, Query, UseGuards, Request, Res, UnauthorizedException } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Query, UseGuards, Request, Res, UnauthorizedException, Logger } from '@nestjs/common';
 import { Response } from 'express';
 import { GithubService } from './github.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { ConfigService } from '@nestjs/config';
+import { AuthService } from '../auth/auth.service';
+import { consoleUrl } from '../common/console-url';
 
 @Controller('github')
 export class GithubController {
+    private readonly logger = new Logger(GithubController.name);
+
     constructor(
         private githubService: GithubService,
-        private config: ConfigService,
+        private authService: AuthService,
     ) {}
 
     /** Returns the GitHub OAuth authorization URL */
@@ -33,21 +36,29 @@ export class GithubController {
     }
 
     /**
-     * OAuth callback — GitHub redirects here with ?code=...&state=...
-     * After exchanging the code we redirect to the frontend settings page.
+     * The OAuth app's callback: GitHub returns here with ?code=...&state=... after a sign-in and after connecting an
+     * account. The signed state tells the two apart.
      */
     @Get('callback')
     async callback(@Query('code') code: string, @Query('state') state: string, @Res() res: Response) {
+        if (this.authService.isGithubLoginState(state)) {
+            try {
+                const { token } = await this.authService.githubLogin(code, state);
+                // The token goes in the URL fragment: never sent to a server, logged or leaked through Referer
+                return res.redirect(`${consoleUrl()}/login#token=${encodeURIComponent(token)}`);
+            } catch (err: any) {
+                this.logger.warn(`GitHub sign-in failed: ${err?.message}`);
+                return res.redirect(`${consoleUrl()}/login?error=${err?.message === '2FA_REQUIRED' ? 'github_2fa' : 'github_failed'}`);
+            }
+        }
         try {
-            const decodedState = state ? decodeURIComponent(state) : '';
-            const userId = this.githubService.verifyOAuthStateToken(decodedState);
+            const userId = this.githubService.verifyOAuthStateToken(state);
             if (!userId) throw new UnauthorizedException('Invalid or expired OAuth state');
             await this.githubService.exchangeCode(userId, code);
-            const frontendUrl = this.config.get('FRONTEND_URL', 'http://localhost:3000');
-            return res.redirect(`${frontendUrl}/dashboard/settings?github=connected`);
-        } catch (err) {
-            const frontendUrl = this.config.get('FRONTEND_URL', 'http://localhost:3000');
-            return res.redirect(`${frontendUrl}/dashboard/settings?github=error`);
+            return res.redirect(`${consoleUrl()}/dashboard/settings?github=connected`);
+        } catch (err: any) {
+            this.logger.warn(`GitHub connection failed: ${err?.message}`);
+            return res.redirect(`${consoleUrl()}/dashboard/settings?github=error`);
         }
     }
 

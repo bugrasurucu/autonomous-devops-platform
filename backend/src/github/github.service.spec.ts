@@ -8,7 +8,9 @@ function setup() {
             update: jest.fn(({ data }) => Promise.resolve(Object.assign(user, data))),
         },
     };
-    const config = { get: (k: string, d: string) => ({ ENCRYPTION_KEY: 'unit-test-encryption-key', GITHUB_CLIENT_ID: 'cid' })[k] ?? d };
+    const config = {
+        get: (k: string, d: string) => ({ ENCRYPTION_KEY: 'unit-test-encryption-key', GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'secret' })[k] ?? d,
+    };
     return { svc: new GithubService(prisma as any, config as any), user };
 }
 
