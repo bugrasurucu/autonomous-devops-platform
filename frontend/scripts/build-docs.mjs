@@ -22,6 +22,7 @@ export const PAGES = [
     { file: 'what-is-real.md', slug: 'what-is-real', nav: 'What is real', group: 'Start here' },
     { file: 'pipeline.md', slug: 'pipeline', nav: 'The pipeline', group: 'Using Orbitron' },
     { file: 'incidents.md', slug: 'incidents', nav: 'Incidents and notifications', group: 'Using Orbitron' },
+    { file: 'aws-accounts.md', slug: 'aws-accounts', nav: 'Your AWS account', group: 'Using Orbitron' },
     { file: 'keyless-cloud-access.md', slug: 'keyless-cloud-access', nav: 'Keyless cloud access', group: 'Using Orbitron' },
     { file: 'configuration.md', slug: 'configuration', nav: 'Configuration', group: 'Running it' },
     { file: 'self-hosting.md', slug: 'self-hosting', nav: 'Self-hosting', group: 'Running it' },

@@ -13,7 +13,7 @@ function setup({ row = null as any, user = { id: 'u1', email: 'a@b.co', plan: 'f
             delete: jest.fn(() => Promise.resolve(row)),
         },
     };
-    const pipeline = { start: jest.fn(), notify: jest.fn(), isActive: jest.fn(() => active) };
+    const pipeline = { start: jest.fn(), notify: jest.fn(), discardPlan: jest.fn(), isActive: jest.fn(() => active) };
     const releases = {
         rollback: jest.fn(() => Promise.reject(new Error('no earlier image'))),
         heal: jest.fn(() => Promise.resolve({ ok: true })),

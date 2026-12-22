@@ -15,6 +15,8 @@ export interface Bundle {
     dockerfile: { origin: 'generated' | 'repository' | 'missing'; reason?: string };
     /** directory holding the OpenTofu files, or null for the Kubernetes target */
     infraDir: string | null;
+    /** key of the AWS state in the customer's bucket, the same one the generated workflow uses */
+    stateKey?: string;
     /** registry image the generated CI publishes (without tag) */
     image: string;
     notes: string[];
@@ -68,6 +70,7 @@ export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bu
         files,
         dockerfile: df.origin === 'missing' ? { origin: 'missing', reason: df.reason } : { origin: df.origin },
         infraDir: target.provider === 'kubernetes' ? null : 'infra',
+        ...(target.provider === 'aws' ? { stateKey: `${c.name}.tfstate` } : {}),
         image,
         notes,
     };
@@ -79,5 +82,13 @@ export function infraFilesForJobs(bundle: { files: BundleFile[]; infraDir: strin
     const prefix = `${bundle.infraDir}/`;
     return bundle.files
         .filter((f) => f.path.startsWith(prefix) && f.path.endsWith('.tf') && f.path !== `${prefix}backend.tf`)
+        .map((f) => ({ name: f.path.slice(prefix.length), content: f.content }));
+}
+
+/** The same files for a real account, with `backend.tf`: there the state lives in the customer's bucket. */
+export function cloudFilesForJobs(bundle: { files: BundleFile[]; infraDir: string | null }): Array<{ name: string; content: string }> {
+    const prefix = `${bundle.infraDir}/`;
+    return bundle.files
+        .filter((f) => f.path.startsWith(prefix) && f.path.endsWith('.tf'))
         .map((f) => ({ name: f.path.slice(prefix.length), content: f.content }));
 }

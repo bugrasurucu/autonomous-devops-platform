@@ -14,6 +14,7 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | `KUBERNETES_NODE` | The node Kubernetes workloads are priced against, as `price/vCPU/GiB`. Default `Standard_D2s_v5/2/8`. See [What is real](what-is-real.md#prices) |
 | `GCP_PRICING_API_KEY` | Google Cloud API key for live Google Cloud prices. See [What is real](what-is-real.md#prices) |
 | `PROVISION_MODE`, `RUNNER_PROVISION` | Both `localstack` to run `tofu apply` against LocalStack |
+| `OIDC_ISSUER_URL`, `OIDC_PRIVATE_KEY` | The API's public `https` address and signing key, to plan and apply in connected AWS accounts. The runner needs `RUNNER_PROVISION=aws`. See [Applying to your AWS account](aws-accounts.md) |
 | `RUNNER_KUBERNETES` | `on` (on the runner) to release the Kubernetes target to a cluster. See [Kubernetes releases](#kubernetes-releases) |
 | `METRICS_TOKEN` | Bearer token for `/api/metrics`. Leave empty only on a private network |
 | `REDIS_URL` | Shares rate-limit counts between API replicas. Without it each replica counts in memory |
@@ -24,13 +25,13 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 
 ## The runner
 
-The API has no Docker socket and no Docker CLI. Only the runner mounts `/var/run/docker.sock`, and it accepts a short list of token-protected calls: release, restart, update limits, stop, remove, inspect, logs, scan, provision and mirror refresh. Callers cannot choose images, mounts or flags. The socket is still root-equivalent on that host, so treat the runner's host accordingly.
+The API has no Docker socket and no Docker CLI. Only the runner mounts `/var/run/docker.sock`, and it accepts a short list of token-protected calls: release, restart, update limits, stop, remove, inspect, logs, scan, provision, cloud (real AWS accounts) and mirror refresh. Callers cannot choose images, mounts or flags. The socket is still root-equivalent on that host, so treat the runner's host accordingly.
 
 Scan and provision jobs run one tool in one container, with the files streamed in on stdin:
 
 - non-root user (uid 10001), read-only root filesystem, memory-backed work directory
 - all capabilities dropped, `no-new-privileges`, at most 256 processes
-- 1 GB of memory (3 GB for `validate` and provisioning), 2 CPUs, a timeout, and a kill when the caller disconnects
+- 1 GB of memory (3 GB for `validate` and provisioning), 2 CPUs, a timeout, and a kill when the caller disconnects. An apply in a real account is the exception: it is never cut off, and at its time limit OpenTofu is asked to stop and write its state
 - no network for Checkov and Hadolint. `validate` and provisioning install providers from a read-only mirror that only the runner fills, from its own `MIRROR_PROVIDERS` list
 - inputs are checked twice: no absolute or `..` paths, at most 50 files, 256 KB each, 4 MB in total
 

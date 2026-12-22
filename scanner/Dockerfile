@@ -9,10 +9,11 @@ COPY --from=hadolint/hadolint:v2.16.1-alpine /bin/hadolint /usr/local/bin/hadoli
 COPY --from=registry.k8s.io/kubectl:v1.37.4 /bin/kubectl /usr/local/bin/kubectl
 COPY scan.sh /usr/local/bin/scan
 COPY provision.sh /usr/local/bin/provision
+COPY cloud.sh /usr/local/bin/cloud
 COPY mirror.sh /usr/local/bin/mirror
 COPY kube.sh /usr/local/bin/kube
 # /state is initialised from the image the first time a named volume is mounted, so uid 10001 can write to it
-RUN chmod 0755 /usr/local/bin/scan /usr/local/bin/provision /usr/local/bin/mirror /usr/local/bin/kube && mkdir -p /state /mirror && chown 10001:10001 /state /mirror
+RUN chmod 0755 /usr/local/bin/scan /usr/local/bin/provision /usr/local/bin/cloud /usr/local/bin/mirror /usr/local/bin/kube && mkdir -p /state /mirror && chown 10001:10001 /state /mirror
 ENV HOME=/tmp \
     TF_IN_AUTOMATION=1 TF_INPUT=0 CHECKPOINT_DISABLE=1 \
     BC_SKIP_MAPPING=TRUE CHECKOV_DISABLE_UPDATE_CHECK=1 PYTHONDONTWRITEBYTECODE=1

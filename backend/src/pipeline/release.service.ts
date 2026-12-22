@@ -121,6 +121,8 @@ export class ReleaseService {
 
         // the Kubernetes target goes to the runner's cluster when it has one; the check below says when it does not
         const caps = await rt.capabilities();
+        // a runner kept for real AWS accounts: the app runs there, not here
+        if (!caps.release && caps.cloud) return notRun('This runner applies infrastructure and does not run releases (RUNNER_RELEASE is off)');
         const platform: ReleasePlatform = d.provider === 'kubernetes' && caps.kubernetes ? 'kubernetes' : 'docker';
         let manifests: unknown[] | undefined;
         if (platform === 'kubernetes') {
