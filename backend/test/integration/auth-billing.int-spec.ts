@@ -92,6 +92,8 @@ describe('auth + billing against real PostgreSQL', () => {
 
     describe('Stripe webhook', () => {
         let orgId: string;
+        let ownerId: string;
+        const stripeKey = process.env.STRIPE_SECRET_KEY;
         const stripe = () => (billing as any).stripe;
 
         const signed = (payload: object, secret = WEBHOOK_SECRET) => {
@@ -102,9 +104,17 @@ describe('auth + billing against real PostgreSQL', () => {
 
         beforeAll(async () => {
             const org = await prisma.organization.create({
-                data: { name: 'Acme', slug: uniq('acme'), k8sNamespace: uniq('ns'), plan: 'free' },
+                data: {
+                    name: 'Acme',
+                    slug: uniq('acme'),
+                    k8sNamespace: uniq('ns'),
+                    plan: 'free',
+                    members: { create: { role: 'owner', user: { create: { email: `${uniq('payer')}@t.test`, passwordHash: 'x', name: 'Payer' } } } },
+                },
+                include: { members: true },
             });
             orgId = org.id;
+            ownerId = org.members[0].userId;
         });
 
         it('rejects a forged signature and changes nothing', async () => {
@@ -153,6 +163,15 @@ describe('auth + billing against real PostgreSQL', () => {
             const org = await prisma.organization.findUnique({ where: { id: orgId } });
             expect(org.plan).toBe('pro');
             expect(org.stripeSubId).toBe('sub_pro_1');
+            // the deployment limit is read from the owner, so it has to move with the organization
+            expect(await prisma.user.findUnique({ where: { id: ownerId } })).toMatchObject({ plan: 'pro', deployLimit: 999999 });
+            process.env.STRIPE_SECRET_KEY = 'sk_test_x';
+            try {
+                await expect(auth.upgradePlan(ownerId, 'free')).rejects.toThrow(ForbiddenException);
+            } finally {
+                if (stripeKey === undefined) delete process.env.STRIPE_SECRET_KEY;
+                else process.env.STRIPE_SECRET_KEY = stripeKey;
+            }
             expect(org.monthlyTokenBudget).toBeGreaterThan(50_000);
         });
 
@@ -160,6 +179,7 @@ describe('auth + billing against real PostgreSQL', () => {
             const { rawBody, signature } = signed({ id: 'evt_5', type: 'customer.subscription.deleted', data: { object: { id: 'sub_pro_1' } } });
             await billing.handleWebhook(rawBody, signature);
             expect((await prisma.organization.findUnique({ where: { id: orgId } })).plan).toBe('free');
+            expect(await prisma.user.findUnique({ where: { id: ownerId } })).toMatchObject({ plan: 'free', deployLimit: 10 });
         });
     });
 });

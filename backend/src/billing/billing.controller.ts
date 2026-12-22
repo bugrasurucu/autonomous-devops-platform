@@ -27,7 +27,7 @@ export class BillingController {
     @UseGuards(JwtAuthGuard)
     async checkout(@Request() req: any, @Body('plan') plan: Plan, @Body('returnUrl') returnUrl: string) {
         const org = await this.tenants.getOrCreateOrgForUser(req.user.userId);
-        return this.billing.createCheckoutSession(org.id, plan, returnUrl, req.user.userId);
+        return this.billing.createCheckoutSession(org.id, plan, returnUrl);
     }
 
     @Post('portal')
