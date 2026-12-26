@@ -1,0 +1,67 @@
+name: Real repositories
+
+# Builds and starts pinned open source repositories through the analyzer, the generator and the runner.
+# It runs other people's code, so the jobs hold no secrets and a read-only token.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/src/pipeline/**"
+      - "runner/**"
+      - ".github/workflows/real-repositories.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-repositories-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-start:
+    name: Build and start (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [node, static, next, python, go]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Build the analyzer and the generator
+        working-directory: backend
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+
+      - name: Build and start the runner
+        run: |
+          docker build -t orbitron-runner:ci runner
+          T=$(openssl rand -hex 24)
+          echo "::add-mask::$T"
+          echo "RUNNER_TOKEN=$T" >> "$GITHUB_ENV"
+          docker run -d --name orbitron-runner -p 127.0.0.1:4600:4600 \
+            -e RUNNER_TOKEN="$T" -e MIRROR_AUTO=off -e RUNNER_RELEASE=on \
+            -e PROBE_HOST=host.docker.internal --add-host host.docker.internal:host-gateway \
+            -v /var/run/docker.sock:/var/run/docker.sock orbitron-runner:ci
+          for _ in $(seq 1 20); do curl -fs http://127.0.0.1:4600/healthz && break; sleep 1; done
+
+      - name: Analyze, build, start and probe
+        run: node runner/real-repositories.js ${{ matrix.group }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Runner logs on failure
+        if: failure()
+        run: docker logs orbitron-runner || true
