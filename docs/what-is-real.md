@@ -19,7 +19,7 @@ A DevOps tool that quietly simulates things is worse than none. This is every ca
 | Agent reviews and tool runs | Real with a model key | Gemini, Claude, OpenAI or a local Ollama model. Token use comes from the provider's response, Gemini's thinking included. Checked against the Gemini API |
 | Notifications | Real | Slack, webhook, email and PagerDuty (with matching resolve) |
 | Plans and billing | Real with Stripe | Without Stripe, plan changes are local and allowed outside production |
-| Apply to real cloud accounts | Planned | The generated workflow does this from your own repository; Orbitron itself does not yet |
+| Apply in Google Cloud and Azure accounts | Planned | The generated workflow does this from your own repository; Orbitron itself does not yet |
 
 ## Prices
 
@@ -42,4 +42,4 @@ A Google Cloud price is used only when exactly one on-demand price matches it, i
 
 ## Planned
 
-Applying to real AWS, Azure or Google Cloud accounts from Orbitron itself is not built yet: it needs short-lived, scoped credentials injected into the runner's jobs, behind the same approval. Until then the generated GitHub Actions workflow does it from your own repository, without stored keys; see [Keyless cloud access](keyless-cloud-access.md). The rest of what is not built yet is in the [design notes](design-notes.md#not-in-scope-yet).
+Applying to Google Cloud and Azure accounts from Orbitron itself is not built yet. It will follow the [AWS one](aws-accounts.md): short-lived, scoped credentials for the runner's job, behind an approval. Until then the generated GitHub Actions workflow does it from your own repository, without stored keys; see [Keyless cloud access](keyless-cloud-access.md). The rest of what is not built yet is in the [design notes](design-notes.md#not-in-scope-yet).

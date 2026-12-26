@@ -130,7 +130,7 @@ Migrations live in `backend/prisma/migrations`. The `migrate` image applies them
 
 ## Deliberate limits
 
-- **No apply to real cloud accounts from Orbitron yet.** The generated GitHub Actions workflow does it from your repository with OIDC. Doing it from the runner needs short-lived credentials injected per job, behind the same approval.
+- **No apply to Google Cloud or Azure accounts from Orbitron yet.** The generated GitHub Actions workflow does it from your repository with OIDC. For [AWS](aws-accounts.md) the runner can do it with short-lived credentials and an approval, but that has not been run against AWS itself.
 - **Kubernetes releases go to one cluster**, the one the runner was given, with a port-forward in front of each app rather than an ingress, so the same probes and watcher cover both kinds of release.
 - **One API replica.** Moving runs to a queue would allow more; at the current scale one process is simpler and correct.
 

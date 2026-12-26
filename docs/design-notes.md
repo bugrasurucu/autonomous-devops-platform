@@ -72,5 +72,5 @@ Pipeline reviews were run against the Gemini API with the review settings. Gemin
 
 ## Not in scope yet
 
-- Apply to real cloud accounts (needs scoped OIDC credentials injected into runner jobs)
+- Apply in Google Cloud and Azure accounts. [AWS](aws-accounts.md) is built, with short-lived OIDC credentials for the runner's job, but has not been run against AWS itself
 - Google Cloud live prices checked against the real catalog (the matching is tested on sample responses; the catalog needs an API key created by the operator)
