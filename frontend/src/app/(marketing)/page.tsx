@@ -25,7 +25,8 @@ const LEDGER: Row[] = [
     { icon: 'prometheus', what: 'Incident signals', how: 'Alertmanager posts to your private webhook; with PROMETHEUS_URL set, your metrics are checked too.', stamp: 'held', label: 'IF INSTALLED' },
     { glyph: 'cost', what: 'AWS and Azure prices', how: 'Public price lists, cached for 24 hours. Opt in with LIVE_PRICING.', stamp: 'real', label: 'REAL' },
     { glyph: 'model', what: 'GCP prices, security score, budget gate', how: 'A fixed rule and price model. Useful for comparison, not a quote.', stamp: 'notrun', label: 'MODEL' },
-    { glyph: 'deploy', what: 'Apply to AWS, Azure or GCP accounts', how: 'Not built yet. Needs scoped credentials injected into the job.', stamp: 'notrun', label: 'PLANNED' },
+    { glyph: 'deploy', what: 'Apply in your AWS account', how: 'Applies only the plan you approved, without stored keys. Built, not yet run against AWS itself.', stamp: 'held', label: 'IF ENABLED' },
+    { glyph: 'deploy', what: 'Apply in Azure or GCP accounts', how: 'Not built yet. The generated workflow does it from your own repository.', stamp: 'notrun', label: 'PLANNED' },
 ];
 
 const PRICES: { cloud: string; lines: string; total: string; stamp: Stamp; label: string }[] = [
