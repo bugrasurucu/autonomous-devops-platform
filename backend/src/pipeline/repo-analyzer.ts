@@ -426,15 +426,19 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
     else if (deps['@nestjs/core']) framework = 'NestJS';
     else if (deps.nuxt) framework = 'Nuxt';
     else if (deps['@remix-run/node'] || deps['@remix-run/serve']) framework = 'Remix';
-    else if (deps.fastify) framework = 'Fastify';
-    else if (deps.express) framework = 'Express';
-    else if (deps.hono) framework = 'Hono';
-    else if (deps.koa) framework = 'Koa';
-    else if ((deps.vite || deps['react-scripts']) && scripts.build && !scripts.start) {
+    else if (
+        (deps.vite || deps['react-scripts']) &&
+        scripts.build &&
+        !scripts.start &&
+        !['fastify', 'express', 'hono', 'koa'].some((name) => pkg.dependencies?.[name])
+    ) {
         // a client-side app: built to static files and served by nginx
         runtime = 'static';
         framework = deps['react-scripts'] ? 'Create React App' : 'Vite';
-    }
+    } else if (deps.fastify) framework = 'Fastify';
+    else if (deps.express) framework = 'Express';
+    else if (deps.hono) framework = 'Hono';
+    else if (deps.koa) framework = 'Koa';
 
     const databases = new Set<string>();
     if (deps.pg || deps.postgres || deps['@neondatabase/serverless']) databases.add('postgresql');

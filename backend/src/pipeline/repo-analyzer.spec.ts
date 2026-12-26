@@ -119,6 +119,12 @@ describe('detectStack', () => {
             reader({ 'package.json': '{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}' }),
         );
         expect(d).toMatchObject({ runtime: 'static', framework: 'Vite', port: 8080 });
+
+        // a server among the development tools (a mock API for tests) does not make it a server; one it runs with does
+        const detect = async (pkg: object) =>
+            await detectStack(['package.json'], reader({ 'package.json': JSON.stringify({ scripts: { build: 'vite build' }, ...pkg }) }));
+        expect(await detect({ devDependencies: { vite: '7', express: '4' } })).toMatchObject({ runtime: 'static', framework: 'Vite' });
+        expect(await detect({ dependencies: { express: '4' }, devDependencies: { vite: '7' } })).toMatchObject({ runtime: 'node', framework: 'Express' });
     });
 
     it('finds the FastAPI module', async () => {
