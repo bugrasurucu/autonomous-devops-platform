@@ -114,7 +114,7 @@ const release = async (project, name) => {
         }
     }
     if (process.env.GITHUB_STEP_SUMMARY) {
-        const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+        const cell = (s) => String(s).replace(/[\\|]/g, '\\$&').replace(/\s+/g, ' ');
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['| | Repository | Expected | Result |', '|---|---|---|---|',
             ...rows.map((r) => `| ${r.ok ? '✅' : '❌'} | ${cell(r.title)} | ${r.expected} | ${r.result}: ${cell(r.detail)} |`), ''].join('\n'));
     }
