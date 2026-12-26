@@ -6,6 +6,7 @@ import { CloudService } from '../cloud/cloud.service';
 import { GithubService } from '../github/github.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { applyInfrastructure, provisionMode } from '../tools/provision';
+import { VariablesService } from '../variables/variables.service';
 import { Bundle, generateBundle, infraFilesForJobs } from './bundle';
 import { describeChecks, verdict, verifyBundle } from './checks';
 import { CostReport, estimateCost } from './cost';
@@ -53,6 +54,7 @@ export class PipelineService implements OnModuleInit {
         private readonly github: GithubService,
         private readonly releases: ReleaseService,
         private readonly cloud: CloudService,
+        private readonly variables: VariablesService,
     ) {}
 
     /** Runs that were in flight when the server stopped cannot finish; say so instead of leaving them "running". */
@@ -246,7 +248,8 @@ export class PipelineService implements OnModuleInit {
 
     private async generate(d: Deployment): Promise<StageResult> {
         const a = d.analysis as unknown as RepoAnalysis;
-        const bundle = generateBundle(a, { projectName: d.projectName, provider: d.provider, region: d.region, environment: d.environment });
+        const variables = (await this.variables.list(d.id)).map((v) => v.name);
+        const bundle = generateBundle(a, { projectName: d.projectName, provider: d.provider, region: d.region, environment: d.environment, variables });
         await this.prisma.deployment.update({ where: { id: d.id }, data: { bundle: bundle as any } });
         const generated = bundle.files.filter((f) => f.origin === 'generated').length;
         const df =

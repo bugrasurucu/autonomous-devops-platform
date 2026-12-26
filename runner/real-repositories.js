@@ -29,20 +29,24 @@ const STARTUP_MS = 90_000;
  *         'stops'         the image builds; the program stops for want of something only its owner can give, and says so in `log`
  *         'build-fails'   the project cannot be built as given, for the reason in `log`
  *         'no-dockerfile' nothing is generated, for the reason in `log`
+ * env: the variables its owner would set; the build and the program get them the way they do from the console
  */
 const PROJECTS = [
     { group: 'node', repo: 'nestjs/typescript-starter', commit: '3096ee7ccefed9afab2835f903ea9ad0956d62c5', expect: 'answers' },
     { group: 'node', repo: 'heroku/node-js-getting-started', commit: '8225dc9aa2da5bf03c63b97bf7a05ca9ff3aeb37', expect: 'answers' },
     // it keeps its data in /etc unless SQLITE_DB_LOCATION says otherwise, and the image does not run as root
     { group: 'node', repo: 'docker/getting-started-app', commit: '6b025fc53bc7b9bef435d6b09bcd1da5a871c9cc', expect: 'stops', log: /EACCES: permission denied, mkdir '\/etc\/todos'/ },
+    { group: 'node', repo: 'docker/getting-started-app', commit: '6b025fc53bc7b9bef435d6b09bcd1da5a871c9cc', env: { SQLITE_DB_LOCATION: '/tmp/todos/todo.db' }, expect: 'answers' },
     { group: 'static', repo: 'mdn/beginner-html-site', commit: '391e2ebcc3aea8f4d29da78e62b8a049123063f2', expect: 'answers' },
     { group: 'static', repo: 'gabrielecirulli/2048', commit: '478b6ec346e3787f589e4af751378d06ded4cbbc', expect: 'answers' },
     { group: 'static', repo: 'antfu/vitesse-lite', commit: '0b352977755e1f7f6399698e308777760409ca71', expect: 'answers' },
     { group: 'static', repo: 'fastapi/full-stack-fastapi-template', directory: 'frontend', commit: '7578e890e346fad139e34ce8900fd6b72ef7ccb1', expect: 'answers' },
     { group: 'static', repo: 'alan2207/bulletproof-react', directory: 'apps/react-vite', commit: '9506629ed003a561c6627735480cce4994244bb4', expect: 'answers' },
     { group: 'next', repo: 'timlrx/tailwind-nextjs-starter-blog', commit: 'b45bef66b40c63b6f57c15ee8cd090682238df4c', expect: 'answers' },
-    // both open their database while Next.js builds the pages
+    // both read their database's address while Next.js builds the pages
     { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', expect: 'build-fails', log: /connection string/ },
+    // with an address the build passes, and the app sends a visitor to its sign-in page without asking the database
+    { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', env: { POSTGRES_URL: 'postgresql://app:not-a-password@db.example.com/app', AUTH_SECRET: 'not-a-secret-only-for-this-check', AUTH_TRUST_HOST: 'true' }, expect: 'answers' },
     { group: 'next', repo: 'nextjs/saas-starter', commit: '6e33e58b1e553a41fe22e6b941a7229a002de361', expect: 'build-fails', log: /POSTGRES_URL/ },
     { group: 'python', repo: 'heroku/python-getting-started', commit: 'e6575ed49cc08a4ba0fb9e2dff2eb1289eae86cd', expect: 'answers' },
     { group: 'python', repo: 'Azure-Samples/msdocs-python-flask-webapp-quickstart', commit: '1eaf12e0163b5a83e466093c0b8920383c520346', expect: 'answers' },
@@ -68,14 +72,15 @@ const call = async (method, route, body) => {
 
 /** What happens to one repository: { result, detail, log }. */
 const release = async (project, name) => {
+    const env = project.env ?? {};
     const analysis = await analyzeRepository(project.repo, { ref: project.commit, directory: project.directory, token: process.env.GITHUB_TOKEN });
-    const bundle = generateBundle(analysis, { provider: 'aws', region: 'us-east-1', environment: 'staging' });
+    const bundle = generateBundle(analysis, { provider: 'aws', region: 'us-east-1', environment: 'staging', variables: Object.keys(env) });
     if (bundle.dockerfile.origin === 'missing') return { result: 'no-dockerfile', detail: bundle.dockerfile.reason, log: bundle.dockerfile.reason };
     const generated = (file) => bundle.files.find((f) => f.path === file && f.origin === 'generated')?.content;
     const built = await call('POST', '/v1/release', {
         name, host: analysis.host, repo: analysis.repo, ref: project.commit, directory: analysis.directory || undefined,
         tag: project.commit.slice(0, 12), port: PORT, containerPort: analysis.port,
-        dockerfile: generated('Dockerfile'), dockerignore: generated('.dockerignore'),
+        dockerfile: generated('Dockerfile'), dockerignore: generated('.dockerignore'), env,
     });
     if (built.status !== 200) return { result: 'error', detail: `the runner answered ${built.status}: ${built.body.error}`, log: '' };
     const how = `${built.body.dockerfile} Dockerfile, ${built.body.buildSeconds}s`;
@@ -98,7 +103,7 @@ const release = async (project, name) => {
     if (!chosen.length) { console.error(`no project matches "${only}"`); process.exit(2); }
     const rows = [];
     for (const [i, project] of chosen.entries()) {
-        const title = project.repo + (project.directory ? `/${project.directory}` : '');
+        const title = project.repo + (project.directory ? `/${project.directory}` : '') + (project.env ? ` with ${Object.keys(project.env).join(', ')}` : '');
         const name = `orbitron-live-real${i}${Date.now().toString(36)}`;
         let got;
         try { got = await release(project, name); }

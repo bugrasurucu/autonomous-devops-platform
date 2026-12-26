@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { parseAllDocuments } from 'yaml';
 import { ContainerRuntime, getContainerRuntime, NO_RUNNER, PORT_MAX, PORT_MIN, ProbeResult, ReleasePlatform } from '../runtime/container-runtime';
 import { parseTrivyImage } from '../tools/scanners';
+import { hideValues, VariablesService } from '../variables/variables.service';
 import type { Bundle } from './bundle';
 import { toCheck } from './checks';
 import { DOCKERIGNORE } from './bundle/dockerfile';
@@ -44,6 +45,16 @@ export function bundleManifests(bundle: Bundle): unknown[] {
 /** A release answers when the port accepts HTTP and does not return a server error. */
 export const healthy = (p: ProbeResult) => p.reachable && p.status !== null && p.status < 500;
 
+/** The release as recorded, as a copy: what a restart or a rollback changes in it counts once it is saved. */
+const stateOf = (d: Deployment): ReleaseState | null => (d.release ? { ...(d.release as unknown as ReleaseState) } : null);
+
+/** What runs was started with other variables than the deployment has now; a restart or a new run takes them over. */
+export function variablesPending(d: Pick<Deployment, 'release' | 'variablesChangedAt'>): boolean {
+    const state = d.release as unknown as ReleaseState | null;
+    if (!state?.image || !['starting', 'healthy', 'unhealthy'].includes(state.status)) return false;
+    return (state.variablesAt ?? null) !== (d.variablesChangedAt?.toISOString() ?? null);
+}
+
 /**
  * Builds a deployment's repository on the runner, runs it, and proves it answers over HTTP. A deployment with the
  * Kubernetes target is applied to the runner's cluster from its generated manifests when the runner has one, and
@@ -59,6 +70,7 @@ export class ReleaseService {
 
     constructor(
         private readonly prisma: PrismaService,
+        private readonly variables: VariablesService,
         @Optional() private readonly events?: EventEmitter2,
     ) {}
 
@@ -100,6 +112,18 @@ export class ReleaseService {
     private async save(d: Deployment, state: ReleaseState) {
         await this.prisma.deployment.update({ where: { id: d.id }, data: { release: state as any } });
         this.events?.emit('deployment.updated', { userId: d.userId, deployId: d.deployId, status: d.status, release: state.status });
+    }
+
+    /** Runs an image of this deployment with the variables as they are now, and notes in `state` which ones those are. */
+    private async runImage(d: Deployment, state: ReleaseState, rt: ContainerRuntime, image: string, memoryMb?: number) {
+        const { values, changedAt } = await this.variables.of(d.id);
+        const { container: name, port, containerPort, platform } = state;
+        try {
+            await rt.run({ name, image, port, containerPort, platform, env: values, ...(memoryMb ? { memoryMb } : {}) });
+        } catch (e: any) {
+            throw new Error(hideValues(values, String(e?.message ?? e)), { cause: e });
+        }
+        state.variablesAt = changedAt;
     }
 
     private lastHealthyImage(state: ReleaseState | null, except?: string | null): string | null {
@@ -166,6 +190,7 @@ export class ReleaseService {
 
         const generated = bundle.files.find((f) => f.path === 'Dockerfile' && f.origin === 'generated');
         const ignore = bundle.files.find((f) => f.path === '.dockerignore' && f.origin === 'generated');
+        const { values, changedAt } = await this.variables.of(d.id);
         const t0 = Date.now();
         let res;
         try {
@@ -182,9 +207,12 @@ export class ReleaseService {
                 dockerfile: generated?.content,
                 dockerignore: ignore ? DOCKERIGNORE : undefined,
                 ...(platform === 'kubernetes' ? { platform, manifests } : {}),
+                env: values,
             });
+            // a build or an app may print what it was given; from here on the log is stored, shown and read by an agent
+            res.log = hideValues(values, res.log);
         } catch (e: any) {
-            const summary = String(e?.message ?? e).slice(0, 300);
+            const summary = hideValues(values, String(e?.message ?? e)).slice(0, 300);
             state.status = previous?.status === 'healthy' ? previous.status : 'build-failed';
             state.image = previous?.image ?? null;
             await this.save(d, { ...state, log: summary });
@@ -268,6 +296,7 @@ export class ReleaseService {
 
         state.status = 'starting';
         state.image = res.image;
+        state.variablesAt = changedAt;
         state.dockerfile = res.dockerfile;
         state.buildSeconds = res.buildSeconds;
         await this.save(d, state);
@@ -297,11 +326,12 @@ export class ReleaseService {
             }
         }
 
-        const logs = cluster && !res.ok ? res.log : (await rt.logs(container, 80)).join('\n');
+        const logs = cluster && !res.ok ? res.log : hideValues(values, (await rt.logs(container, 80)).join('\n'));
         state.history = [...state.history, { image: res.image, commit: d.commit, at: new Date().toISOString(), result: 'unhealthy' as const }].slice(-10);
         const fallback = this.lastHealthyImage(state, res.image);
         if (fallback) {
-            await rt.run({ name: container, image: fallback, port, containerPort: previous?.containerPort ?? analysis.port, platform: res.platform });
+            state.containerPort = previous?.containerPort ?? analysis.port;
+            await this.runImage(d, state, rt, fallback);
             const back = await this.waitHealthy(port, rt);
             state.image = fallback;
             state.status = healthy(back) ? 'healthy' : 'unhealthy';
@@ -333,12 +363,12 @@ export class ReleaseService {
     /** Runs an earlier image of this deployment again (default: the last one that answered before the current). */
     async rollback(d: Deployment, image?: string): Promise<{ ok: boolean; summary: string; release: ReleaseState }> {
         const rt = this.runtime();
-        const state = d.release as unknown as ReleaseState | null;
+        const state = stateOf(d);
         if (!state) throw new Error('This deployment has not been released');
         const target = image ?? this.lastHealthyImage(state, state.image);
         if (!target) throw new Error('There is no earlier healthy release to roll back to');
         if (!state.history.some((h) => h.image === target)) throw new Error('That image is not a release of this deployment');
-        await rt.run({ name: state.container, image: target, port: state.port, containerPort: state.containerPort, platform: state.platform });
+        await this.runImage(d, state, rt, target);
         const probe = await this.waitHealthy(state.port, rt);
         const ok = healthy(probe);
         const next: ReleaseState = {
@@ -355,12 +385,42 @@ export class ReleaseService {
 
     /** Restart (or more memory after an out-of-memory kill), then verify with a probe. */
     async heal(d: Deployment): Promise<RemediationResult & { probe: ProbeResult | null }> {
-        const state = d.release as unknown as ReleaseState | null;
+        const state = stateOf(d);
         if (!state) return { executed: false, ok: null, action: null, container: null, summary: 'not released', probe: null };
         const rt = this.runtime();
         const info = await rt.inspect(state.container);
         const action = info?.oomKilled ? 'raise_memory' : 'restart';
         const result = info ? await remediateContainer(d.deployId, action, rt) : await this.restartMissing(d, state, rt);
+        return this.verified(d, state, rt, result);
+    }
+
+    /**
+     * A person's restart. Docker fixes a container's variables when it is created, so changed ones need a new container
+     * of the same image, with the memory the old one had; otherwise this is heal().
+     */
+    async restart(d: Deployment): Promise<RemediationResult & { probe: ProbeResult | null }> {
+        const state = stateOf(d);
+        if (!state?.image || !variablesPending(d)) return this.heal(d);
+        const rt = this.runtime();
+        const result: RemediationResult = {
+            executed: true,
+            ok: true,
+            action: 'restart',
+            container: state.container,
+            summary: `started ${state.image} again with the new values of its variables`,
+        };
+        try {
+            const info = state.platform === 'kubernetes' ? null : await rt.inspect(state.container);
+            await this.runImage(d, state, rt, state.image, info?.memBytes ? Math.round(info.memBytes / 1024 ** 2) : undefined);
+        } catch (e: any) {
+            result.ok = false;
+            result.summary = `could not start ${state.image}: ${String(e?.message ?? e).slice(0, 200)}`;
+        }
+        return this.verified(d, state, rt, result);
+    }
+
+    /** Probes what a restart left and records it. */
+    private async verified(d: Deployment, state: ReleaseState, rt: ContainerRuntime, result: RemediationResult) {
         const probe = result.executed ? await this.waitHealthy(state.port, rt) : null;
         const ok = Boolean(probe && healthy(probe));
         await this.save(d, {
@@ -382,7 +442,7 @@ export class ReleaseService {
         if (!state.image)
             return { executed: false, ok: null, action: 'restart', container: state.container, summary: 'container is gone and no image is recorded' };
         try {
-            await rt.run({ name: state.container, image: state.image, port: state.port, containerPort: state.containerPort, platform: state.platform });
+            await this.runImage(d, state, rt, state.image);
             return {
                 executed: true,
                 ok: true,
@@ -427,6 +487,8 @@ export class ReleaseService {
 
     async logs(d: Deployment, tail = 100): Promise<string[]> {
         const state = d.release as unknown as ReleaseState | null;
-        return state ? this.runtime().logs(state.container, tail) : [];
+        if (!state) return [];
+        const lines = await this.runtime().logs(state.container, tail);
+        return lines.length ? (await this.variables.hide(d.id, lines.join('\n'))).split('\n') : [];
     }
 }

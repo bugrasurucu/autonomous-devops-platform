@@ -7,6 +7,8 @@ export interface BundleTarget {
     provider: Provider;
     region: string;
     environment: string;
+    /** names of the app's variables, which a build step may read */
+    variables?: string[];
 }
 
 export interface BundleFile {

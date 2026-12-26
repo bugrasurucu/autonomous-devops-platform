@@ -5,7 +5,7 @@ Routes are under `/api` and need `Authorization: Bearer <token>` unless marked p
 | Area | Routes |
 |------|--------|
 | Auth | `POST /auth/register`, `POST /auth/login` (public), `GET /auth/me`, `PUT /auth/profile`, `POST /auth/change-password`, `/auth/2fa/*`, `GET /auth/export`, `DELETE /auth/account`, `GET /auth/github` |
-| Deployments | `GET /deployments/targets`, `POST /deployments`, `GET /deployments`, `GET /deployments/:id`, `…/status`, `…/logs`, `…/compare`, `…/approve`, `…/reject`, `…/rerun`, `…/rollback`, `…/restart`, `…/stop`, `…/pull-request`, `…/destroy`, `DELETE /deployments/:id` |
+| Deployments | `GET /deployments/targets`, `POST /deployments`, `GET /deployments`, `GET /deployments/:id`, `…/status`, `…/logs`, `…/compare`, `…/approve`, `…/reject`, `…/rerun`, `…/rollback`, `…/restart`, `…/stop`, `…/pull-request`, `…/destroy`, `DELETE /deployments/:id`, `GET` and `PUT /deployments/:id/variables`, `DELETE /deployments/:id/variables/:name` (names only, a value is never returned) |
 | Incidents | `GET /incidents`, `GET /incidents/stats`, `POST /incidents`, `POST /incidents/check`, `GET /incidents/webhook`, `POST /incidents/:id/resolve`, `POST /incidents/:id/remediate`, `POST /incidents/hooks/alertmanager/:token` (public, token in the path) |
 | Agents | `GET /agents`, `GET /agents/tools`, `GET /agents/models`, `GET /agents/executions`, `POST /agents/:id/run` |
 | Costs | `GET /finops`, `GET /finops/compare`, `GET /token-usage` |

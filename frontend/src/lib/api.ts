@@ -14,6 +14,7 @@ import type {
     ReleaseState,
     Stats,
     Targets,
+    Variables,
     Usage,
 } from './types';
 
@@ -103,6 +104,10 @@ export const api = {
         status: (id: string) => request<{ release: ReleaseState | null; container: ContainerInfo | null; probe: ProbeResult | null }>(`/deployments/${id}/status`),
         logs: (id: string, tail = 120) => request<{ lines: string[] }>(`/deployments/${id}/logs?tail=${tail}`),
         compare: (id: string) => request<Array<{ provider: Provider; monthlyUsd: number; live: boolean }>>(`/deployments/${id}/compare`),
+        variables: (id: string) => request<Variables>(`/deployments/${id}/variables`),
+        saveVariables: (id: string, variables: Array<{ name: string; value: string }>) =>
+            request<Variables>(`/deployments/${id}/variables`, { method: 'PUT', body: JSON.stringify({ variables }) }),
+        removeVariable: (id: string, name: string) => request<Variables>(`/deployments/${id}/variables/${encodeURIComponent(name)}`, { method: 'DELETE' }),
         approve: (id: string) => post(`/deployments/${id}/approve`),
         reject: (id: string, reason?: string) => post(`/deployments/${id}/reject`, { reason }),
         rerun: (id: string) => post(`/deployments/${id}/rerun`),

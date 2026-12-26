@@ -8,12 +8,13 @@ import { compareProviders } from '../pipeline/cost';
 import { Bundle, Provider, resolveTarget } from '../pipeline/bundle';
 import { needsApproval, usesCloudAccount, PipelineService } from '../pipeline/pipeline.service';
 import { openPullRequest } from '../pipeline/pull-request';
-import { ReleaseService } from '../pipeline/release.service';
+import { ReleaseService, variablesPending } from '../pipeline/release.service';
 import { parseDirectory, parseRepoRef, RepoAnalysis } from '../pipeline/repo-analyzer';
 import { ENVIRONMENTS, TARGETS } from '../pipeline/targets';
 import type { ReleaseState } from '../pipeline/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { destroyInfrastructure, provisionMode } from '../tools/provision';
+import { RESERVED_VARIABLES, VariablesService } from '../variables/variables.service';
 
 export interface CreateDeploymentInput {
     projectName?: string;
@@ -36,6 +37,7 @@ export class DeploymentsService {
         private readonly pipeline: PipelineService,
         private readonly releases: ReleaseService,
         private readonly github: GithubService,
+        private readonly vars: VariablesService,
     ) {}
 
     targets() {
@@ -189,7 +191,7 @@ export class DeploymentsService {
         const d = await this.own(userId, deployId);
         this.busy(d);
         if (!d.release) throw new BadRequestException('This deployment has not been released');
-        return this.releases.heal(d);
+        return this.releases.restart(d);
     }
 
     async stop(userId: string, deployId: string) {
@@ -209,6 +211,28 @@ export class DeploymentsService {
         if (!state) return { release: null, container: null, probe: null };
         const [container, probe] = await Promise.all([this.releases.runtime().inspect(state.container), this.releases.probe(d)]);
         return { release: state, container, probe };
+    }
+
+    /** The names of the app's variables, never a value, and whether what runs was started with other ones. */
+    async variables(userId: string, deployId: string) {
+        const d = await this.own(userId, deployId);
+        const variables = await this.vars.list(d.id);
+        const known = new Set([...variables.map((v) => v.name), ...RESERVED_VARIABLES.keys()]);
+        const named = (d.analysis as unknown as RepoAnalysis | null)?.envKeys ?? [];
+        return { variables, suggested: [...new Set(named)].filter((name) => !known.has(name)), pending: variablesPending(d) };
+    }
+
+    /** Stored at once, also while the pipeline runs; the app gets them with its next start. */
+    async saveVariables(userId: string, deployId: string, input: unknown) {
+        const d = await this.own(userId, deployId);
+        await this.vars.save(d.id, input);
+        return this.variables(userId, deployId);
+    }
+
+    async removeVariable(userId: string, deployId: string, name: string) {
+        const d = await this.own(userId, deployId);
+        if (!(await this.vars.remove(d.id, name))) throw new NotFoundException('There is no such variable');
+        return this.variables(userId, deployId);
     }
 
     async compare(userId: string, deployId: string) {

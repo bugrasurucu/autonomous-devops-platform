@@ -4,7 +4,8 @@ import { api, expectAccessible } from '../tests/helpers';
 /**
  * A folder of a public repository, deployed from the console to the Kubernetes target: it is analyzed, its
  * generated Dockerfile and manifests are scanned on the runner, the image is built, and the app answers. Nothing
- * goes to a cloud account. The example service lives in this repository, in examples/node-service.
+ * goes to a cloud account. It then gets a variable, which reaches it with a restart. The example service lives in this
+ * repository, in examples/node-service.
  *
  * E2E_KUBERNETES=on says the runner has a cluster (RUNNER_KUBERNETES=on): the generated manifests are applied to
  * it and the app answers through the runner's port-forward. Without it the runner has none, the app runs as a
@@ -90,6 +91,20 @@ test(`a folder of a public repository is analyzed, scanned, built and answers ${
         expect(res.status()).toBe(200);
         expect(await res.json()).toMatchObject({ service: 'orbitron-example' });
         await expectAccessible(page);
+
+        // its .env.example names GREETING: a value set here reaches the running app with a restart, and is not shown
+        const variables = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Variables', exact: true }) });
+        const greeting = 'good $morning "you" #1';
+        await variables.getByRole('button', { name: 'Set GREETING' }).click();
+        await variables.getByLabel('Value', { exact: true }).fill(greeting);
+        await variables.getByRole('button', { name: 'Save variable' }).click();
+        await expect(variables.getByRole('button', { name: 'Replace GREETING' })).toBeVisible();
+        await variables.getByRole('button', { name: 'Restart with it' }).click();
+        await expect(variables.getByText('does not have the last change yet')).toHaveCount(0, { timeout: 5 * 60_000 });
+        await expect(release.locator('.stamp').first()).toHaveText('answering');
+        await expect
+            .poll(async () => ((await (await request.get(url!, { timeout: 5_000 })).json().catch(() => ({}))) as { greeting?: string }).greeting, { timeout: 60_000 })
+            .toBe(greeting);
 
         // deleting the deployment removes the container (and the release's namespace), and the app stops answering
         await page.getByRole('button', { name: 'Delete deployment' }).click();

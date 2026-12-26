@@ -3,6 +3,7 @@
 | Area | Control |
 |------|---------|
 | Secrets | Required and at least 32 characters in production. Stored keys and tokens are encrypted with AES-256-GCM, with full 16-byte authentication tags required on decryption, and never returned |
+| Variables of released apps | Encrypted like the keys above, and the API returns their names only. Builds get them as secrets rather than build arguments. Someone with access to the runner's Docker host or cluster can read them, and so can the app itself |
 | Tenancy | Every query is scoped to the signed-in user; the integration tests check this against a real database |
 | Outbound calls | Webhook, Slack and Ollama addresses must be public `https` (Ollama may use `http`), checked against private, loopback, link-local and metadata ranges after DNS resolution |
 | Inbound webhooks | Alertmanager addresses carry an HMAC token per account; Stripe webhooks are verified against the raw body |

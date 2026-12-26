@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { agentName, ago, between, duration, providerName, repoLabel, usd } from '@/lib/format';
 import { useLive, useLiveEvent } from '@/lib/live';
 import type { Deployment, Stage } from '@/lib/types';
+import { VariablesPanel } from './variables';
 
 type Pending = null | 'approve' | 'reject' | 'rerun' | 'restart' | 'stop' | 'destroy' | 'remove' | 'pr' | { rollback: string };
 
@@ -155,6 +156,7 @@ export default function DeploymentPage() {
                 </div>
                 <div className="stack">
                     <ReleasePanel d={d} busy={busy} onAction={setConfirm} />
+                    <VariablesPanel d={d} busy={busy} onRestart={() => act('restart')} />
                     {d.costReport && <CostPanel d={d} />}
                     <Panel title="Clean up">
                         <p className="small secondary" style={{ marginBottom: 12 }}>
@@ -626,7 +628,7 @@ function ConfirmFor({ pending, d, busy, onConfirm, onClose }: { pending: Pending
             : { title: 'Approve this production deployment?', body: 'The pipeline continues: it provisions what the target supports locally, builds the image and runs it.', label: 'Approve' },
         reject: { title: 'Reject this deployment?', body: 'The run stops here. Nothing is provisioned or released.', label: 'Reject', danger: true },
         rerun: { title: 'Run the pipeline again?', body: 'It downloads the latest commit of the branch and runs every stage again. Production waits for approval again.', label: 'Run again' },
-        restart: { title: d.release?.status === 'stopped' ? 'Start the release again?' : 'Restart the container?', body: 'The container restarts (with more memory if it was killed for memory) and is probed. If it was removed, it is started again from its image.', label: d.release?.status === 'stopped' ? 'Start again' : 'Restart' },
+        restart: { title: d.release?.status === 'stopped' ? 'Start the release again?' : 'Restart the container?', body: 'The container restarts (with more memory if it was killed for memory) and is probed. If it was removed, or its variables changed, it is started again from its image.', label: d.release?.status === 'stopped' ? 'Start again' : 'Restart' },
         stop: { title: 'Stop the release?', body: 'The container stops answering. Its images are kept, so you can roll back or restart later.', label: 'Stop', danger: true },
         pr: {
             title: 'Open a pull request with these files?',

@@ -2,6 +2,8 @@
 # Kubernetes release job. The runner builds every argument and checks it; nothing comes from a request as is.
 #   kube apply <namespace> <deployment> <timeout-s>        a v1 List (JSON) on stdin, then waits for the rollout
 #   kube image <namespace> <deployment> <image> <timeout-s> runs an earlier image (rollback); a stopped release gets 1 pod
+#   kube run <namespace> <deployment> <patch> <timeout-s>   the same with the app's variables: their Secret (JSON) on stdin, then
+#                                                           one patch (JSON, no values in it) for the image and the variables
 #   kube restart <namespace> <deployment> <timeout-s>
 #   kube resources <namespace> <deployment> <memory|-> <cpu|-> <timeout-s>
 #   kube stop <namespace> <deployment>                      scales to 0, keeps the namespace
@@ -15,6 +17,9 @@ action="${1:-}"
 ns="${2:-}"
 [ -n "$ns" ] || { echo "usage: kube <action> <namespace> ..." >&2; exit 64; }
 k() { kubectl --namespace "$ns" --request-timeout=30s "$@"; }
+
+# an error can repeat the objects kubectl was given, a Secret's values with them: every line ends at its first {
+failed() { sed 's/{.*/{...}/' "$1" | tail -c "$2" >&2; }
 
 diagnose() {
   echo "--- pods" >&2
@@ -49,13 +54,20 @@ wake() {
 case "$action" in
   apply)
     [ $# -eq 4 ] || exit 64
-    k apply -f - >/tmp/apply.out 2>&1 || { tail -c 4000 /tmp/apply.out >&2; exit 10; }
+    k apply -f - >/tmp/apply.out 2>&1 || { failed /tmp/apply.out 4000; exit 10; }
     cat /tmp/apply.out
     rollout "$3" "$4" || exit 11
     ;;
   image)
     [ $# -eq 5 ] || exit 64
     k set image "deployment/$3" "*=$4" >/tmp/set.out 2>&1 || { tail -c 2000 /tmp/set.out >&2; exit 12; }
+    wake "$3" || exit 12
+    rollout "$3" "$5" || exit 11
+    ;;
+  run)
+    [ $# -eq 5 ] || exit 64
+    k apply -f - >/tmp/secret.out 2>&1 || { failed /tmp/secret.out 2000; exit 12; }
+    k patch "deployment/$3" --type=strategic --patch "$4" >/tmp/patch.out 2>&1 || { failed /tmp/patch.out 2000; exit 12; }
     wake "$3" || exit 12
     rollout "$3" "$5" || exit 11
     ;;

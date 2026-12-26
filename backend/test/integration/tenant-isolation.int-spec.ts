@@ -4,6 +4,7 @@ import { DeploymentsService } from '../../src/deployments/deployments.service';
 import { IncidentsService } from '../../src/incidents/incidents.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { SettingsService } from '../../src/settings/settings.service';
+import { VariablesService } from '../../src/variables/variables.service';
 import { createPrisma, resetDatabase, uniq } from './helpers';
 
 describe('tenant isolation (real PostgreSQL)', () => {
@@ -11,6 +12,7 @@ describe('tenant isolation (real PostgreSQL)', () => {
     let deployments: DeploymentsService;
     let incidents: IncidentsService;
     let settings: SettingsService;
+    let variables: VariablesService;
     let alice: { id: string };
     let bob: { id: string };
     let aliceDeploy: { id: string; deployId: string };
@@ -22,7 +24,8 @@ describe('tenant isolation (real PostgreSQL)', () => {
         prisma = await createPrisma();
         await resetDatabase(prisma);
         const emit = { emit: jest.fn() } as any;
-        deployments = new DeploymentsService(prisma, pipeline, releases, { getRepoToken: async () => null } as any);
+        variables = new VariablesService(prisma, { get: (_k: string, d?: any) => d } as unknown as ConfigService);
+        deployments = new DeploymentsService(prisma, pipeline, releases, { getRepoToken: async () => null } as any, variables);
         incidents = new IncidentsService(prisma, emit, { remediate: jest.fn(), tick: jest.fn() } as any);
         settings = new SettingsService(prisma, { get: (_k: string, d?: any) => d } as unknown as ConfigService);
         alice = await prisma.user.create({ data: { email: `${uniq('alice')}@t.test`, passwordHash: 'x', name: 'Alice' } });
@@ -49,6 +52,36 @@ describe('tenant isolation (real PostgreSQL)', () => {
             await expect(deployments.remove(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
             expect(await prisma.deployment.findUnique({ where: { id: aliceDeploy.id } })).not.toBeNull();
             expect((await deployments.get(alice.id, aliceDeploy.deployId)).deployId).toBe(aliceDeploy.deployId);
+        });
+
+        it("keeps an app's variables encrypted, to their owner, and with the deployment they belong to", async () => {
+            const input = [
+                { name: 'DATABASE_URL', value: 'postgres://app:hunter2@db/app' },
+                { name: 'MODE', value: 'one' },
+            ];
+            await expect(deployments.saveVariables(bob.id, aliceDeploy.deployId, input)).rejects.toThrow(NotFoundException);
+            await deployments.saveVariables(alice.id, aliceDeploy.deployId, input);
+            await deployments.saveVariables(alice.id, aliceDeploy.deployId, [{ name: 'MODE', value: 'two' }]);
+            await expect(deployments.variables(bob.id, aliceDeploy.deployId)).rejects.toThrow(NotFoundException);
+            await expect(deployments.removeVariable(bob.id, aliceDeploy.deployId, 'MODE')).rejects.toThrow(NotFoundException);
+
+            const { values, changedAt } = await variables.of(aliceDeploy.id);
+            expect(values).toEqual({ DATABASE_URL: 'postgres://app:hunter2@db/app', MODE: 'two' });
+            expect(changedAt).toBe((await prisma.deployment.findUniqueOrThrow({ where: { id: aliceDeploy.id } })).variablesChangedAt?.toISOString());
+            // neither the page's data, the list nor the table itself shows a value
+            const seen = [
+                await deployments.variables(alice.id, aliceDeploy.deployId),
+                await deployments.get(alice.id, aliceDeploy.deployId),
+                await deployments.list(alice.id),
+                await prisma.deploymentVariable.findMany(),
+            ];
+            expect(JSON.stringify(seen)).not.toMatch(/hunter2|two/);
+
+            const gone = await prisma.deployment.create({ data: { userId: alice.id, deployId: uniq('dep'), projectName: 'gone' } });
+            await deployments.saveVariables(alice.id, gone.deployId, [{ name: 'A', value: 'x' }]);
+            await prisma.deployment.delete({ where: { id: gone.id } });
+            expect(await prisma.deploymentVariable.count({ where: { deploymentId: gone.id } })).toBe(0);
+            expect(await prisma.deploymentVariable.count({ where: { deploymentId: aliceDeploy.id } })).toBe(2);
         });
 
         it('validates input and starts the pipeline for a new deployment', async () => {

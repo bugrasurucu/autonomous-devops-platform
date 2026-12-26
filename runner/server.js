@@ -12,6 +12,8 @@
  *   - Kubernetes releases (RUNNER_KUBERNETES=on) build the same way, then apply the generated manifests to a cluster
  *     through kubectl jobs: allow-listed namespaced kinds only, into orbitron-<id> with the restricted Pod Security
  *     Standard, a quota and container limits; the runner sets the image, pull policy and environment itself
+ *   - an app's variables arrive with the release and are handed on through a private file (or a Kubernetes Secret), so
+ *     no value is in a docker argument, an image layer or an answer
  *   - every request needs `Authorization: Bearer $RUNNER_TOKEN`; the server refuses to start without a token
  * No dependencies; docker is invoked with execFile/spawn (no shell).
  */
@@ -81,6 +83,13 @@ const KUBE_IMAGES_RE = /^(kind:[a-z0-9][a-z0-9.-]{0,62}|registry:[a-z0-9][a-z0-9
 const NETWORK_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 
+// An app's variables. PORT and PATH stay what the runner and the image say; a value is one line, as docker's env files are.
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+const ENV_RESERVED = new Map([['PORT', 'the runner'], ['PATH', 'the image']]);
+const MAX_ENV = 100, MAX_ENV_VALUE = 16 * 1024, MAX_ENV_TOTAL = 64 * 1024;
+const VARIABLES = 'orbitron-variables';
+const VARIABLES_VERSION = 'orbitron.dev/variables';
+
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const refuse = (msg) => Object.assign(new Error(msg), { status: 400 });
 function onlyKeys(o, keys, where) {
@@ -93,6 +102,35 @@ function stringMap(m, where) {
     if (!ok) throw refuse(`${where} must be a map of strings`);
     return m;
 }
+
+/** Checks an app's variables: null when the request has none to say, otherwise [name, value] pairs. Never quotes a value. */
+function checkEnv(env) {
+    if (env === undefined) return null;
+    if (!isObj(env)) throw refuse('env must be an object of names and values');
+    const pairs = Object.entries(env);
+    if (pairs.length > MAX_ENV) throw refuse(`env may hold at most ${MAX_ENV} variables`);
+    let total = 0;
+    for (const [name, value] of pairs) {
+        if (!ENV_NAME_RE.test(name)) throw refuse(`${JSON.stringify(name.slice(0, 60))} is not a valid variable name`);
+        if (ENV_RESERVED.has(name)) throw refuse(`${name} is set by ${ENV_RESERVED.get(name)}`);
+        if (typeof value !== 'string') throw refuse(`${name} must be text`);
+        if (/[\r\n\0]/.test(value)) throw refuse(`${name} has a line break; a value must be one line`);
+        if (Buffer.byteLength(value) > MAX_ENV_VALUE) throw refuse(`${name} is larger than 16 KB`);
+        total += Buffer.byteLength(value);
+    }
+    if (total > MAX_ENV_TOTAL) throw refuse('the variables are larger than 64 KB together');
+    return pairs;
+}
+
+/** The Secret that holds an app's variables in its namespace. */
+const variablesSecret = (namespace, env) => ({
+    apiVersion: 'v1',
+    kind: 'Secret',
+    metadata: { name: VARIABLES, namespace },
+    type: 'Opaque',
+    data: Object.fromEntries(env.map(([name, value]) => [name, Buffer.from(value).toString('base64')])),
+});
+const variablesFrom = [{ secretRef: { name: VARIABLES } }];
 
 function deploymentSpec(spec, where, containerPort) {
     onlyKeys(spec, ['replicas', 'revisionHistoryLimit', 'selector', 'strategy', 'template', 'minReadySeconds', 'progressDeadlineSeconds'], where);
@@ -250,9 +288,14 @@ function kubePlan(manifests, id, containerPort) {
         servicePort: port.port,
         count: objects.length,
         /** the List to apply: the runner's namespace, quota and limits first, then the release running `image` */
-        list(image) {
+        list(image, env, version) {
             container.image = image;
-            return { apiVersion: 'v1', kind: 'List', items: [...namespaceObjects(namespace), ...objects] };
+            if (!env) return { apiVersion: 'v1', kind: 'List', items: [...namespaceObjects(namespace), ...objects] };
+            // the annotation changes with the values, so pods that already run are replaced when only a variable changed
+            const { template } = deployment.spec;
+            container.envFrom = variablesFrom;
+            template.metadata = { ...template.metadata, annotations: { ...(template.metadata || {}).annotations, [VARIABLES_VERSION]: version } };
+            return { apiVersion: 'v1', kind: 'List', items: [...namespaceObjects(namespace), variablesSecret(namespace, env), ...objects] };
         },
     };
 }
@@ -508,7 +551,9 @@ function createRunner({
             if (!hasOwn) fs.writeFileSync(path.join(ctx, 'Dockerfile'), b.dockerfile);
             if (b.dockerignore && !fs.existsSync(path.join(ctx, '.dockerignore'))) fs.writeFileSync(path.join(ctx, '.dockerignore'), b.dockerignore);
             const image = `orbitron-app-${id}:${b.tag}`;
-            const build = await dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, ctx], buildTimeoutMs);
+            const build = await withSecretFiles(run.env, (secrets) => dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, ...secrets,
+                // BuildKit leaves secrets out of its cache key; the generated Dockerfile declares this argument before it builds
+                ...(secrets.length && !hasOwn ? ['--build-arg', `ORBITRON_VARIABLES=${envVersion(run.env)}`] : []), ctx], buildTimeoutMs));
             const buildSeconds = Math.round((Date.now() - started) / 1000);
             const base = { image, dockerfile: hasOwn ? 'repository' : 'generated', sourceBytes: bytes, buildSeconds, platform: plan ? 'kubernetes' : 'docker' };
             if (build.code !== 0) return { ...base, ok: false, stage: 'build', timedOut: build.timedOut, log: build.out.slice(-6000) };
@@ -517,7 +562,7 @@ function createRunner({
             const s = await scanImage(image);
             base.imageScan = { available: s.available, code: s.code, stdout: s.stdout, stderr: s.stderr.slice(0, 1000), timedOut: s.timedOut, ms: Date.now() - scanStarted };
             if (plan) {
-                const k = await kubeRelease(b.name, image, plan, run.port);
+                const k = await kubeRelease(b.name, image, plan, run);
                 const { log, ...rest } = k;
                 return { ...base, ...rest, namespace: plan.namespace, objects: plan.count, log: k.ok ? `${log}\n${build.out.slice(-2000)}` : log };
             }
@@ -536,17 +581,38 @@ function createRunner({
         const cpus = b.cpus === undefined ? 1 : b.cpus;
         if (!Number.isInteger(memoryMb) || memoryMb < 64 || memoryMb > MAX_MEMORY_MB) throw bad(`memoryMb must be 64-${MAX_MEMORY_MB}`);
         if (typeof cpus !== 'number' || !(cpus >= 0.1 && cpus <= MAX_CPUS)) throw bad(`cpus must be 0.1-${MAX_CPUS}`);
-        return { port: b.port, containerPort: b.containerPort, memoryMb, cpus };
+        return { port: b.port, containerPort: b.containerPort, memoryMb, cpus, env: checkEnv(b.env) };
     };
+
+    /** Changes when a variable does and says nothing about the values without the runner's token. */
+    const envVersion = (env) => crypto.createHmac('sha256', tokenBuf).update(JSON.stringify([...env].sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex').slice(0, 16);
+
+    /** Runs `fn` with a directory only this process's user can read, and removes it whatever happens. */
+    const withPrivateDir = async (fn) => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitron-env-'));
+        try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    };
+    /** docker flags that give a container its variables; a flag with a value would show it in the host's process list. */
+    const withEnvFile = (env, fn) => (env && env.length ? withPrivateDir((dir) => {
+        const file = path.join(dir, 'env');
+        fs.writeFileSync(file, env.map(([name, value]) => `${name}=${value}\n`).join(''), { mode: 0o600 });
+        return fn(['--env-file', file]);
+    }) : fn([]));
+    /** docker flags that let a build step mount each variable as a secret; BuildKit keeps them out of the image. */
+    const withSecretFiles = (env, fn) => (env && env.length ? withPrivateDir((dir) => fn(env.flatMap(([name, value]) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, value, { mode: 0o600 });
+        return ['--secret', `id=${name},src=${file}`];
+    }))) : fn([]));
 
     /** Replaces orbitron-live-<id> with a container of `image`: limits, no new privileges, fewer capabilities, no restart loop. */
     const startContainer = async (name, image, r) => {
         await docker(['rm', '-f', name]).catch(() => {});
-        await docker(['run', '-d', '--name', name, '--label', `orbitron.release=${name}`, '-p', `${releaseBind}:${r.port}:${r.containerPort}`,
-            '-e', `PORT=${r.containerPort}`, '--memory', `${r.memoryMb}m`, '--memory-swap', `${r.memoryMb}m`, '--cpus', String(r.cpus),
+        await withEnvFile(r.env, (envFile) => docker(['run', '-d', '--name', name, '--label', `orbitron.release=${name}`, '-p', `${releaseBind}:${r.port}:${r.containerPort}`,
+            ...envFile, '-e', `PORT=${r.containerPort}`, '--memory', `${r.memoryMb}m`, '--memory-swap', `${r.memoryMb}m`, '--cpus', String(r.cpus),
             '--pids-limit', '512', '--security-opt', 'no-new-privileges',
             '--cap-drop', 'NET_RAW', '--cap-drop', 'MKNOD', '--cap-drop', 'SYS_CHROOT', '--cap-drop', 'AUDIT_WRITE', '--cap-drop', 'SETFCAP',
-            '--restart', 'on-failure:3', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=2', image]);
+            '--restart', 'on-failure:3', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=2', image]));
     };
 
     const provisionLocks = new Set();
@@ -663,11 +729,11 @@ function createRunner({
     };
 
     /** Loads the image, applies the release and waits for its rollout; the forward starts only once pods are ready. */
-    const kubeRelease = async (name, image, plan, port) => {
+    const kubeRelease = async (name, image, plan, { port, env }) => {
         const load = await loadImage(image);
         if (!load.ok) return { ok: false, stage: 'load', log: load.log };
         const t0 = Date.now();
-        const r = await kubeJob(['apply', plan.namespace, plan.deployment, String(rolloutTimeoutS)], JSON.stringify(plan.list(clusterImage(image))), jobTimeoutMs);
+        const r = await kubeJob(['apply', plan.namespace, plan.deployment, String(rolloutTimeoutS)], JSON.stringify(plan.list(clusterImage(image), env, env && envVersion(env))), jobTimeoutMs);
         const rolloutSeconds = Math.round((Date.now() - t0) / 1000);
         if (!r.available) return { ok: false, stage: 'apply', rolloutSeconds, log: r.stderr };
         // 11: applied, but the pods did not become ready; the earlier pods (if any) keep serving behind the old forward
@@ -853,7 +919,14 @@ function createRunner({
                 if (!load.ok) throw fail(502, load.log);
                 const k = await kubeDescribe(namespace);
                 if (!k.service || !k.servicePort) throw fail(422, `namespace ${namespace} has no Service to forward to`);
-                await kube(['image', namespace, k.deployment, clusterImage(b.image), String(rolloutTimeoutS)], `rolling out ${b.image}`);
+                if (r.env) {
+                    // image and variables change together, so the pods roll out once
+                    const container = { name: k.dep.spec.template.spec.containers[0].name, image: clusterImage(b.image), envFrom: variablesFrom };
+                    const patch = { spec: { template: { metadata: { annotations: { [VARIABLES_VERSION]: envVersion(r.env) } }, spec: { containers: [container] } } } };
+                    await kube(['run', namespace, k.deployment, JSON.stringify(patch), String(rolloutTimeoutS)], `rolling out ${b.image}`, JSON.stringify(variablesSecret(namespace, r.env)));
+                } else {
+                    await kube(['image', namespace, k.deployment, clusterImage(b.image), String(rolloutTimeoutS)], `rolling out ${b.image}`);
+                }
                 await startForwarder(b.name, namespace, k.deployment, k.service, k.servicePort, r.port);
                 return { ok: true, image: b.image, platform: 'kubernetes' };
             }

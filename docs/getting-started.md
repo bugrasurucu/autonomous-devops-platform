@@ -45,6 +45,8 @@ Without the `live` profile everything except scans and releases still works, and
 5. A production deployment stops at **Approval**. Read the findings and the cost, then **Approve** or **Reject**.
 6. The last stage builds the image and runs it. The address appears on the run page, for example `http://localhost:4514`.
 
+If the app needs settings, such as a database address, add them under **Variables** on the same page, one by one or by pasting a `.env` file. Names found in the repository's `.env.example` are offered there. The app gets them with its next start, so press **Restart with it** when it is already running. An app that needs one while it is built, as Next.js and Vite apps can, needs **Run again**.
+
 From the deployment you can **Restart**, **Roll back** to an earlier image, **Run again** from the latest commit, or **Open pull request** to put the generated files into your own repository.
 
 ## 4. Watch it heal
@@ -94,5 +96,5 @@ npm run dev                # API on :3001 and the web console on :3000, both rel
 | A review says another model reviewed instead | The chosen model timed out, was overloaded or ran out of quota, so the provider's quickest model answered. The note gives the reason |
 | Analysis says the host's rate limit is used up | GitHub allows 60 requests an hour without a token. Set `GITHUB_READ_TOKEN`, or connect GitHub in Settings |
 | A monorepo says it has no root Dockerfile | Give the service's folder as the **Directory**, or add a Dockerfile |
-| A release fails and the log names a missing variable such as `DATABASE_URL` | A release on the runner passes only `PORT`. See [what is real](what-is-real.md) |
+| A release fails and the log names a missing variable such as `DATABASE_URL` | Add it under **Variables** on the deployment's page, then restart the release, or **Run again** when the build failed |
 | A released app answers locally but not from another machine | Set `RELEASE_PUBLIC_HOST` to the host name, and keep `RELEASE_BIND=0.0.0.0` |

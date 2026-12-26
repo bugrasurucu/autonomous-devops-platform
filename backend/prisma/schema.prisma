@@ -179,43 +179,60 @@ model ApiKey {
 }
 
 model Deployment {
-  id            String        @id @default(uuid())
-  userId        String        @map("user_id")
-  projectId     String?       @map("project_id")
-  deployId      String        @unique @map("deploy_id")
-  projectName   String        @map("project_name")
-  githubRepo    String?       @map("github_repo")
-  githubBranch  String?       @map("github_branch")
+  id                 String        @id @default(uuid())
+  userId             String        @map("user_id")
+  projectId          String?       @map("project_id")
+  deployId           String        @unique @map("deploy_id")
+  projectName        String        @map("project_name")
+  githubRepo         String?       @map("github_repo")
+  githubBranch       String?       @map("github_branch")
   /// folder of the repository that is built, for one service of a monorepo; null is the root
-  repoDirectory String?       @map("repo_directory")
-  status        DeployStatus  @default(pending)
-  provider      CloudProvider @default(aws)
-  region        String        @default("us-east-1")
-  environment   String        @default("production")
-  budget        Float         @default(0)
-  cost          Float         @default(0)
-  duration      Int           @default(0)
+  repoDirectory      String?       @map("repo_directory")
+  status             DeployStatus  @default(pending)
+  provider           CloudProvider @default(aws)
+  region             String        @default("us-east-1")
+  environment        String        @default("production")
+  budget             Float         @default(0)
+  cost               Float         @default(0)
+  duration           Int           @default(0)
   /// commit the pipeline ran against
-  commit        String?
+  commit             String?
   /// RepoAnalysis from the analyze stage
-  analysis      Json?
+  analysis           Json?
   /// generated files: Dockerfile, infrastructure, manifests, workflow
-  bundle        Json?
+  bundle             Json?
   /// stage records with the checks that actually ran
-  pipeline      Json?
-  costReport    Json?         @map("cost_report")
+  pipeline           Json?
+  costReport         Json?         @map("cost_report")
   /// current release on the runner and its history (images kept for rollback)
-  release       Json?
-  approvedBy    String?       @map("approved_by")
-  approvedAt    DateTime?     @map("approved_at")
-  error         String?       @db.Text
-  completedAt   DateTime?     @map("completed_at")
-  createdAt     DateTime      @default(now()) @map("created_at")
+  release            Json?
+  approvedBy         String?       @map("approved_by")
+  approvedAt         DateTime?     @map("approved_at")
+  error              String?       @db.Text
+  completedAt        DateTime?     @map("completed_at")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  /// last change to the app's variables; a release remembers the one it started with
+  variablesChangedAt DateTime?     @map("variables_changed_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  variables DeploymentVariable[]
 
   @@index([userId])
   @@map("deployments")
+}
+
+/// An environment variable of a released app. In a table of its own, so reading a deployment never reads a value.
+model DeploymentVariable {
+  deploymentId String   @map("deployment_id")
+  name         String
+  /// AES-256-GCM with ENCRYPTION_KEY
+  value        String   @db.Text
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  deployment Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@id([deploymentId, name])
+  @@map("deployment_variables")
 }
 
 model Activity {

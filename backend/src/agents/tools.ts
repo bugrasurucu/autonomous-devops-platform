@@ -7,6 +7,7 @@ import { localstackFiles } from '../pipeline/provision';
 import type { ReleaseState } from '../pipeline/types';
 import { ContainerRuntime } from '../runtime/container-runtime';
 import { planInfrastructure } from '../tools/provision';
+import type { VariablesService } from '../variables/variables.service';
 
 /**
  * The tools an agent can call when it is run with a task. Every tool does real work against a deployment the
@@ -17,6 +18,7 @@ export interface ToolContext {
     deployId?: string;
     prisma: PrismaService;
     runtime: ContainerRuntime;
+    variables: Pick<VariablesService, 'hide'>;
     githubToken: string | null;
 }
 
@@ -127,13 +129,14 @@ export const TOOLS: ToolSpec[] = [
     },
     {
         name: 'release.logs',
-        description: 'Returns the last lines the release container wrote.',
+        description: "Returns the last lines the release container wrote, with the values of the app's variables hidden.",
         input: { tail: 'number of lines, at most 200' },
         needsDeployment: true,
         run: async (i, ctx, d) => {
             const r = d.release as ReleaseState | null;
             if (!r) return { error: 'This deployment has not been released' };
-            return { lines: await ctx.runtime.logs(r.container, Math.min(200, Number(i.tail) || 60)) };
+            const lines = await ctx.runtime.logs(r.container, Math.min(200, Number(i.tail) || 60));
+            return { lines: (await ctx.variables.hide(d.id, lines.join('\n'))).split('\n') };
         },
     },
     {

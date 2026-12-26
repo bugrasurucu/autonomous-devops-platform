@@ -1,6 +1,7 @@
 import { PipelineService } from '../../src/pipeline/pipeline.service';
 import type { StageRecord } from '../../src/pipeline/types';
 import { PrismaService } from '../../src/prisma/prisma.service';
+import { VariablesService } from '../../src/variables/variables.service';
 import { createPrisma, resetDatabase, uniq } from './helpers';
 
 // Reading the repository and running the scanners are the only replaced parts: they reach GitHub and the runner.
@@ -24,7 +25,7 @@ jest.mock('../../src/pipeline/repo-analyzer', () => {
             hasDockerfile: false,
             dockerfile: null,
             hasDockerignore: false,
-            hasBuildScript: false,
+            hasBuildScript: true,
             startCommand: 'npm start',
             entrypoint: null,
             databases: ['postgresql'],
@@ -97,6 +98,7 @@ describe('pipeline (real PostgreSQL)', () => {
             { getRepoToken: async () => null } as any,
             { release } as any,
             { plan: async () => null, connectionFor: async () => null, discard: async () => undefined } as any,
+            new VariablesService(prisma, { get: (_k: string, d?: any) => d } as any),
         );
     });
 
@@ -145,6 +147,18 @@ describe('pipeline (real PostgreSQL)', () => {
         expect(s.row.status).toBe('success');
         expect((s.row.pipeline as any[]).find((x) => x.id === 'approval').summary).toContain('lead@t.test');
         expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the app's variables in the generated Dockerfile, for the build to read, without their values", async () => {
+        const d = await create();
+        await new VariablesService(prisma, { get: (_k: string, x?: any) => x } as any).save(d.id, [
+            { name: 'POSTGRES_URL', value: 'postgres://app:hunter2@db/app' },
+        ]);
+        await svc.execute(d.id, 'analyze');
+        const { row } = await load(d.id);
+        expect(row.status).toBe('success');
+        expect((row.bundle as any).files.find((f: any) => f.path === 'Dockerfile').content).toContain('--mount=type=secret,id=POSTGRES_URL,env=POSTGRES_URL');
+        expect(JSON.stringify(row)).not.toContain('hunter2');
     });
 
     it('stops at verify when tofu validate fails, and never releases', async () => {
