@@ -91,12 +91,40 @@ describe('detectStack', () => {
         expect(d.databases).toEqual(['mysql']);
     });
 
+    it('finds the folder a Vite build writes to', async () => {
+        const output = async (config: string | null, build = 'vite build', page = 'index.html') => {
+            const files: Record<string, string> = { 'package.json': JSON.stringify({ scripts: { build }, devDependencies: { vite: '8' } }), [page]: '' };
+            if (config !== null) files['vite.config.ts'] = config;
+            return (await detectStack(Object.keys(files), reader(files))).outputDir;
+        };
+        expect(await output(null)).toBeNull();
+        expect(await output('export default defineConfig({ plugins: [] })')).toBeNull();
+        expect(await output('export default defineConfig({\n  build: {\n    outDir: "../backend/app/frontend",\n  },\n})')).toBe('../backend/app/frontend');
+        expect(await output("export default { build: { outDir: path.resolve(import.meta.dirname, 'dist', 'public') } }")).toBe('dist/public');
+        expect(await output("export default {\n  build: {\n    // outDir: 'old',\n    outDir: 'public'\n  }\n}")).toBe('public');
+        expect(await output(null, 'tsc && vite build --outDir out')).toBe('out');
+        // Vite's root moves the output with it, and only a project without its page at the top has one
+        expect(await output("export default { root: 'client' }", 'vite build', 'client/')).toBe('client/dist');
+        expect(await output("export default { root: 'client', build: { outDir: '../out' } }", 'vite build', 'client/')).toBe('out');
+        expect(await output("export default { test: { root: 'src' } }")).toBeNull();
+        // not a plain path: left to the default instead of guessed
+        expect(await output('export default { build: { outDir: process.env.OUT } }')).toBeNull();
+        expect(await output("export default { build: { outDir: 'a b; RUN x' } }")).toBeNull();
+        expect(await output("export default { build: { outDir: '..' } }")).toBeNull();
+    });
+
     it('treats a Vite app without a start script as a static site', async () => {
         const d = await detectStack(
             ['package.json', 'package-lock.json'],
             reader({ 'package.json': '{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}' }),
         );
         expect(d).toMatchObject({ runtime: 'static', framework: 'Vite', port: 8080 });
+
+        // a server among the development tools (a mock API for tests) does not make it a server; one it runs with does
+        const detect = async (pkg: object) =>
+            await detectStack(['package.json'], reader({ 'package.json': JSON.stringify({ scripts: { build: 'vite build' }, ...pkg }) }));
+        expect(await detect({ devDependencies: { vite: '7', express: '4' } })).toMatchObject({ runtime: 'static', framework: 'Vite' });
+        expect(await detect({ dependencies: { express: '4' }, devDependencies: { vite: '7' } })).toMatchObject({ runtime: 'node', framework: 'Express' });
     });
 
     it('finds the FastAPI module', async () => {
@@ -127,6 +155,132 @@ describe('detectStack', () => {
             'api/',
         ]);
         expect(d).toMatchObject({ runtime: 'go', framework: 'Gin', runtimeVersion: '1.24', entrypoint: './cmd/api', port: 8080 });
+    });
+
+    it('knows when a Go program needs a C compiler: the common SQLite driver is written in C', async () => {
+        const cgo = async (mod: string) => (await detectStack(['go.mod', 'main.go'], reader({ 'go.mod': `module x\n\ngo 1.21\n\n${mod}\n` }))).cgo;
+        expect(await cgo('require gorm.io/driver/sqlite v1.5.7')).toBe(true);
+        expect(await cgo('require (\n\tgithub.com/mattn/go-sqlite3 v1.14.22 // indirect\n)')).toBe(true);
+        expect(await cgo('require modernc.org/sqlite v1.34.0')).toBe(false);
+    });
+
+    it('picks the pnpm that can read the lockfile when the project does not pin one', async () => {
+        const version = async (lock: string, pkg: object = {}, extra: Record<string, string> = {}) =>
+            (
+                await detectStack(
+                    ['package.json', 'pnpm-lock.yaml', ...Object.keys(extra)],
+                    reader({ 'package.json': JSON.stringify(pkg), 'pnpm-lock.yaml': `lockfileVersion: ${lock}\n`, ...extra }),
+                )
+            ).packageManagerVersion;
+        expect(await version("'9.0'")).toBe('9');
+        expect(await version("'6.0'")).toBe('8');
+        expect(await version('5.4')).toBe('7');
+        // settings in pnpm-workspace.yaml are read from pnpm 10 on
+        expect(await version("'9.0'", {}, { 'pnpm-workspace.yaml': 'allowBuilds:\n  esbuild: true\n' })).toBe('10');
+        expect(await version("'9.0'", { engines: { pnpm: '>=11' } })).toBe('11');
+        expect(await version("'9.0'", { packageManager: 'pnpm@12.3.4+sha512.abc' })).toBe('12.3.4');
+        expect(await version("'9.0'", { packageManager: 'pnpm@$(id)' })).toBe('9');
+    });
+
+    it('reads the Yarn version the project pins', async () => {
+        const version = async (pkg: object) =>
+            (await detectStack(['package.json', 'yarn.lock'], reader({ 'package.json': JSON.stringify(pkg) }))).packageManagerVersion;
+        expect(await version({ packageManager: 'yarn@3.6.1' })).toBe('3.6.1');
+        expect(await version({})).toBeNull();
+    });
+
+    it('does not release a development server when the project has another way to start', async () => {
+        const start = async (scripts: Record<string, string>, deps: object = {}) =>
+            (await detectStack(['package.json', 'src/'], reader({ 'package.json': JSON.stringify({ scripts, dependencies: deps }), 'src/index.js': 'x' })))
+                .startCommand;
+        const next = { next: '15' };
+        expect(await start({ start: 'next dev', serve: 'next start', build: 'next build' }, next)).toBe('npm run serve');
+        expect(await start({ start: 'next start -p 3000', serve: 'next start' }, next)).toBe('npm start');
+        expect(await start({ start: 'nodemon src/index.js' }, { express: '4' })).toBe('node src/index.js');
+        expect(await start({ start: 'node src/index.js' }, { express: '4' })).toBe('npm start');
+        // nothing better is known: the project's own command stays
+        expect(await start({ start: 'next dev' }, next)).toBe('npm start');
+    });
+
+    it('takes pnpm-workspace.yaml for a monorepo only when it lists packages, since pnpm keeps plain settings there too', async () => {
+        const detect = async (workspace: string) =>
+            (
+                await detectStack(
+                    ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'],
+                    reader({ 'package.json': '{"scripts":{"start":"node server.js"}}', 'pnpm-workspace.yaml': workspace }),
+                )
+            ).monorepo;
+        expect(await detect('allowBuilds:\n  esbuild: true\n')).toBe(false);
+        expect(await detect('shellEmulator: true\npackages: []\n')).toBe(false);
+        expect(await detect('packages:\n\ncatalogs:\n  - x\n')).toBe(false);
+        expect(await detect("packages:\n  # services\n  - 'apps/*'\n")).toBe(true);
+        expect(await detect("packages: ['apps/*']\n")).toBe(true);
+    });
+
+    it('starts a file that exists when package.json has no start script', async () => {
+        const detect = async (files: string[], pkg: object, contents: Record<string, string> = {}) =>
+            (await detectStack(['package.json', ...files], reader({ 'package.json': JSON.stringify(pkg), ...contents }))).startCommand;
+        const dependencies = { express: '5' };
+        // npm's own rule for a missing start script
+        expect(await detect(['server.js'], { dependencies })).toBe('node server.js');
+        expect(await detect(['index.js'], { dependencies, main: './index.js' })).toBe('node index.js');
+        expect(await detect(['lib/'], { dependencies, main: 'lib' }, { 'lib/index.js': '1' })).toBe('node lib/index.js');
+        // "main" is what `npm init` wrote; the dev script shows the file that is really run
+        expect(await detect(['src/'], { dependencies, main: 'index.js', scripts: { dev: 'nodemon -L src/index.js' } }, { 'src/index.js': '1' })).toBe(
+            'node src/index.js',
+        );
+        expect(await detect(['src/'], { dependencies, main: 'index.js' })).toBeNull();
+        // a build writes the file, so it is not in the repository
+        expect(await detect(['src/'], { dependencies, main: 'dist/main.js', scripts: { build: 'tsc' } })).toBe('node dist/main.js');
+    });
+
+    it('prefers start:prod, because the start script of a new NestJS project needs a development tool', async () => {
+        const scripts = { build: 'nest build', start: 'nest start', 'start:prod': 'node dist/main' };
+        const files = { 'package.json': JSON.stringify({ scripts, dependencies: { '@nestjs/core': '12' }, devDependencies: { '@nestjs/cli': '12' } }) };
+        expect((await detectStack(['package.json', 'pnpm-lock.yaml'], reader(files))).startCommand).toBe('pnpm run start:prod');
+    });
+
+    it('notes scripts that run during an install, because they may need more than the manifest', async () => {
+        const detect = async (scripts: object) => (await detectStack(['package.json'], reader({ 'package.json': JSON.stringify({ scripts }) }))).installScripts;
+        expect(await detect({ start: 'node .', postinstall: 'prisma generate' })).toBe(true);
+        expect(await detect({ start: 'node .' })).toBe(false);
+    });
+
+    it('takes an open-ended engines range as a minimum, not as the version to run', async () => {
+        const detect = async (node: string) =>
+            (await detectStack(['package.json'], reader({ 'package.json': JSON.stringify({ engines: { node } }) }))).runtimeVersion;
+        expect(await detect('>=18')).toBeNull();
+        expect(await detect('>=24.1')).toBe('24');
+        expect(await detect('20.x')).toBe('20');
+    });
+
+    it('reads .python-version past its comments', async () => {
+        const d = await detectStack(
+            ['requirements.txt', '.python-version', 'main.py'],
+            reader({ 'requirements.txt': 'fastapi\n', '.python-version': '# The version to use, not 2.7.\n\n3.13\n' }),
+        );
+        expect(d.runtimeVersion).toBe('3.13');
+    });
+
+    it('finds the application object in an app package, by the name it has there', async () => {
+        const d = await detectStack(
+            ['requirements.txt', 'app/'],
+            reader({ 'requirements.txt': 'fastapi\n', 'app/main.py': 'from fastapi import FastAPI\n\napi: FastAPI = FastAPI(title="x")\n' }),
+        );
+        expect(d).toMatchObject({ entrypoint: 'app.main:api', startCommand: 'uvicorn app.main:api --host 0.0.0.0 --port 8000' });
+        const flask = await detectStack(['requirements.txt', 'app.py'], reader({ 'requirements.txt': 'flask\n', 'app.py': 'server = Flask(__name__)\n' }));
+        expect(flask.entrypoint).toBe('app:server');
+    });
+
+    it('builds a Go program whose main package is not in main.go', async () => {
+        const mod = { 'go.mod': 'module x\n\ngo 1.24\n' };
+        const d = await detectStack(
+            ['go.mod', 'doc.go', 'hello.go'],
+            reader({ ...mod, 'doc.go': '// Package main is ...\npackage main\n', 'hello.go': 'package main\n' }),
+        );
+        expect(d.entrypoint).toBe('.');
+        const library = await detectStack(['go.mod', 'x.go', 'x_test.go'], reader({ ...mod, 'x.go': 'package x\n', 'x_test.go': 'package main\n' }));
+        expect(library.entrypoint).toBeNull();
     });
 
     it('says unknown instead of guessing', async () => {

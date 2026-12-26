@@ -1,4 +1,5 @@
-import type { RepoAnalysis } from '../repo-analyzer';
+import * as path from 'path';
+import { DEFAULT_NODE_MAJOR, type RepoAnalysis } from '../repo-analyzer';
 import { lines } from './common';
 
 export type DockerfilePlan = { origin: 'repository'; content: string } | { origin: 'generated'; content: string } | { origin: 'missing'; reason: string };
@@ -7,24 +8,66 @@ const has = (files: string[], name: string) => files.some((f) => f.toLowerCase()
 
 function nodeVersion(a: RepoAnalysis): string {
     const v = Number(a.runtimeVersion);
-    return v >= 18 ? String(v) : '22';
+    return String(v >= 18 ? v : DEFAULT_NODE_MAJOR);
 }
 
-function nodeInstall(a: RepoAnalysis): { copy: string; install: string; prune: string | null } | null {
+interface NodeInstall {
+    /** the install, with the files it reads copied first */
+    steps: string[];
+    prune: string | null;
+}
+
+function nodeInstall(a: RepoAnalysis): NodeInstall | null {
     const f = a.rootFiles;
+    // scripts that run during an install (prisma generate, patch-package) read other files, so everything goes in first
+    const copy = (...manifests: string[]) =>
+        a.installScripts
+            ? ['COPY . .']
+            : [
+                  `COPY ${['package.json', ...manifests, '.npmrc'].filter((name) => name === 'package.json' || has(f, name)).join(' ')} ./`,
+                  ...(has(f, 'patches/') ? ['COPY patches ./patches'] : []),
+              ];
+    const rest = a.installScripts ? [] : ['COPY . .'];
     switch (a.packageManager) {
         case 'pnpm':
             return {
-                copy: 'COPY package.json pnpm-lock.yaml ./',
-                install: 'RUN corepack enable && pnpm install --frozen-lockfile',
-                prune: 'RUN pnpm prune --prod',
+                steps: [
+                    ...copy('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.pnpmfile.cjs'),
+                    `RUN npm install -g pnpm@${a.packageManagerVersion ?? '10'} && pnpm install --frozen-lockfile`,
+                    ...rest,
+                ],
+                // CI=true: with no terminal to ask, pnpm refuses to remove packages otherwise
+                prune: 'CI=true pnpm prune --prod',
             };
-        case 'yarn':
-            return { copy: 'COPY package.json yarn.lock ./', install: 'RUN corepack enable && yarn install --frozen-lockfile', prune: null };
+        case 'yarn': {
+            const berry = has(f, '.yarnrc.yml') || Number.parseInt(a.packageManagerVersion ?? '1', 10) >= 2;
+            if (!berry)
+                return {
+                    steps: [...copy('yarn.lock'), 'RUN npm install -g --force yarn@1.22.22 && yarn install --frozen-lockfile', ...rest],
+                    prune: null,
+                };
+            return {
+                steps: [
+                    '# plain node_modules: the final image starts the app without Yarn',
+                    'ENV YARN_NODE_LINKER=node-modules YARN_ENABLE_GLOBAL_CACHE=true',
+                    ...copy('yarn.lock', '.yarnrc.yml'),
+                    ...(!a.installScripts && has(f, '.yarn/') ? ['COPY .yarn ./.yarn'] : []),
+                    // Corepack runs the Yarn release the project names; Node.js images stopped shipping it
+                    'RUN npm install -g --force corepack@0 && corepack enable && yarn install --immutable',
+                    ...rest,
+                ],
+                prune: null,
+            };
+        }
         case 'npm':
-            return has(f, 'package-lock.json')
-                ? { copy: 'COPY package.json package-lock.json ./', install: 'RUN npm ci --no-audit --no-fund', prune: 'RUN npm prune --omit=dev' }
-                : { copy: 'COPY package.json ./', install: 'RUN npm install --no-audit --no-fund', prune: 'RUN npm prune --omit=dev' };
+            return {
+                steps: [
+                    ...copy('package-lock.json'),
+                    has(f, 'package-lock.json') ? 'RUN npm ci --no-audit --no-fund' : 'RUN npm install --no-audit --no-fund',
+                    ...rest,
+                ],
+                prune: 'npm prune --omit=dev',
+            };
         default:
             return null;
     }
@@ -37,25 +80,24 @@ const NODE_HEALTHCHECK =
     `HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \\\n` +
     `  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||PORT_VALUE)+'/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]`;
 
-/** One RUN for build and prune (hadolint DL3059). `prune` is a full `RUN ...` line or null. */
+/** One RUN for build and prune (hadolint DL3059). */
 function buildStep(build: string | null, prune: string | null): string | null {
-    const cmds = [build, prune ? prune.replace(/^RUN /, '') : null].filter(Boolean);
+    const cmds = [build, prune].filter(Boolean);
     return cmds.length ? `RUN ${cmds.join(' && ')}` : null;
 }
 
 function nodeServer(a: RepoAnalysis, port: number): string {
     const pm = nodeInstall(a);
     const v = nodeVersion(a);
-    const run = a.packageManager === 'npm' ? 'npm' : a.packageManager;
+    // npm is part of the image and runs any project's start script; pnpm and Yarn exist only in the build stage
+    const start = a.startCommand.replace(/^(?:pnpm|yarn) /, 'npm ');
     return lines(
         '# syntax=docker/dockerfile:1',
         `# Generated by Orbitron for ${a.framework ?? 'Node.js'} (${source(a)}). Review before relying on it in production.`,
         `FROM node:${v}-alpine AS build`,
         'WORKDIR /app',
-        pm.copy,
-        pm.install,
-        'COPY . .',
-        buildStep(a.hasBuildScript ? `${run} run build` : null, pm.prune),
+        ...pm.steps,
+        buildStep(a.hasBuildScript ? `${a.packageManager} run build` : null, pm.prune),
         '',
         `FROM node:${v}-alpine`,
         `ENV NODE_ENV=production PORT=${port}`,
@@ -65,7 +107,10 @@ function nodeServer(a: RepoAnalysis, port: number): string {
         'USER 1000',
         `EXPOSE ${port}`,
         NODE_HEALTHCHECK.replace('PORT_VALUE', String(port)),
-        `CMD ["${run}", "start"]`,
+        `CMD [${start
+            .split(' ')
+            .map((word) => JSON.stringify(word))
+            .join(', ')}]`,
         '',
     );
 }
@@ -75,20 +120,17 @@ function staticSite(a: RepoAnalysis): string {
     const health = 'HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]';
     if (a.runtime === 'static' && a.packageManager) {
         const pm = nodeInstall(a);
-        const run = a.packageManager === 'npm' ? 'npm' : a.packageManager;
-        const out = a.framework === 'Create React App' ? 'build' : 'dist';
+        const out = path.posix.resolve('/app', a.outputDir ?? (a.framework === 'Create React App' ? 'build' : 'dist'));
         return lines(
             '# syntax=docker/dockerfile:1',
             `# Generated by Orbitron for a ${a.framework} single-page app (${source(a)}).`,
             `FROM node:${nodeVersion(a)}-alpine AS build`,
             'WORKDIR /app',
-            pm.copy,
-            pm.install,
-            'COPY . .',
-            `RUN ${run} run build`,
+            ...pm.steps,
+            `RUN ${a.packageManager} run build`,
             '',
             `FROM ${nginx}`,
-            `COPY --from=build /app/${out} /usr/share/nginx/html`,
+            `COPY --from=build ${out} /usr/share/nginx/html`,
             'USER 101',
             'EXPOSE 8080',
             health,
@@ -139,22 +181,33 @@ function python(a: RepoAnalysis, port: number): string {
     );
 }
 
+/** Folders a Go program usually opens at run time, relative to where it is started. */
+const GO_RUNTIME_FOLDERS = ['assets', 'config', 'configs', 'locales', 'migrations', 'public', 'static', 'templates', 'views', 'web'];
+
 function go(a: RepoAnalysis, port: number): string {
     const v = /^1\.\d+$/.test(a.runtimeVersion || '') ? a.runtimeVersion : '1';
     const goSum = has(a.rootFiles, 'go.sum');
+    const folders = GO_RUNTIME_FOLDERS.filter((name) => a.rootFiles.includes(`${name}/`));
+    const build = a.cgo
+        ? // the Debian image has a C compiler; the binary is still static, so the final image stays the same
+          `RUN CGO_ENABLED=1 go build -trimpath -tags netgo,osusergo,sqlite_omit_load_extension -ldflags="-s -w -extldflags '-static'" -o /out/app ${a.entrypoint}`
+        : `RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ${a.entrypoint}`;
     return lines(
         '# syntax=docker/dockerfile:1',
         `# Generated by Orbitron for Go${a.framework ? ` (${a.framework})` : ''} (${source(a)}).`,
-        `FROM golang:${v}-alpine AS build`,
+        `FROM golang:${v}${a.cgo ? '' : '-alpine'} AS build`,
         'WORKDIR /src',
         goSum ? 'COPY go.mod go.sum ./' : 'COPY go.mod ./',
         'RUN go mod download',
         'COPY . .',
-        `RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ${a.entrypoint}`,
+        build,
         '',
         'FROM gcr.io/distroless/static-debian12:nonroot',
         '# checkov:skip=CKV_DOCKER_2: distroless images have no shell or HTTP client; Orbitron probes the port from outside',
+        'WORKDIR /home/nonroot',
         'COPY --from=build /out/app /app',
+        ...(folders.length ? ['# folders the program may read while it runs; add any other it opens'] : []),
+        ...folders.map((name) => `COPY --from=build /src/${name} ./${name}`),
         '# the "nonroot" user of the distroless image',
         'USER 65532:65532',
         `EXPOSE ${port}`,
@@ -178,7 +231,7 @@ export function planDockerfile(a: RepoAnalysis, port: number): DockerfilePlan {
             if (!a.startCommand)
                 return {
                     origin: 'missing',
-                    reason: 'package.json has no "start" script or "main" entry, so there is nothing to run. Add one or a Dockerfile.',
+                    reason: 'package.json has no "start" script, and its "main" entry is not a file in the repository, so there is nothing to run. Add a start script or a Dockerfile.',
                 };
             return { origin: 'generated', content: nodeServer(a, port) };
         case 'static':
@@ -197,7 +250,7 @@ export function planDockerfile(a: RepoAnalysis, port: number): DockerfilePlan {
             return { origin: 'generated', content: python(a, port) };
         case 'go':
             if (!a.entrypoint)
-                return { origin: 'missing', reason: 'Could not find the main package (main.go at the root or a single cmd/<name>). Add a Dockerfile.' };
+                return { origin: 'missing', reason: 'Could not find the main package (at the root or in a single cmd/<name>). Add a Dockerfile.' };
             return { origin: 'generated', content: go(a, port) };
         case 'rust':
         case 'java':
