@@ -45,8 +45,8 @@ const PROJECTS = [
     { group: 'next', repo: 'timlrx/tailwind-nextjs-starter-blog', commit: 'b45bef66b40c63b6f57c15ee8cd090682238df4c', expect: 'answers' },
     // both read their database's address while Next.js builds the pages
     { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', expect: 'build-fails', log: /connection string/ },
-    // with an address the build passes, and the app sends a visitor to its sign-in page without asking the database
-    { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', env: { POSTGRES_URL: 'postgresql://app:not-a-password@db.example.com/app', AUTH_SECRET: 'not-a-secret-only-for-this-check', AUTH_TRUST_HOST: 'true' }, expect: 'answers' },
+    // with an address the build passes and the app asks that address on its first page; there is no database behind this one
+    { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', env: { POSTGRES_URL: 'postgresql://app:not-a-password@db.example.com/app', AUTH_SECRET: 'not-a-secret-only-for-this-check', AUTH_TRUST_HOST: 'true' }, expect: 'stops', log: /ENOTFOUND api\.example\.com/ },
     { group: 'next', repo: 'nextjs/saas-starter', commit: '6e33e58b1e553a41fe22e6b941a7229a002de361', expect: 'build-fails', log: /POSTGRES_URL/ },
     { group: 'python', repo: 'heroku/python-getting-started', commit: 'e6575ed49cc08a4ba0fb9e2dff2eb1289eae86cd', expect: 'answers' },
     { group: 'python', repo: 'Azure-Samples/msdocs-python-flask-webapp-quickstart', commit: '1eaf12e0163b5a83e466093c0b8920383c520346', expect: 'answers' },
