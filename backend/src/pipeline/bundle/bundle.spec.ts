@@ -84,6 +84,40 @@ describe('generateBundle', () => {
         expect(own.files.some((f) => f.path === '.dockerignore')).toBe(false);
     });
 
+    it('runs a pnpm or Yarn project with npm, the only package manager in the final image', () => {
+        for (const [packageManager, lock] of [
+            ['pnpm', 'pnpm-lock.yaml'],
+            ['yarn', 'yarn.lock'],
+        ]) {
+            const b = generateBundle({ ...base, packageManager, startCommand: `${packageManager} start`, rootFiles: ['package.json', lock] }, target);
+            const [build, final] = file(b, 'Dockerfile').split(/\n\nFROM /);
+            expect(build).toContain(`${packageManager} run build`);
+            expect(final).toContain('CMD ["npm", "start"]');
+            expect(final).not.toContain(packageManager);
+        }
+        const prod = generateBundle(
+            { ...base, packageManager: 'pnpm', startCommand: 'pnpm run start:prod', rootFiles: ['package.json', 'pnpm-lock.yaml'] },
+            target,
+        );
+        expect(file(prod, 'Dockerfile')).toContain('CMD ["npm", "run", "start:prod"]');
+    });
+
+    it('starts the file the analysis found when there is no start script', () => {
+        expect(file(generateBundle({ ...base, startCommand: 'node src/index.js' }, target), 'Dockerfile')).toContain('CMD ["node", "src/index.js"]');
+    });
+
+    it("installs with the package manager's own settings, and with the sources when install scripts need them", () => {
+        const pnpm = { ...base, packageManager: 'pnpm', startCommand: 'pnpm start' };
+        const settings = file(
+            generateBundle({ ...pnpm, rootFiles: ['.npmrc', 'package.json', 'patches/', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'] }, target),
+            'Dockerfile',
+        );
+        expect(settings).toMatch(/COPY package\.json pnpm-lock\.yaml pnpm-workspace\.yaml \.npmrc \.\/\nCOPY patches \.\/patches\nRUN .*pnpm install/);
+        const scripts = file(generateBundle({ ...base, installScripts: true }, target), 'Dockerfile');
+        expect(scripts).toMatch(/WORKDIR \/app\nCOPY \. \.\nRUN npm ci/);
+        expect(scripts.match(/COPY \. \./g)).toHaveLength(1);
+    });
+
     it('explains why it cannot build a stack instead of writing a guess', () => {
         const b = generateBundle({ ...base, runtime: 'rust', framework: null, packageManager: 'cargo' }, target);
         expect(b.dockerfile).toEqual({ origin: 'missing', reason: expect.stringMatching(/Add a Dockerfile/) });

@@ -36,6 +36,8 @@ export interface RepoAnalysis {
     dockerfile: string | null;
     hasDockerignore: boolean;
     hasBuildScript: boolean;
+    /** Node: package.json has scripts that run during an install (missing in analyses made before this was recorded) */
+    installScripts?: boolean;
     startCommand: string | null;
     /** Python: the ASGI/WSGI target such as `main:app`; Go: the package to build such as `./cmd/api` */
     entrypoint: string | null;
@@ -229,11 +231,53 @@ export function createRepoReader(ref: RepoRef, token?: string | null, f: Fetch =
 // ─── Detection ────────────────────────────────────────────────────────────────
 
 const has = (files: string[], name: string) => files.some((f) => f.toLowerCase() === name.toLowerCase());
+/** the Node.js line a generated Dockerfile uses when the repository does not name one */
+export const DEFAULT_NODE_MAJOR = 22;
 const hasDir = (files: string[], name: string) => has(files, `${name}/`);
 
 function major(version: string | null | undefined): string | null {
     const m = /(\d+)(?:\.(\d+))?/.exec(version || '');
     return m ? m[1] : null;
+}
+
+/** An open range such as ">=18" is the oldest version that works, not the one to run: it counts only when it asks for more than the default. */
+function engineVersion(range: unknown): string | null {
+    if (typeof range !== 'string') return null;
+    const v = major(range);
+    return /^\s*>/.test(range) && Number(v) <= DEFAULT_NODE_MAJOR ? null : v;
+}
+
+/** pnpm also keeps plain settings in pnpm-workspace.yaml, so only a file that lists packages makes a monorepo. */
+export function listsPackages(workspace: string | null): boolean {
+    const rows = (workspace || '').split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trimEnd());
+    const at = rows.findIndex((l) => /^packages\s*:/.test(l));
+    if (at < 0) return false;
+    const inline = rows[at].slice(rows[at].indexOf(':') + 1).trim();
+    if (inline) return !/^\[\s*\]$/.test(inline);
+    return /^\s*-\s*\S/.test(rows.slice(at + 1).find((l) => l.trim()) ?? '');
+}
+
+const SCRIPT_FILE = /^[\w@][\w@./-]*$/;
+
+/**
+ * The file `node` should run when package.json has no start script: server.js (npm's own default), then "main", then
+ * the file the dev script runs. A file counts only when it is in the repository, or when a build may write it.
+ */
+async function nodeEntry(pkg: any, scripts: Record<string, string>, files: string[], read: (p: string) => Promise<string | null>): Promise<string | null> {
+    if (has(files, 'server.js')) return 'server.js';
+    const exists = async (p: string) => (p.includes('/') ? (await read(p)) !== null : has(files, p));
+    const main = typeof pkg.main === 'string' ? pkg.main.replace(/^\.\//, '') : '';
+    if (SCRIPT_FILE.test(main) && !main.includes('..')) {
+        for (const p of /\.[cm]?js$/.test(main) ? [main] : [`${main}.js`, `${main.replace(/\/$/, '')}/index.js`]) if (await exists(p)) return p;
+        if (scripts.build && /\.[cm]?js$/.test(main)) return main;
+    }
+    const words = String(scripts.dev ?? '').split(/\s+/);
+    if (words[0] !== 'node' && words[0] !== 'nodemon') return null;
+    const file = words
+        .slice(1)
+        .find((w) => /\.[cm]?js$/.test(w))
+        ?.replace(/^\.\//, '');
+    return file && SCRIPT_FILE.test(file) && !file.includes('..') && (await exists(file)) ? file : null;
 }
 
 function envKeys(text: string | null): string[] {
@@ -259,6 +303,7 @@ interface Detected {
     packageManager: string | null;
     port: number;
     hasBuildScript: boolean;
+    installScripts?: boolean;
     startCommand: string | null;
     entrypoint: string | null;
     databases: string[];
@@ -277,7 +322,7 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
     const deps: Record<string, string> = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
     const scripts: Record<string, string> = pkg.scripts || {};
     const nvmrc = has(files, '.nvmrc') ? await read('.nvmrc') : null;
-    const runtimeVersion = major(nvmrc) || major(pkg.engines?.node);
+    const runtimeVersion = major(nvmrc) || engineVersion(pkg.engines?.node);
     const packageManager = has(files, 'pnpm-lock.yaml')
         ? 'pnpm'
         : has(files, 'yarn.lock')
@@ -286,7 +331,11 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
             ? 'bun'
             : 'npm';
     const monorepo =
-        Boolean(pkg.workspaces) || has(files, 'pnpm-workspace.yaml') || has(files, 'turbo.json') || has(files, 'nx.json') || has(files, 'lerna.json');
+        Boolean(pkg.workspaces) ||
+        (has(files, 'pnpm-workspace.yaml') && listsPackages(await read('pnpm-workspace.yaml'))) ||
+        has(files, 'turbo.json') ||
+        has(files, 'nx.json') ||
+        has(files, 'lerna.json');
 
     let framework: string | null = null;
     let runtime: Runtime = 'node';
@@ -315,6 +364,9 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         if (provider === 'postgresql' || provider === 'mysql' || provider === 'mongodb') databases.add(provider);
     }
 
+    // a new NestJS project starts with the Nest CLI, a development tool, and keeps the production command in start:prod
+    const script = scripts['start:prod'] ? 'run start:prod' : scripts.start ? 'start' : null;
+    const entry = runtime === 'node' && !script ? await nodeEntry(pkg, scripts, files, read) : null;
     return {
         runtime,
         framework,
@@ -322,8 +374,8 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         packageManager,
         port: runtime === 'static' ? 8080 : 3000,
         hasBuildScript: Boolean(scripts.build),
-        startCommand:
-            runtime === 'static' ? null : scripts.start ? `${packageManager === 'npm' ? 'npm' : packageManager} start` : pkg.main ? `node ${pkg.main}` : null,
+        installScripts: ['preinstall', 'install', 'postinstall', 'prepare'].some((name) => Boolean(scripts[name])),
+        startCommand: runtime === 'static' ? null : script ? `${packageManager} ${script}` : entry ? `node ${entry}` : null,
         entrypoint: null,
         databases: [...databases],
         dependencies: Object.keys(deps).slice(0, 80),
@@ -337,7 +389,7 @@ async function detectPython(files: string[], read: (p: string) => Promise<string
     const text = `${req}\n${pyproject}`.toLowerCase();
     const pinned = has(files, '.python-version') ? await read('.python-version') : null;
     const requires = /requires-python\s*=\s*"[^\d]*(\d+\.\d+)/.exec(pyproject)?.[1] ?? null;
-    const runtimeVersion = (pinned || '').trim().match(/^\d+\.\d+/)?.[0] ?? requires;
+    const runtimeVersion = /^\s*(\d+\.\d+)/m.exec(pinned || '')?.[1] ?? requires;
     const packageManager = has(files, 'uv.lock') ? 'uv' : has(files, 'poetry.lock') ? 'poetry' : req ? 'pip' : pyproject ? 'pip' : null;
 
     const dependencies = [
@@ -354,7 +406,14 @@ async function detectPython(files: string[], read: (p: string) => Promise<string
     let framework: string | null = null;
     let entrypoint: string | null = null;
     let startCommand: string | null = null;
-    const appModule = has(files, 'main.py') ? 'main' : has(files, 'app.py') ? 'app' : has(files, 'server.py') ? 'server' : null;
+    /** `module:variable` of the FastAPI or Flask object: a module at the root, or the main module of an `app` package. */
+    const application = async (type: 'FastAPI' | 'Flask'): Promise<string | null> => {
+        const created = new RegExp(`^(\\w+)\\s*(?::[^=\\n]+)?=\\s*(?:\\w+\\.)?${type}\\(`, 'm');
+        const root = ['main', 'app', 'server'].find((name) => has(files, `${name}.py`));
+        if (root) return `${root}:${created.exec((await read(`${root}.py`)) || '')?.[1] ?? 'app'}`;
+        const found = hasDir(files, 'app') ? created.exec((await read('app/main.py')) || '') : null;
+        return found ? `app.main:${found[1]}` : null;
+    };
 
     if (dep('django')) {
         framework = 'Django';
@@ -369,11 +428,11 @@ async function detectPython(files: string[], read: (p: string) => Promise<string
         startCommand = entrypoint ? `gunicorn ${entrypoint} --bind 0.0.0.0:8000` : null;
     } else if (dep('fastapi')) {
         framework = 'FastAPI';
-        entrypoint = appModule ? `${appModule}:app` : null;
+        entrypoint = await application('FastAPI');
         startCommand = entrypoint ? `uvicorn ${entrypoint} --host 0.0.0.0 --port 8000` : null;
     } else if (dep('flask')) {
         framework = 'Flask';
-        entrypoint = appModule ? `${appModule}:app` : null;
+        entrypoint = await application('Flask');
         startCommand = entrypoint ? `gunicorn ${entrypoint} --bind 0.0.0.0:8000` : null;
     }
 
@@ -411,6 +470,13 @@ async function detectGo(files: string[], read: (p: string) => Promise<string | n
               ? 'chi'
               : null;
     let entrypoint: string | null = has(files, 'main.go') ? '.' : null;
+    // the main package may live in any file at the root, such as hello.go
+    for (const f of entrypoint ? [] : files.filter((name) => name.endsWith('.go') && !name.endsWith('_test.go')).slice(0, 10)) {
+        if (/^package main\b/m.test((await read(f)) || '')) {
+            entrypoint = '.';
+            break;
+        }
+    }
     if (!entrypoint && hasDir(files, 'cmd')) {
         const cmds = (await list('cmd')).filter((f) => f.endsWith('/'));
         if (cmds.length === 1) entrypoint = `./cmd/${cmds[0].slice(0, -1)}`;
@@ -555,7 +621,7 @@ export async function analyzeRepository(
         ref: branch,
         commit,
         description: meta.description,
-        rootFiles: rootFiles.slice(0, 60),
+        rootFiles: rootFiles.slice(0, 400),
         ...d,
     };
 }
