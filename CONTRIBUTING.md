@@ -55,6 +55,12 @@ docker build -t orbitron-runner:e2e runner
 node runner/e2e.js    # see the header of the file for the environment it expects
 ```
 
+Changes to how a repository is recognised or built are checked against real projects. The list, each pinned to a commit with the result it should give, is in `runner/real-repositories.js`. It downloads and runs other people's code, so leave it to CI (`real-repositories.yml`) unless your machine holds nothing you would mind losing:
+
+```bash
+node runner/real-repositories.js go    # a group (node, static, next, python, go) or part of a repository's name
+```
+
 Browser tests (Playwright) need an empty PostgreSQL on port 55433 and both apps built; they start the API and the console themselves. Interface changes should keep them passing, including the accessibility scan and the check that every page fits a 375-pixel phone screen without scrolling sideways:
 
 ```bash

@@ -118,6 +118,62 @@ describe('generateBundle', () => {
         expect(scripts.match(/COPY \. \./g)).toHaveLength(1);
     });
 
+    it('ships the folders a Go program reads at run time, and compiles C code into a static binary when it has some', () => {
+        const go = {
+            ...base,
+            runtime: 'go' as const,
+            framework: 'Gin',
+            runtimeVersion: '1.24',
+            packageManager: 'go',
+            port: 8080,
+            startCommand: null,
+            entrypoint: '.',
+        };
+        const plain = file(generateBundle({ ...go, rootFiles: ['go.mod', 'go.sum', 'main.go', 'internal/', 'static/', 'templates/'] }, target), 'Dockerfile');
+        const [build, final] = plain.split(/\n\nFROM /);
+        expect(build).toContain('FROM golang:1.24-alpine AS build');
+        expect(build).toContain('CGO_ENABLED=0 go build');
+        expect(final).toContain('COPY --from=build /src/static ./static\nCOPY --from=build /src/templates ./templates');
+        expect(final).not.toContain('internal');
+
+        const sqlite = file(generateBundle({ ...go, cgo: true, rootFiles: ['go.mod', 'go.sum', 'main.go'] }, target), 'Dockerfile');
+        expect(sqlite).toContain('FROM golang:1.24 AS build');
+        expect(sqlite).toMatch(/CGO_ENABLED=1 go build .*-extldflags '-static'/);
+        expect(sqlite).not.toContain('COPY --from=build /src');
+    });
+
+    it('installs the pnpm or Yarn the project works with', () => {
+        const install = (a: Partial<RepoAnalysis>) => file(generateBundle({ ...base, startCommand: 'npm start', ...a }, target), 'Dockerfile');
+        const pnpm = install({ packageManager: 'pnpm', packageManagerVersion: '9', rootFiles: ['package.json', 'pnpm-lock.yaml'] });
+        expect(pnpm).toContain('RUN npm install -g pnpm@9 && pnpm install --frozen-lockfile');
+        expect(pnpm).toContain('CI=true pnpm prune --prod');
+        // analyses made before the version was recorded
+        expect(install({ packageManager: 'pnpm', rootFiles: ['package.json', 'pnpm-lock.yaml'] })).toContain('npm install -g pnpm@10 ');
+
+        const classic = install({ packageManager: 'yarn', rootFiles: ['package.json', 'yarn.lock'] });
+        expect(classic).toMatch(/npm install -g --force yarn@1\.\S+ && yarn install --frozen-lockfile/);
+        expect(classic).not.toContain('NODE_LINKER');
+
+        // Yarn 2 and later: its own settings and release, and node_modules instead of Plug'n'Play, which only Yarn can run
+        for (const berry of [
+            install({ packageManager: 'yarn', packageManagerVersion: '3.6.1', rootFiles: ['.yarn/', '.yarnrc.yml', 'package.json', 'yarn.lock'] }),
+            install({ packageManager: 'yarn', rootFiles: ['.yarn/', '.yarnrc.yml', 'package.json', 'yarn.lock'] }),
+        ]) {
+            expect(berry).toContain('ENV YARN_NODE_LINKER=node-modules');
+            expect(berry).toContain('COPY package.json yarn.lock .yarnrc.yml ./\nCOPY .yarn ./.yarn');
+            expect(berry).toContain('yarn install --immutable');
+        }
+    });
+
+    it('serves the folder a single-page app is built into', () => {
+        const vite = { ...base, runtime: 'static' as const, framework: 'Vite', port: 8080, startCommand: null };
+        const served = (a: Partial<RepoAnalysis>) => file(generateBundle({ ...vite, ...a }, target), 'Dockerfile').match(/COPY --from=build (\S+)/)?.[1];
+        expect(served({})).toBe('/app/dist');
+        expect(served({ framework: 'Create React App' })).toBe('/app/build');
+        expect(served({ outputDir: 'client/dist' })).toBe('/app/client/dist');
+        expect(served({ outputDir: '../backend/app/frontend' })).toBe('/backend/app/frontend');
+    });
+
     it('explains why it cannot build a stack instead of writing a guess', () => {
         const b = generateBundle({ ...base, runtime: 'rust', framework: null, packageManager: 'cargo' }, target);
         expect(b.dockerfile).toEqual({ origin: 'missing', reason: expect.stringMatching(/Add a Dockerfile/) });

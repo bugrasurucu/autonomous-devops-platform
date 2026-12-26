@@ -91,6 +91,28 @@ describe('detectStack', () => {
         expect(d.databases).toEqual(['mysql']);
     });
 
+    it('finds the folder a Vite build writes to', async () => {
+        const output = async (config: string | null, build = 'vite build', page = 'index.html') => {
+            const files: Record<string, string> = { 'package.json': JSON.stringify({ scripts: { build }, devDependencies: { vite: '8' } }), [page]: '' };
+            if (config !== null) files['vite.config.ts'] = config;
+            return (await detectStack(Object.keys(files), reader(files))).outputDir;
+        };
+        expect(await output(null)).toBeNull();
+        expect(await output('export default defineConfig({ plugins: [] })')).toBeNull();
+        expect(await output('export default defineConfig({\n  build: {\n    outDir: "../backend/app/frontend",\n  },\n})')).toBe('../backend/app/frontend');
+        expect(await output("export default { build: { outDir: path.resolve(import.meta.dirname, 'dist', 'public') } }")).toBe('dist/public');
+        expect(await output("export default {\n  build: {\n    // outDir: 'old',\n    outDir: 'public'\n  }\n}")).toBe('public');
+        expect(await output(null, 'tsc && vite build --outDir out')).toBe('out');
+        // Vite's root moves the output with it, and only a project without its page at the top has one
+        expect(await output("export default { root: 'client' }", 'vite build', 'client/')).toBe('client/dist');
+        expect(await output("export default { root: 'client', build: { outDir: '../out' } }", 'vite build', 'client/')).toBe('out');
+        expect(await output("export default { test: { root: 'src' } }")).toBeNull();
+        // not a plain path: left to the default instead of guessed
+        expect(await output('export default { build: { outDir: process.env.OUT } }')).toBeNull();
+        expect(await output("export default { build: { outDir: 'a b; RUN x' } }")).toBeNull();
+        expect(await output("export default { build: { outDir: '..' } }")).toBeNull();
+    });
+
     it('treats a Vite app without a start script as a static site', async () => {
         const d = await detectStack(
             ['package.json', 'package-lock.json'],
@@ -127,6 +149,51 @@ describe('detectStack', () => {
             'api/',
         ]);
         expect(d).toMatchObject({ runtime: 'go', framework: 'Gin', runtimeVersion: '1.24', entrypoint: './cmd/api', port: 8080 });
+    });
+
+    it('knows when a Go program needs a C compiler: the common SQLite driver is written in C', async () => {
+        const cgo = async (mod: string) => (await detectStack(['go.mod', 'main.go'], reader({ 'go.mod': `module x\n\ngo 1.21\n\n${mod}\n` }))).cgo;
+        expect(await cgo('require gorm.io/driver/sqlite v1.5.7')).toBe(true);
+        expect(await cgo('require (\n\tgithub.com/mattn/go-sqlite3 v1.14.22 // indirect\n)')).toBe(true);
+        expect(await cgo('require modernc.org/sqlite v1.34.0')).toBe(false);
+    });
+
+    it('picks the pnpm that can read the lockfile when the project does not pin one', async () => {
+        const version = async (lock: string, pkg: object = {}, extra: Record<string, string> = {}) =>
+            (
+                await detectStack(
+                    ['package.json', 'pnpm-lock.yaml', ...Object.keys(extra)],
+                    reader({ 'package.json': JSON.stringify(pkg), 'pnpm-lock.yaml': `lockfileVersion: ${lock}\n`, ...extra }),
+                )
+            ).packageManagerVersion;
+        expect(await version("'9.0'")).toBe('9');
+        expect(await version("'6.0'")).toBe('8');
+        expect(await version('5.4')).toBe('7');
+        // settings in pnpm-workspace.yaml are read from pnpm 10 on
+        expect(await version("'9.0'", {}, { 'pnpm-workspace.yaml': 'allowBuilds:\n  esbuild: true\n' })).toBe('10');
+        expect(await version("'9.0'", { engines: { pnpm: '>=11' } })).toBe('11');
+        expect(await version("'9.0'", { packageManager: 'pnpm@12.3.4+sha512.abc' })).toBe('12.3.4');
+        expect(await version("'9.0'", { packageManager: 'pnpm@$(id)' })).toBe('9');
+    });
+
+    it('reads the Yarn version the project pins', async () => {
+        const version = async (pkg: object) =>
+            (await detectStack(['package.json', 'yarn.lock'], reader({ 'package.json': JSON.stringify(pkg) }))).packageManagerVersion;
+        expect(await version({ packageManager: 'yarn@3.6.1' })).toBe('3.6.1');
+        expect(await version({})).toBeNull();
+    });
+
+    it('does not release a development server when the project has another way to start', async () => {
+        const start = async (scripts: Record<string, string>, deps: object = {}) =>
+            (await detectStack(['package.json', 'src/'], reader({ 'package.json': JSON.stringify({ scripts, dependencies: deps }), 'src/index.js': 'x' })))
+                .startCommand;
+        const next = { next: '15' };
+        expect(await start({ start: 'next dev', serve: 'next start', build: 'next build' }, next)).toBe('npm run serve');
+        expect(await start({ start: 'next start -p 3000', serve: 'next start' }, next)).toBe('npm start');
+        expect(await start({ start: 'nodemon src/index.js' }, { express: '4' })).toBe('node src/index.js');
+        expect(await start({ start: 'node src/index.js' }, { express: '4' })).toBe('npm start');
+        // nothing better is known: the project's own command stays
+        expect(await start({ start: 'next dev' }, next)).toBe('npm start');
     });
 
     it('takes pnpm-workspace.yaml for a monorepo only when it lists packages, since pnpm keeps plain settings there too', async () => {

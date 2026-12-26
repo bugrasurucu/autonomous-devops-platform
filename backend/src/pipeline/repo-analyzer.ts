@@ -4,6 +4,7 @@
  * Everything here comes from files that exist in the repository. When something cannot be determined the field is
  * left empty and the caller decides what to do; nothing is filled in with a guess about a "typical" stack.
  */
+import * as path from 'path';
 
 export type GitHost = 'github' | 'gitlab' | 'bitbucket';
 
@@ -38,6 +39,12 @@ export interface RepoAnalysis {
     hasBuildScript: boolean;
     /** Node: package.json has scripts that run during an install (missing in analyses made before this was recorded) */
     installScripts?: boolean;
+    /** pnpm and Yarn: the version the project pins, or for pnpm the major version that reads its lockfile (missing in older analyses) */
+    packageManagerVersion?: string | null;
+    /** Go: a dependency is written in C, so the build needs a C compiler */
+    cgo?: boolean;
+    /** Vite: the folder the build writes to, relative to the project, when it is not dist */
+    outputDir?: string | null;
     startCommand: string | null;
     /** Python: the ASGI/WSGI target such as `main:app`; Go: the package to build such as `./cmd/api` */
     entrypoint: string | null;
@@ -271,13 +278,53 @@ async function nodeEntry(pkg: any, scripts: Record<string, string>, files: strin
         for (const p of /\.[cm]?js$/.test(main) ? [main] : [`${main}.js`, `${main.replace(/\/$/, '')}/index.js`]) if (await exists(p)) return p;
         if (scripts.build && /\.[cm]?js$/.test(main)) return main;
     }
-    const words = String(scripts.dev ?? '').split(/\s+/);
+    const file = ranFile(scripts.dev);
+    return file && (await exists(file)) ? file : null;
+}
+
+/** The JavaScript file a `node` or `nodemon` command runs. */
+function ranFile(command: string | undefined): string | null {
+    const words = String(command ?? '').split(/\s+/);
     if (words[0] !== 'node' && words[0] !== 'nodemon') return null;
     const file = words
         .slice(1)
         .find((w) => /\.[cm]?js$/.test(w))
         ?.replace(/^\.\//, '');
-    return file && SCRIPT_FILE.test(file) && !file.includes('..') && (await exists(file)) ? file : null;
+    return file && SCRIPT_FILE.test(file) && !file.includes('..') ? file : null;
+}
+
+const DEV_SERVER = /\b(?:next|nuxt|nuxi|remix|astro) dev\b|\bnodemon\b|\bts-node-dev\b|\btsx watch\b|\bnode --watch\b/;
+
+/**
+ * The script that starts the built program: start:prod where there is one (a new NestJS project starts with the Nest
+ * CLI, a development tool), otherwise start. A start script that runs a development server gives way to one that runs
+ * `next start`, or to the file itself.
+ */
+function productionStart(scripts: Record<string, string>, packageManager: string): string | null {
+    if (scripts['start:prod']) return `${packageManager} run start:prod`;
+    if (!scripts.start) return null;
+    if (DEV_SERVER.test(scripts.start)) {
+        const next = Object.keys(scripts).find((name) => /^[\w:.-]+$/.test(name) && /\bnext start\b/.test(scripts[name]));
+        if (next) return `${packageManager} run ${next}`;
+        const file = ranFile(scripts.start);
+        if (file) return `node ${file}`;
+    }
+    return `${packageManager} start`;
+}
+
+/**
+ * pnpm and Yarn: the version package.json pins. Without one, a current pnpm refuses projects written for an older
+ * version (it stops at install scripts nobody approved), so the major version that wrote the lockfile is used.
+ */
+async function managerVersion(packageManager: string, pkg: any, files: string[], read: (p: string) => Promise<string | null>): Promise<string | null> {
+    if (packageManager !== 'pnpm' && packageManager !== 'yarn') return null;
+    const pinned = /^(pnpm|yarn)@(\d+\.\d+\.\d+(?:-[\w.]+)?)(?:\+|$)/.exec(String(pkg.packageManager ?? ''));
+    if (pinned?.[1] === packageManager) return pinned[2];
+    if (packageManager === 'yarn') return null;
+    const lock = /^lockfileVersion:\s*['"]?(\d+)/m.exec((await read('pnpm-lock.yaml')) || '')?.[1];
+    // 9 and 10 share a lockfile version; settings in pnpm-workspace.yaml are read from 10 on
+    const wrote = lock === '5' ? 7 : lock === '6' ? 8 : lock === '9' && !has(files, 'pnpm-workspace.yaml') ? 9 : 10;
+    return String(Math.max(wrote, Number(major(pkg.engines?.pnpm)) || 0));
 }
 
 function envKeys(text: string | null): string[] {
@@ -304,11 +351,47 @@ interface Detected {
     port: number;
     hasBuildScript: boolean;
     installScripts?: boolean;
+    packageManagerVersion?: string | null;
+    cgo?: boolean;
+    outputDir?: string | null;
     startCommand: string | null;
     entrypoint: string | null;
     databases: string[];
     dependencies: string[];
     monorepo: boolean;
+}
+
+const VITE_CONFIGS = ['ts', 'js', 'mts', 'mjs', 'cts', 'cjs'].map((ext) => `vite.config.${ext}`);
+
+/** A folder written in a Vite setting: a string (relative to Vite's root) or path.resolve(__dirname, ...) (relative to the project). */
+function configuredFolder(text: string, name: string): { path: string; fromProject: boolean } | null {
+    const at = text.search(new RegExp(`\\b${name}\\s*:`));
+    if (at < 0) return null;
+    const value = text.slice(text.indexOf(':', at) + 1, at + 300).trimStart();
+    const plain = /^(['"`])([^'"`\n]+)\1/.exec(value);
+    if (plain) return { path: plain[2], fromProject: false };
+    const joined = /^(?:path\.)?(?:resolve|join)\((?:__dirname|import\.meta\.dirname),([^)]*)\)/.exec(value.replace(/\s/g, ''));
+    const parts = joined ? [...joined[1].matchAll(/(['"`])([^'"`]+)\1/g)].map((m) => m[2]) : [];
+    return parts.length ? { path: parts.join('/'), fromProject: true } : null;
+}
+
+/** The folder a Vite build writes to, relative to the project; null when it is dist or cannot be read from the settings. */
+async function viteOutput(files: string[], build: string, read: (p: string) => Promise<string | null>): Promise<string | null> {
+    const name = VITE_CONFIGS.find((f) => has(files, f));
+    const config = ((name && (await read(name))) || '')
+        .slice(0, 20_000)
+        .split('\n')
+        .filter((l) => !l.trimStart().startsWith('//'))
+        .join('\n');
+    // Vite's root holds index.html, so a project with its page at the top has no other root
+    const root = has(files, 'index.html') ? null : configuredFolder(config, 'root');
+    const section = config.search(/\bbuild\s*:\s*\{/);
+    const flag = /--outDir[ =](\S+)/.exec(build)?.[1];
+    const out = flag ? { path: flag, fromProject: false } : section < 0 ? null : configuredFolder(config.slice(section), 'outDir');
+    const folder = path.posix.normalize(out?.fromProject ? out.path : `${root?.path ?? '.'}/${out?.path ?? 'dist'}`).replace(/\/$/, '');
+    // it goes into a Dockerfile: plain names only, and a folder of its own, not the project or one above it
+    if (!/^[\w@./-]{1,200}$/.test(folder) || folder.startsWith('/') || /(^|\/)\.{1,2}$/.test(folder)) return null;
+    return folder === 'dist' ? null : folder;
 }
 
 async function detectNode(files: string[], read: (p: string) => Promise<string | null>): Promise<Detected> {
@@ -364,18 +447,19 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         if (provider === 'postgresql' || provider === 'mysql' || provider === 'mongodb') databases.add(provider);
     }
 
-    // a new NestJS project starts with the Nest CLI, a development tool, and keeps the production command in start:prod
-    const script = scripts['start:prod'] ? 'run start:prod' : scripts.start ? 'start' : null;
-    const entry = runtime === 'node' && !script ? await nodeEntry(pkg, scripts, files, read) : null;
+    const start = productionStart(scripts, packageManager);
+    const entry = runtime === 'node' && !start ? await nodeEntry(pkg, scripts, files, read) : null;
     return {
         runtime,
         framework,
         runtimeVersion,
         packageManager,
+        packageManagerVersion: await managerVersion(packageManager, pkg, files, read),
         port: runtime === 'static' ? 8080 : 3000,
         hasBuildScript: Boolean(scripts.build),
+        outputDir: framework === 'Vite' ? await viteOutput(files, String(scripts.build), read) : null,
         installScripts: ['preinstall', 'install', 'postinstall', 'prepare'].some((name) => Boolean(scripts[name])),
-        startCommand: runtime === 'static' ? null : script ? `${packageManager} ${script}` : entry ? `node ${entry}` : null,
+        startCommand: runtime === 'static' ? null : (start ?? (entry ? `node ${entry}` : null)),
         entrypoint: null,
         databases: [...databases],
         dependencies: Object.keys(deps).slice(0, 80),
@@ -491,6 +575,8 @@ async function detectGo(files: string[], read: (p: string) => Promise<string | n
         framework,
         runtimeVersion,
         packageManager: 'go',
+        // the usual SQLite driver is a C library with a Go wrapper
+        cgo: /\bmattn\/go-sqlite3\b|\bgorm\.io\/driver\/sqlite\b/.test(mod),
         port: 8080,
         hasBuildScript: true,
         startCommand: null,

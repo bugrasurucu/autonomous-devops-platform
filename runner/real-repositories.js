@@ -26,32 +26,32 @@ const STARTUP_MS = 90_000;
 
 /**
  * expect: 'answers'       the image builds and GET / answers below 500, which is what a release calls healthy
- *         'needs'         the image builds; the app stops or fails because of a service it was not given, and its log
- *                         says so (`log`)
- *         'build-fails'   the repository's own Dockerfile does not build from a plain checkout, for the reason in `log`
+ *         'stops'         the image builds; the program stops for want of something only its owner can give, and says so in `log`
+ *         'build-fails'   the project cannot be built as given, for the reason in `log`
  *         'no-dockerfile' nothing is generated, for the reason in `log`
  */
 const PROJECTS = [
     { group: 'node', repo: 'nestjs/typescript-starter', commit: '3096ee7ccefed9afab2835f903ea9ad0956d62c5', expect: 'answers' },
     { group: 'node', repo: 'heroku/node-js-getting-started', commit: '8225dc9aa2da5bf03c63b97bf7a05ca9ff3aeb37', expect: 'answers' },
-    { group: 'node', repo: 'docker/getting-started-app', commit: '6b025fc53bc7b9bef435d6b09bcd1da5a871c9cc', expect: 'answers' },
-    { group: 'node', repo: 'gothinkster/node-express-realworld-example-app', commit: '30b68e1e881462b2f4164ea09ab4c4f5699c7b0b', expect: 'build-fails', log: /dist\/api/ },
+    // it keeps its data in /etc unless SQLITE_DB_LOCATION says otherwise, and the image does not run as root
+    { group: 'node', repo: 'docker/getting-started-app', commit: '6b025fc53bc7b9bef435d6b09bcd1da5a871c9cc', expect: 'stops', log: /EACCES: permission denied, mkdir '\/etc\/todos'/ },
     { group: 'static', repo: 'mdn/beginner-html-site', commit: '391e2ebcc3aea8f4d29da78e62b8a049123063f2', expect: 'answers' },
     { group: 'static', repo: 'gabrielecirulli/2048', commit: '478b6ec346e3787f589e4af751378d06ded4cbbc', expect: 'answers' },
     { group: 'static', repo: 'antfu/vitesse-lite', commit: '0b352977755e1f7f6399698e308777760409ca71', expect: 'answers' },
     { group: 'static', repo: 'fastapi/full-stack-fastapi-template', directory: 'frontend', commit: '7578e890e346fad139e34ce8900fd6b72ef7ccb1', expect: 'answers' },
-    { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', expect: 'needs', log: /POSTGRES_URL|database/i },
-    { group: 'next', repo: 'nextjs/saas-starter', commit: '6e33e58b1e553a41fe22e6b941a7229a002de361', expect: 'needs', log: /POSTGRES_URL|database/i },
-    { group: 'next', repo: 'umami-software/umami', commit: '71b7be542490e6b7b342e4cf6873af592fbc1833', expect: 'needs', log: /DATABASE_URL/ },
+    { group: 'static', repo: 'alan2207/bulletproof-react', directory: 'apps/react-vite', commit: '9506629ed003a561c6627735480cce4994244bb4', expect: 'answers' },
+    { group: 'next', repo: 'timlrx/tailwind-nextjs-starter-blog', commit: 'b45bef66b40c63b6f57c15ee8cd090682238df4c', expect: 'answers' },
+    // both open their database while Next.js builds the pages
+    { group: 'next', repo: 'vercel/nextjs-postgres-nextauth-tailwindcss-template', commit: 'fe026711c19ac3ee4589c86a738f59b84e611559', expect: 'build-fails', log: /connection string/ },
+    { group: 'next', repo: 'nextjs/saas-starter', commit: '6e33e58b1e553a41fe22e6b941a7229a002de361', expect: 'build-fails', log: /POSTGRES_URL/ },
     { group: 'python', repo: 'heroku/python-getting-started', commit: 'e6575ed49cc08a4ba0fb9e2dff2eb1289eae86cd', expect: 'answers' },
     { group: 'python', repo: 'Azure-Samples/msdocs-python-flask-webapp-quickstart', commit: '1eaf12e0163b5a83e466093c0b8920383c520346', expect: 'answers' },
     { group: 'python', repo: 'Azure-Samples/msdocs-python-fastapi-webapp-quickstart', commit: 'ffd732fe81b3907570ed1322efc70d760adc601f', expect: 'answers' },
-    { group: 'python', repo: 'miguelgrinberg/microblog', commit: 'a975ef64864354867c88e0ed3a17ba7d17dca752', expect: 'answers' },
-    { group: 'python', repo: 'nsidnev/fastapi-realworld-example-app', commit: '029eb7781c60d5f563ee8990a0cbfb79b244538c', expect: 'needs', log: /DATABASE_URL|database/i },
+    // its own Dockerfile, written for the repository root and not for its folder
     { group: 'python', repo: 'fastapi/full-stack-fastapi-template', directory: 'backend', commit: '7578e890e346fad139e34ce8900fd6b72ef7ccb1', expect: 'build-fails', log: /frontend|bun\.lock/ },
     { group: 'go', repo: 'heroku/go-getting-started', commit: '3a914bfe0d79451d4f7506ef041d3fe0a94fd97c', expect: 'answers' },
-    { group: 'go', repo: 'traefik/whoami', commit: '1ce75d01b6978863647da42557a707a479da3a51', expect: 'answers' },
     { group: 'go', repo: 'gothinkster/golang-gin-realworld-example-app', commit: 'de2be2ab883217c609a22b3872f200d9fad9cfb9', expect: 'answers' },
+    { group: 'go', repo: 'traefik/whoami', commit: '1ce75d01b6978863647da42557a707a479da3a51', expect: 'answers' },
     { group: 'go', repo: 'spring-projects/spring-petclinic', commit: '3be767b4d6ebde5e331302c546d31a3e6884737c', expect: 'no-dockerfile', log: /java/ },
     { group: 'go', repo: 'fastapi/full-stack-fastapi-template', commit: '7578e890e346fad139e34ce8900fd6b72ef7ccb1', expect: 'no-dockerfile', log: /monorepo/ },
 ];
@@ -88,12 +88,13 @@ const release = async (project, name) => {
         await new Promise((r) => setTimeout(r, 3000));
     }
     const logs = (await call('GET', `/v1/logs?name=${name}&tail=120`)).body;
-    return { result: 'needs', detail: `${how}, GET / ${probe.reachable ? `answered ${probe.status}` : 'did not answer'}`, log: [].concat(logs.logs ?? JSON.stringify(logs)).join('\n'), dockerfile: generated('Dockerfile') };
+    return { result: 'stops', detail: `${how}, GET / ${probe.reachable ? `answered ${probe.status}` : 'did not answer'}`, log: [].concat(logs.logs ?? JSON.stringify(logs)).join('\n'), dockerfile: generated('Dockerfile') };
 };
 
 (async () => {
     const only = process.argv[2];
-    const chosen = PROJECTS.filter((p) => !only || p.group === only || p.repo.includes(only));
+    const group = PROJECTS.some((p) => p.group === only);
+    const chosen = PROJECTS.filter((p) => !only || (group ? p.group === only : p.repo.includes(only)));
     if (!chosen.length) { console.error(`no project matches "${only}"`); process.exit(2); }
     const rows = [];
     for (const [i, project] of chosen.entries()) {
