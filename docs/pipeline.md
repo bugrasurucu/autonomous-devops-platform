@@ -16,6 +16,22 @@ The Trivy image scan is a throw-away job like the other scans: `docker save` is 
 
 Scans, the plan, the pull request and the run page all read the same stored bundle. A failed stage is recorded as failed, the stages after it show `NOT RUN`, and a server restart marks an interrupted run as such.
 
+## Generated Dockerfiles
+
+A repository with a Dockerfile is built with that file. For the projects below, Orbitron writes one, with a `Dockerfile.dockerignore` when the repository's own `.dockerignore` leaves out the sources:
+
+| Project | What it looks for | Built with | Runs on |
+|---------|-------------------|------------|---------|
+| Node.js | A `start` script, or the file in `main` | npm, pnpm or Yarn, in the version the project pins | The Node.js image |
+| Bun | A `start` script, or the file in `module`, `main` or the `dev` script | Bun, next to Node.js for the tools that need it | The Bun image. The Node.js image when the start script calls a Node.js tool, such as `bun next start`, or does not use Bun |
+| Single-page app | Vite or Create React App, with a `build` script | The project's package manager | nginx |
+| Static site | `index.html` | | nginx |
+| Python | FastAPI, Flask or Django | pip | The Python image |
+| Go | One main package, at the root or in `cmd/` | The Go release in `go.mod` | A distroless image |
+| Java or Kotlin | The Spring Boot or Quarkus plugin, in a build of one module | Maven, or the project's own Gradle wrapper | A Java runtime: the first release with long-term support that is not older than the project's Java version |
+
+Every image runs as a user other than root. For anything else, the run says why it has no Dockerfile, and the repository needs its own.
+
 ## Variables
 
 An app's environment variables are set on its deployment's page. The API stores them encrypted and sends them to the runner with each start. How they reach the app:

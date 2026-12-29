@@ -507,7 +507,7 @@ export function awsFiles(c: BundleContext): BundleFile[] {
         '  task_definition                   = aws_ecs_task_definition.app[0].arn',
         '  desired_count                     = var.desired_count',
         '  launch_type                       = "FARGATE"',
-        '  health_check_grace_period_seconds = 60',
+        '  health_check_grace_period_seconds = 180',
         '',
         '  deployment_circuit_breaker {',
         '    enable   = true',

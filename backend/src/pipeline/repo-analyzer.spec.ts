@@ -283,6 +283,205 @@ describe('detectStack', () => {
         expect(library.entrypoint).toBeNull();
     });
 
+    describe('Bun', () => {
+        const detect = (pkg: object, files: string[] = [], contents: Record<string, string> = {}) =>
+            detectStack(['package.json', 'bun.lock', ...files], reader({ 'package.json': JSON.stringify(pkg), ...contents }));
+
+        it('reads an Elysia service that has only a development script', async () => {
+            const d = await detect({ module: 'src/index.js', scripts: { dev: 'bun run --watch src/index.ts' }, dependencies: { elysia: 'latest' } }, ['src/'], {
+                'src/index.ts': 'x',
+            });
+            expect(d).toMatchObject({
+                runtime: 'node',
+                framework: 'Elysia',
+                packageManager: 'bun',
+                startCommand: 'bun src/index.ts',
+                startNeeds: 'bun',
+                port: 3000,
+            });
+        });
+
+        it('starts the TypeScript file package.json names, when it exists', async () => {
+            expect((await detect({ module: 'index.ts' }, ['index.ts'])).startCommand).toBe('bun index.ts');
+            expect((await detect({ module: 'index.ts' })).startCommand).toBeNull();
+        });
+
+        it('does not release a watcher', async () => {
+            for (const start of ['bun --watch src/index.ts', 'bun run --hot src/index.ts']) {
+                expect((await detect({ scripts: { start } }, ['src/'], { 'src/index.ts': 'x' })).startCommand).toBe('bun src/index.ts');
+            }
+        });
+
+        it('knows what the start script needs: Bun alone, a tool that runs on Node.js as well, or no Bun at all', async () => {
+            const needs = async (start: string) => (await detect({ scripts: { start } })).startNeeds;
+            expect(await needs('bun run src/server/index.ts')).toBe('bun');
+            expect(await needs('NODE_ENV=production bun dist/index.js')).toBe('bun');
+            expect(await needs('bun next start')).toBe('bun+node');
+            expect(await needs('bun run migrate && bun src/index.ts')).toBe('bun+node');
+            expect(await needs('next start')).toBe('node');
+            expect(await needs('node dist/index.js')).toBe('node');
+        });
+
+        it('reads the version the project pins, and takes a project without a lockfile for Bun when it says so', async () => {
+            const pinned = await detectStack(['package.json'], reader({ 'package.json': '{"packageManager":"bun@1.3.5","scripts":{"start":"bun index.ts"}}' }));
+            expect(pinned).toMatchObject({ packageManager: 'bun', packageManagerVersion: '1.3.5' });
+            expect((await detect({ scripts: { start: 'bun index.ts' } })).packageManagerVersion).toBeNull();
+        });
+
+        it('knows a Bun project without a lockfile by its scripts or its types', async () => {
+            const manager = async (pkg: object, files: string[] = []) =>
+                (await detectStack(['package.json', ...files], reader({ 'package.json': JSON.stringify(pkg) }))).packageManager;
+            expect(await manager({ scripts: { dev: 'bun run --hot src/index.ts' } })).toBe('bun');
+            expect(await manager({ scripts: { start: 'NODE_ENV=production bun index.ts' } })).toBe('bun');
+            expect(await manager({ devDependencies: { '@types/bun': 'latest' } })).toBe('bun');
+            expect(await manager({ scripts: { dev: 'node index.js' } })).toBe('npm');
+            // a lockfile decides
+            expect(await manager({ scripts: { dev: 'bun index.ts' } }, ['package-lock.json'])).toBe('npm');
+        });
+
+        it('does not start a program with Bun when another package manager installs it, since the image has no Bun', async () => {
+            const start = async (scripts: Record<string, string>) =>
+                (await detectStack(['package.json', 'package-lock.json', 'src/'], reader({ 'package.json': JSON.stringify({ scripts }), 'src/index.ts': 'x' })))
+                    .startCommand;
+            expect(await start({ dev: 'bun --watch src/index.ts' })).toBeNull();
+            expect(await start({ start: 'bun --watch src/index.ts' })).toBe('npm start');
+        });
+
+        it('leaves other package managers as they were', async () => {
+            const d = await detectStack(['package.json', 'package-lock.json'], reader({ 'package.json': '{"scripts":{"start":"node index.js"}}' }));
+            expect(d.startNeeds).toBeUndefined();
+        });
+    });
+
+    describe('Java', () => {
+        const dependency = (group: string, artifact: string, scope?: string) =>
+            `<dependency><groupId>${group}</groupId><artifactId>${artifact}</artifactId>${scope ? `<scope>${scope}</scope>` : ''}</dependency>`;
+        const PLUGIN = '<build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build>';
+        const pom = (boot: string, body: string) =>
+            `<project><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>${boot}</version></parent>${body}</project>`;
+        const maven = (text: string) => detectStack(['pom.xml', 'mvnw', 'src/'], reader({ 'pom.xml': text }));
+        const gradle = (text: string, files: Record<string, string> = {}, wrapper: string[] = ['gradle-wrapper.jar', 'gradle-wrapper.properties']) =>
+            detectStack(
+                ['build.gradle.kts', 'gradlew', 'gradle/', 'src/', ...Object.keys(files).filter((f) => !f.includes('/'))],
+                reader({ 'build.gradle.kts': text, ...files }),
+                async (dir) => (dir === 'gradle/wrapper' ? wrapper : []),
+            );
+        const BOOT = 'plugins {\n    java\n    id("org.springframework.boot") version "4.2.0"\n}\n';
+
+        it('reads a Spring Boot project built with Maven', async () => {
+            const d = await maven(pom('4.2.0', `<properties><java.version>21</java.version></properties>${PLUGIN}`));
+            expect(d).toMatchObject({
+                runtime: 'java',
+                framework: 'Spring Boot',
+                runtimeVersion: '21',
+                packageManager: 'maven',
+                port: 8080,
+                entrypoint: 'target/*.jar',
+                databases: [],
+                monorepo: false,
+            });
+            expect((await maven(pom('3.5.0', `<packaging>war</packaging>${PLUGIN}`))).entrypoint).toBe('target/*.war');
+        });
+
+        it('takes the Java version from the compiler settings, or from what the Spring Boot release asks for', async () => {
+            const version = async (boot: string, properties: string) =>
+                (await maven(pom(boot, `<properties>${properties}</properties>${PLUGIN}`))).runtimeVersion;
+            expect(await version('2.7.18', '<java.version>1.8</java.version>')).toBe('8');
+            expect(await version('3.5.0', '<maven.compiler.release>25</maven.compiler.release>')).toBe('25');
+            expect(await version('3.5.0', '<java.release>${maven.compiler.release}</java.release>')).toBe('17');
+            expect(await version('2.7.18', '')).toBe('8');
+        });
+
+        it('needs a database server only when the program has no embedded database of its own', async () => {
+            const databases = async (...dependencies: string[]) =>
+                (await maven(pom('4.2.0', `<dependencies>${dependencies.join('')}</dependencies>${PLUGIN}`))).databases;
+            const postgres = dependency('org.postgresql', 'postgresql', 'runtime');
+            const mysql = dependency('com.mysql', 'mysql-connector-j', 'runtime');
+            expect(await databases(postgres)).toEqual(['postgresql']);
+            expect(await databases(dependency('com.h2database', 'h2', 'test'), mysql)).toEqual(['mysql']);
+            expect(await databases(dependency('com.h2database', 'h2', 'runtime'), postgres, mysql)).toEqual([]);
+            expect(
+                await databases(
+                    dependency('org.springframework.boot', 'spring-boot-starter-data-redis'),
+                    dependency('org.testcontainers', 'postgresql', 'test'),
+                ),
+            ).toEqual(['redis']);
+        });
+
+        it('reads a Spring Boot project built with Gradle, in both of its languages', async () => {
+            const kotlin = await gradle(
+                `${BOOT}java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\ndependencies {\n    runtimeOnly("org.postgresql:postgresql")\n    testRuntimeOnly("com.h2database:h2")\n}\n`,
+            );
+            expect(kotlin).toMatchObject({
+                runtime: 'java',
+                framework: 'Spring Boot',
+                runtimeVersion: '21',
+                packageManager: 'gradle',
+                gradleWrapper: true,
+                entrypoint: 'build/libs/*.jar',
+                databases: ['postgresql'],
+                monorepo: false,
+            });
+            const groovy = await detectStack(
+                ['build.gradle', 'src/'],
+                reader({ 'build.gradle': "plugins {\n    id 'org.springframework.boot' version '2.6.3'\n}\nsourceCompatibility = '11'\n" }),
+            );
+            expect(groovy).toMatchObject({ framework: 'Spring Boot', runtimeVersion: '11', gradleWrapper: false });
+            // the script without its jar cannot run
+            expect((await gradle(BOOT, {}, ['gradle-wrapper.properties'])).gradleWrapper).toBe(false);
+        });
+
+        it('takes the Java version from any of the ways Gradle has to give it', async () => {
+            const version = async (line: string) => (await gradle(BOOT + line)).runtimeVersion;
+            expect(await version('kotlin { jvmToolchain(17) }')).toBe('17');
+            expect(await version('java.sourceCompatibility = JavaVersion.VERSION_1_8')).toBe('8');
+            expect(await version('java { sourceCompatibility = JavaVersion.VERSION_21 }')).toBe('21');
+            expect(await version('')).toBe('17');
+        });
+
+        it('finds the Spring Boot plugin in a version catalog', async () => {
+            const catalog = '[plugins]\nspring-boot = { id = "org.springframework.boot", version = "4.2.0" }\n';
+            const d = await gradle('plugins {\n    alias(libs.plugins.spring.boot)\n}\n', { 'gradle/libs.versions.toml': catalog });
+            expect(d).toMatchObject({ framework: 'Spring Boot', entrypoint: 'build/libs/*.jar' });
+        });
+
+        it('reads a Quarkus project', async () => {
+            const d = await maven(
+                '<project><properties><maven.compiler.release>21</maven.compiler.release></properties><build><plugins><plugin><artifactId>quarkus-maven-plugin</artifactId></plugin></plugins></build></project>',
+            );
+            expect(d).toMatchObject({ framework: 'Quarkus', runtimeVersion: '21', entrypoint: 'target/quarkus-app' });
+            expect((await gradle('plugins {\n    java\n    id("io.quarkus")\n}\n')).entrypoint).toBe('build/quarkus-app');
+        });
+
+        it('takes a build of several modules for a monorepo', async () => {
+            expect((await maven(pom('4.2.0', `<packaging>pom</packaging><modules><module>api</module></modules>`))).monorepo).toBe(true);
+            expect((await maven(pom('4.2.0', `<!-- <modules><module>api</module></modules> -->${PLUGIN}`))).monorepo).toBe(false);
+            const settings = async (text: string) => (await gradle(BOOT, { 'settings.gradle.kts': text })).monorepo;
+            expect(await settings('rootProject.name = "shop"\ninclude(":api", ":web")\n')).toBe(true);
+            expect(await settings('pluginManagement {\n    includeBuild("build-logic")\n}\nrootProject.name = "shop"\n')).toBe(false);
+        });
+
+        it('does not claim to know how to run anything else', async () => {
+            expect(await maven('<project><artifactId>library</artifactId></project>')).toMatchObject({ runtime: 'java', framework: null, entrypoint: null });
+            // without the plugin the jar holds only the project's own classes
+            expect(await maven(pom('4.2.0', ''))).toMatchObject({ framework: 'Spring Boot', entrypoint: null });
+        });
+    });
+
+    it('notes a .dockerignore that leaves out the sources, written for a build outside the image', async () => {
+        const detect = async (ignore: string | null) =>
+            (
+                await detectStack(
+                    ['pom.xml', ...(ignore === null ? [] : ['.dockerignore'])],
+                    reader({ 'pom.xml': '<project/>', ...(ignore === null ? {} : { '.dockerignore': ignore }) }),
+                )
+            ).dockerignoreAll;
+        expect(await detect('*\n!target/*-runner.jar\n!target/quarkus-app/\n')).toBe(true);
+        expect(await detect('# only the build\n\n**\n!dist\n')).toBe(true);
+        expect(await detect('node_modules\n*.log\n')).toBe(false);
+        expect(await detect(null)).toBe(false);
+    });
+
     it('says unknown instead of guessing', async () => {
         const d = await detectStack(['README.md', 'LICENSE'], reader({}));
         expect(d).toMatchObject({ runtime: 'unknown', framework: null, databases: [] });

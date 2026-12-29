@@ -84,6 +84,18 @@ describe('generateBundle', () => {
         expect(own.files.some((f) => f.path === '.dockerignore')).toBe(false);
     });
 
+    it('gives its Dockerfile an ignore file of its own when the one in the repository leaves out the sources', () => {
+        const ignores = (a: Partial<RepoAnalysis>) =>
+            generateBundle({ ...base, ...a }, target)
+                .files.filter((f) => f.path.endsWith('.dockerignore'))
+                .map((f) => f.path);
+        expect(ignores({})).toEqual(['.dockerignore']);
+        expect(ignores({ hasDockerignore: true })).toEqual([]);
+        expect(ignores({ hasDockerignore: true, dockerignoreAll: true })).toEqual(['Dockerfile.dockerignore']);
+        // the repository's own Dockerfile was written with that file in mind
+        expect(ignores({ hasDockerignore: true, dockerignoreAll: true, hasDockerfile: true, dockerfile: 'FROM scratch\n' })).toEqual([]);
+    });
+
     it('runs a pnpm or Yarn project with npm, the only package manager in the final image', () => {
         for (const [packageManager, lock] of [
             ['pnpm', 'pnpm-lock.yaml'],
@@ -165,6 +177,131 @@ describe('generateBundle', () => {
         }
     });
 
+    describe('for a Bun project', () => {
+        const bun = { ...base, framework: 'Elysia', packageManager: 'bun', startCommand: 'bun start', rootFiles: ['bun.lock', 'package.json', 'src/'] };
+        const stages = (a: Partial<RepoAnalysis>) => file(generateBundle({ ...bun, ...a }, target), 'Dockerfile').split(/\n\nFROM /);
+
+        it('builds with Node.js and Bun, because most tools a script calls are Node.js programs', () => {
+            const [build] = stages({ startNeeds: 'bun' });
+            expect(build).toMatch(
+                /FROM node:22-alpine AS build\nWORKDIR \/app\nCOPY package\.json bun\.lock \.\/\nRUN npm install -g bun@1 && bun install --frozen-lockfile\nCOPY \. \.\nRUN bun run build$/,
+            );
+            const [old] = stages({ packageManagerVersion: '1.1.20', rootFiles: ['bun.lockb', 'bunfig.toml', 'package.json'] });
+            expect(old).toContain('COPY package.json bun.lockb bunfig.toml ./\nRUN npm install -g bun@1.1.20 && bun install --frozen-lockfile');
+            // nothing to freeze
+            expect(stages({ rootFiles: ['package.json'] })[0]).toMatch(/&& bun install\n/);
+        });
+
+        it('runs a program that needs only Bun on the image of Bun', () => {
+            const [, final] = stages({ startNeeds: 'bun', packageManagerVersion: '1.3.5' });
+            expect(final).toMatch(/^oven\/bun:1\.3\.5-alpine\n/);
+            expect(final).toContain('USER 1000');
+            expect(final).toContain('CMD ["bun", "-e", "fetch(');
+            expect(final).toContain('CMD ["bun", "start"]');
+            expect(final).not.toMatch(/"node"|npm/);
+            expect(stages({ startNeeds: 'bun', startCommand: 'bun src/index.ts' })[1]).toMatch(/^oven\/bun:1-alpine\n[\s\S]*CMD \["bun", "src\/index\.ts"\]/);
+        });
+
+        it('adds Bun to the image of Node.js when the start script needs both', () => {
+            const [, final] = stages({ framework: 'Next.js', startNeeds: 'bun+node' });
+            expect(final).toMatch(/^node:22-alpine\nRUN npm install -g bun@1\n/);
+            expect(final).toContain('CMD ["bun", "start"]');
+        });
+
+        it('leaves Bun out when the start script does not use it', () => {
+            for (const startNeeds of ['node', undefined] as const) {
+                const [, final] = stages({ framework: 'Next.js', startNeeds });
+                expect(final).toMatch(/^node:22-alpine\nENV /);
+                expect(final).toContain('CMD ["npm", "start"]');
+                expect(final).not.toContain('bun');
+            }
+        });
+
+        it('builds a single-page app with it', () => {
+            const [build, final] = stages({ runtime: 'static', framework: 'Vite', startCommand: null, port: 8080 });
+            expect(build).toContain('RUN bun run build');
+            expect(final).toMatch(/^nginxinc\/nginx-unprivileged/);
+        });
+    });
+
+    describe('for a Java project', () => {
+        const java = {
+            ...base,
+            runtime: 'java' as const,
+            framework: 'Spring Boot',
+            runtimeVersion: '21',
+            packageManager: 'maven',
+            port: 8080,
+            startCommand: null,
+            entrypoint: 'target/*.jar',
+            rootFiles: ['mvnw', 'pom.xml', 'src/'],
+        };
+        const stages = (a: Partial<RepoAnalysis>) => file(generateBundle({ ...java, ...a }, target), 'Dockerfile').split(/\n\nFROM /);
+
+        it('builds with Maven and runs the jar on a Java runtime without the compiler', () => {
+            const [build, final] = stages({});
+            expect(build).toContain('FROM maven:3.9-eclipse-temurin-21 AS build');
+            expect(build).toContain('mvn -B -ntp -DskipTests package');
+            // sources, or the project's classes alone, may lie next to the jar that runs
+            expect(build).toContain('cp "$(grep -l org/springframework/boot/loader target/*.jar)" /app.jar');
+            expect(final).toMatch(/^eclipse-temurin:21-jre\n/);
+            expect(final).toContain('ENV PORT=8080 SERVER_PORT=8080');
+            expect(final).toContain('USER 10001');
+            expect(final).toContain('HEALTHCHECK');
+            expect(final).toContain('ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-jar", "app.jar"]');
+            // the packaging decides the name: Spring Boot looks for its classes under WEB-INF in a war
+            expect(stages({ entrypoint: 'target/*.war' })[1]).toContain('"-jar", "app.war"]');
+        });
+
+        it('lets the program write to its working folder, where an embedded database keeps its file', () => {
+            for (const framework of ['Spring Boot', 'Quarkus']) {
+                expect(stages({ framework })[1]).toMatch(/WORKDIR \/app\nRUN useradd .* app \\\n && chown app \/app\n/);
+            }
+        });
+
+        it('runs on the release with long-term support that the project can use', () => {
+            const image = (runtimeVersion: string | null) => stages({ runtimeVersion })[1].split('\n')[0];
+            expect(image('8')).toBe('eclipse-temurin:8-jre');
+            expect(image('14')).toBe('eclipse-temurin:17-jre');
+            expect(image('22')).toBe('eclipse-temurin:25-jre');
+            expect(image('26')).toBe('eclipse-temurin:26-jre');
+            expect(image(null)).toBe('eclipse-temurin:17-jre');
+        });
+
+        it("builds with the project's own Gradle, or with a current one when it has no wrapper", () => {
+            const gradle = { packageManager: 'gradle', entrypoint: 'build/libs/*.jar', rootFiles: ['build.gradle', 'gradle/', 'gradlew', 'src/'] };
+            const [own] = stages({ ...gradle, gradleWrapper: true });
+            expect(own).toContain('FROM eclipse-temurin:21-jdk AS build');
+            expect(own).toContain('sh ./gradlew --no-daemon bootJar');
+            const [current] = stages({ ...gradle, gradleWrapper: false });
+            expect(current).toContain('FROM gradle:8-jdk21 AS build');
+            expect(current).toContain('gradle --no-daemon bootJar');
+            expect(current).not.toContain('gradlew');
+            expect(stages({ ...gradle, runtimeVersion: '25' })[0]).toContain('FROM gradle:9-jdk25 AS build');
+        });
+
+        it('runs a Quarkus program from the folder its build writes', () => {
+            const [, maven] = stages({ framework: 'Quarkus', entrypoint: 'target/quarkus-app' });
+            expect(maven).toContain('COPY --from=build /src/target/quarkus-app ./');
+            expect(maven).toContain('ENV PORT=8080 QUARKUS_HTTP_PORT=8080');
+            expect(maven).toContain('"-jar", "quarkus-run.jar"]');
+            const [build, final] = stages({ framework: 'Quarkus', packageManager: 'gradle', gradleWrapper: true, entrypoint: 'build/quarkus-app' });
+            expect(build).toContain('sh ./gradlew --no-daemon quarkusBuild');
+            expect(final).toContain('COPY --from=build /src/build/quarkus-app ./');
+        });
+
+        it('says what is missing when it cannot tell what to run', () => {
+            const reason = (a: Partial<RepoAnalysis>) => generateBundle({ ...java, ...a }, target).dockerfile;
+            expect(reason({ framework: null, entrypoint: null })).toEqual({
+                origin: 'missing',
+                reason: expect.stringMatching(/Spring Boot or Quarkus.*Add a Dockerfile/),
+            });
+            // its modules are built together from the root, so choosing a folder would not help
+            expect(reason({ monorepo: true })).toEqual({ origin: 'missing', reason: expect.stringMatching(/several modules.*Add a Dockerfile/) });
+            expect(reason({ monorepo: true })).toEqual({ origin: 'missing', reason: expect.not.stringContaining('directory') });
+        });
+    });
+
     it('serves the folder a single-page app is built into', () => {
         const vite = { ...base, runtime: 'static' as const, framework: 'Vite', port: 8080, startCommand: null };
         const served = (a: Partial<RepoAnalysis>) => file(generateBundle({ ...vite, ...a }, target), 'Dockerfile').match(/COPY --from=build (\S+)/)?.[1];
@@ -243,6 +380,14 @@ describe('generateBundle', () => {
         expect(main).toContain(`cpu    = "${s.vcpu}"`);
         expect(main).toContain(`memory = "${s.memoryGib === 1 ? '1Gi' : '512Mi'}"`);
         expect(main).toContain('cpu_idle = false');
+    });
+
+    it('gives a slow start, such as Java on a quarter of a processor, three minutes before a cloud gives up on it', () => {
+        expect(file(generateBundle(base, target), 'infra/service.tf')).toContain('health_check_grace_period_seconds = 180');
+        const run = file(generateBundle(base, { ...target, provider: 'gcp', region: 'europe-west1' }), 'infra/main.tf');
+        const probe = /startup_probe \{([\s\S]*?)tcp_socket/.exec(run)?.[1] ?? '';
+        const [period, failures] = ['period_seconds', 'failure_threshold'].map((name) => Number(new RegExp(`${name}\\s+= (\\d+)`).exec(probe)?.[1]));
+        expect(period * failures).toBe(180);
     });
 
     it('writes restricted Kubernetes manifests for the Kubernetes target', () => {
