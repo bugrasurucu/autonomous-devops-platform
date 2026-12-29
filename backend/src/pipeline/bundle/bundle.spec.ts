@@ -84,6 +84,18 @@ describe('generateBundle', () => {
         expect(own.files.some((f) => f.path === '.dockerignore')).toBe(false);
     });
 
+    it('gives its Dockerfile an ignore file of its own when the one in the repository leaves out the sources', () => {
+        const ignores = (a: Partial<RepoAnalysis>) =>
+            generateBundle({ ...base, ...a }, target)
+                .files.filter((f) => f.path.endsWith('.dockerignore'))
+                .map((f) => f.path);
+        expect(ignores({})).toEqual(['.dockerignore']);
+        expect(ignores({ hasDockerignore: true })).toEqual([]);
+        expect(ignores({ hasDockerignore: true, dockerignoreAll: true })).toEqual(['Dockerfile.dockerignore']);
+        // the repository's own Dockerfile was written with that file in mind
+        expect(ignores({ hasDockerignore: true, dockerignoreAll: true, hasDockerfile: true, dockerfile: 'FROM scratch\n' })).toEqual([]);
+    });
+
     it('runs a pnpm or Yarn project with npm, the only package manager in the final image', () => {
         for (const [packageManager, lock] of [
             ['pnpm', 'pnpm-lock.yaml'],

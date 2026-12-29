@@ -18,7 +18,7 @@ Scans, the plan, the pull request and the run page all read the same stored bund
 
 ## Generated Dockerfiles
 
-A repository with a Dockerfile is built with that file. For the projects below, Orbitron writes one:
+A repository with a Dockerfile is built with that file. For the projects below, Orbitron writes one, with a `Dockerfile.dockerignore` when the repository's own `.dockerignore` leaves out the sources:
 
 | Project | What it looks for | Built with | Runs on |
 |---------|-------------------|------------|---------|

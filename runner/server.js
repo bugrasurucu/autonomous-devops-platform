@@ -501,6 +501,15 @@ function createRunner({
      * The folder to build: the unpacked source, or a folder in it. Its real path must stay inside the source, so a
      * symbolic link in the repository cannot point the build at the runner's own files.
      */
+    /** Adds a file to the downloaded source, and never through a link the repository has there: that could lead anywhere. */
+    const addToSource = (ctx, name, content) => {
+        try { fs.writeFileSync(path.join(ctx, name), content, { flag: 'wx' }); }
+        catch (e) {
+            if (e.code !== 'EEXIST') throw e;
+            throw Object.assign(new Error(`${name} cannot be written: the repository has a file or a link of that name`), { status: 422 });
+        }
+    };
+
     const buildContext = (root, directory) => {
         if (!directory) return root;
         const fail = () => Object.assign(new Error(`the repository has no folder ${directory}`), { status: 422 });
@@ -548,8 +557,12 @@ function createRunner({
             const ctx = buildContext(dir, b.directory);
             const hasOwn = fs.existsSync(path.join(ctx, 'Dockerfile'));
             if (!hasOwn && !b.dockerfile) throw Object.assign(new Error('the repository has no Dockerfile and none was supplied'), { status: 422 });
-            if (!hasOwn) fs.writeFileSync(path.join(ctx, 'Dockerfile'), b.dockerfile);
-            if (b.dockerignore && !fs.existsSync(path.join(ctx, '.dockerignore'))) fs.writeFileSync(path.join(ctx, '.dockerignore'), b.dockerignore);
+            if (!hasOwn) addToSource(ctx, 'Dockerfile', b.dockerfile);
+            if (b.dockerignore) {
+                // for a generated Dockerfile, Docker reads Dockerfile.dockerignore in place of the repository's file
+                if (!fs.existsSync(path.join(ctx, '.dockerignore'))) addToSource(ctx, '.dockerignore', b.dockerignore);
+                else if (!hasOwn) addToSource(ctx, 'Dockerfile.dockerignore', b.dockerignore);
+            }
             const image = `orbitron-app-${id}:${b.tag}`;
             const build = await withSecretFiles(run.env, (secrets) => dockerLong(['build', '--label', `orbitron.release=${b.name}`, '-t', image, ...secrets,
                 // BuildKit leaves secrets out of its cache key; the generated Dockerfile declares this argument before it builds

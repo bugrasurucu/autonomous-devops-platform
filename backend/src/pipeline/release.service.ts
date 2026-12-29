@@ -189,7 +189,7 @@ export class ReleaseService {
         await this.save(d, state);
 
         const generated = bundle.files.find((f) => f.path === 'Dockerfile' && f.origin === 'generated');
-        const ignore = bundle.files.find((f) => f.path === '.dockerignore' && f.origin === 'generated');
+        const ignore = bundle.files.find((f) => ['.dockerignore', 'Dockerfile.dockerignore'].includes(f.path) && f.origin === 'generated');
         const { values, changedAt } = await this.variables.of(d.id);
         const t0 = Date.now();
         let res;

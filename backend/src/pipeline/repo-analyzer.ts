@@ -36,6 +36,8 @@ export interface RepoAnalysis {
     hasDockerfile: boolean;
     dockerfile: string | null;
     hasDockerignore: boolean;
+    /** the repository's .dockerignore leaves everything out but a few files, such as the result of a build outside the image */
+    dockerignoreAll?: boolean;
     hasBuildScript: boolean;
     /** Node: package.json has scripts that run during an install (missing in analyses made before this was recorded) */
     installScripts?: boolean;
@@ -727,7 +729,14 @@ export async function detectStack(
     read: (p: string) => Promise<string | null>,
     list: (dir: string) => Promise<string[]> = async () => [],
 ): Promise<
-    Detected & { hasDockerfile: boolean; dockerfile: string | null; hasDockerignore: boolean; portSource: RepoAnalysis['portSource']; envKeys: string[] }
+    Detected & {
+        hasDockerfile: boolean;
+        dockerfile: string | null;
+        hasDockerignore: boolean;
+        dockerignoreAll?: boolean;
+        portSource: RepoAnalysis['portSource'];
+        envKeys: string[];
+    }
 > {
     const hasDockerfile = has(files, 'Dockerfile');
     const dockerfile = hasDockerfile ? await read('Dockerfile') : null;
@@ -789,6 +798,7 @@ export async function detectStack(
         hasDockerfile,
         dockerfile,
         hasDockerignore: has(files, '.dockerignore'),
+        dockerignoreAll: has(files, '.dockerignore') && /^[ \t]*(?:\*|\*\*|\*\*\/\*)[ \t]*$/m.test((await read('.dockerignore')) || ''),
         envKeys: envKeys(envExample),
     };
 }

@@ -38,6 +38,9 @@ export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bu
     if (df.origin === 'missing') notes.push(df.reason);
     if (!analysis.hasDockerignore && df.origin !== 'missing')
         files.push({ path: '.dockerignore', content: DOCKERIGNORE, language: 'text', origin: 'generated' });
+    // Docker reads this one in place of the repository's .dockerignore, which stays as it is for whatever else uses it
+    if (analysis.dockerignoreAll && df.origin === 'generated')
+        files.push({ path: 'Dockerfile.dockerignore', content: DOCKERIGNORE, language: 'text', origin: 'generated' });
 
     // a service of a monorepo gets an image of its own under the repository's name
     const image = `ghcr.io/${analysis.repo.toLowerCase()}${analysis.directory ? `/${c.slug}` : ''}`;

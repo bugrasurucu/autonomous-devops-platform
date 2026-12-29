@@ -468,6 +468,20 @@ describe('detectStack', () => {
         });
     });
 
+    it('notes a .dockerignore that leaves out the sources, written for a build outside the image', async () => {
+        const detect = async (ignore: string | null) =>
+            (
+                await detectStack(
+                    ['pom.xml', ...(ignore === null ? [] : ['.dockerignore'])],
+                    reader({ 'pom.xml': '<project/>', ...(ignore === null ? {} : { '.dockerignore': ignore }) }),
+                )
+            ).dockerignoreAll;
+        expect(await detect('*\n!target/*-runner.jar\n!target/quarkus-app/\n')).toBe(true);
+        expect(await detect('# only the build\n\n**\n!dist\n')).toBe(true);
+        expect(await detect('node_modules\n*.log\n')).toBe(false);
+        expect(await detect(null)).toBe(false);
+    });
+
     it('says unknown instead of guessing', async () => {
         const d = await detectStack(['README.md', 'LICENSE'], reader({}));
         expect(d).toMatchObject({ runtime: 'unknown', framework: null, databases: [] });

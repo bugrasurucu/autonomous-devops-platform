@@ -93,7 +93,7 @@ const release = async (project, name) => {
     const built = await call('POST', '/v1/release', {
         name, host: analysis.host, repo: analysis.repo, ref: project.commit, directory: analysis.directory || undefined,
         tag: project.commit.slice(0, 12), port: PORT, containerPort: analysis.port,
-        dockerfile: generated('Dockerfile'), dockerignore: generated('.dockerignore'), env,
+        dockerfile: generated('Dockerfile'), dockerignore: generated('.dockerignore') ?? generated('Dockerfile.dockerignore'), env,
     });
     if (built.status !== 200) return { result: 'error', detail: `the runner answered ${built.status}: ${built.body.error}`, log: '' };
     const how = `${built.body.dockerfile} Dockerfile, ${built.body.buildSeconds}s`;

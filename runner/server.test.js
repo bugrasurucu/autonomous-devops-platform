@@ -12,7 +12,7 @@ const NAME = 'orbitron-live-dep1';
 // A fake `docker` that records its argv and answers inspect/logs like the real CLI. Kubernetes jobs (the kube
 // entrypoint) keep their stdin in kube-stdin.json and answer `status` from status.json; FAKE_KUBE=1 makes
 // orbitron-live-dep1 the forward of a Kubernetes release, FAKE_KUBE_APPLY=<code> fails the rollout. The files a call
-// names (--env-file, --secret) are copied while docker runs: the runner deletes them afterwards.
+// names (--env-file, --secret) and the build context are copied while docker runs: the runner deletes them afterwards.
 function setup(opts = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-docker-'));
     const log = path.join(dir, 'calls.log');
@@ -26,6 +26,7 @@ prev=""; for a in "$@"; do
   esac; prev="$a"
 done
 case "$1" in
+  build) rm -rf "${dir}/context"; cp -RP "$prev" "${dir}/context" ;;
   run) [ "$FAKE_RUN_FAILS" = 1 ] && { echo "docker: Error response from daemon" >&2; exit 125; }
     case " $* " in
     *" /usr/local/bin/kube "*)
@@ -214,6 +215,43 @@ test('release is off unless the runner enables it, and validates every field bef
     assert.deepStrictEqual(src.seen, []);
     assert.deepStrictEqual(t.calls(), []);
     t.close();
+});
+
+test('the ignore file sent with a generated Dockerfile takes the place of the one the repository has', async () => {
+    const dockerfile = 'FROM node:24-alpine\nCOPY . .\n';
+    const build = async (extra, body) => {
+        const t = await setup({ release: true, fetchImpl: fakeSource({ withDockerfile: false, extra }).fetchImpl });
+        try {
+            assert.strictEqual((await t.call('POST', '/v1/release', { ...REL, dockerfile, ...body })).status, 200);
+            return (name) => { try { return fs.readFileSync(path.join(t.dir, 'context', name), 'utf8'); } catch { return null; } };
+        } finally { t.close(); }
+    };
+    const own = (top) => fs.writeFileSync(path.join(top, '.dockerignore'), '*\n!target/*.jar\n');
+    // Docker reads Dockerfile.dockerignore instead of .dockerignore; the repository's file stays as it is
+    const replaced = await build(own, { dockerignore: '.git\n' });
+    assert.strictEqual(replaced('Dockerfile.dockerignore'), '.git\n');
+    assert.strictEqual(replaced('.dockerignore'), '*\n!target/*.jar\n');
+    const none = await build(undefined, { dockerignore: '.git\n' });
+    assert.strictEqual(none('.dockerignore'), '.git\n');
+    assert.strictEqual(none('Dockerfile.dockerignore'), null);
+    const kept = await build(own, {});
+    assert.strictEqual(kept('Dockerfile.dockerignore'), null);
+});
+
+test('a link in the repository cannot lead a generated file out of the source', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'outside-'));
+    for (const name of ['Dockerfile', '.dockerignore']) {
+        const target = path.join(outside, name);
+        const src = fakeSource({ withDockerfile: false, extra: (top) => fs.symlinkSync(target, path.join(top, name)) });
+        const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+        try {
+            const r = await t.call('POST', '/v1/release', { ...REL, dockerfile: 'FROM scratch\n', dockerignore: '.git\n' });
+            assert.strictEqual(r.status, 422, JSON.stringify(r.body));
+            assert.match(r.body.error, new RegExp(`${name} .*link`));
+            assert.ok(!fs.existsSync(target), `${name} was written outside the source`);
+            assert.ok(!t.calls().some((c) => c.startsWith('build ')));
+        } finally { t.close(); }
+    }
 });
 
 test('release builds one folder of a monorepo; a missing folder or a link out of the source is refused', async () => {
