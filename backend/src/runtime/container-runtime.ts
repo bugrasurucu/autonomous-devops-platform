@@ -67,6 +67,8 @@ export interface ReleaseRequest {
     /** kubernetes: the runner applies `manifests` (the generated ones) to its cluster instead of running a container */
     platform?: ReleasePlatform;
     manifests?: unknown[];
+    /** the app's variables: a build step can mount them as secrets, and the app is started with them */
+    env?: Record<string, string>;
 }
 export interface ReleaseResult {
     ok: boolean;
@@ -93,6 +95,7 @@ export interface RunRequest {
     memoryMb?: number;
     cpus?: number;
     platform?: ReleasePlatform;
+    env?: Record<string, string>;
 }
 export interface ProbeResult {
     reachable: boolean;

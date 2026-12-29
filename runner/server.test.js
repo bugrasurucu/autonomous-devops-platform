@@ -11,20 +11,29 @@ const NAME = 'orbitron-live-dep1';
 
 // A fake `docker` that records its argv and answers inspect/logs like the real CLI. Kubernetes jobs (the kube
 // entrypoint) keep their stdin in kube-stdin.json and answer `status` from status.json; FAKE_KUBE=1 makes
-// orbitron-live-dep1 the forward of a Kubernetes release, FAKE_KUBE_APPLY=<code> fails the rollout.
+// orbitron-live-dep1 the forward of a Kubernetes release, FAKE_KUBE_APPLY=<code> fails the rollout. The files a call
+// names (--env-file, --secret) are copied while docker runs: the runner deletes them afterwards.
 function setup(opts = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-docker-'));
     const log = path.join(dir, 'calls.log');
     const bin = path.join(dir, 'docker');
     fs.writeFileSync(bin, `#!/bin/sh
 echo "$@" >> "${log}"
+prev=""; for a in "$@"; do
+  case "$prev" in
+    --env-file) cp "$a" "${dir}/env-file"; ls -l "$a" | cut -c1-10 > "${dir}/env-mode" ;;
+    --secret) id=\${a%%,*}; cp "\${a#*src=}" "${dir}/secret-\${id#id=}" ;;
+  esac; prev="$a"
+done
 case "$1" in
-  run) case " $* " in
+  run) [ "$FAKE_RUN_FAILS" = 1 ] && { echo "docker: Error response from daemon" >&2; exit 125; }
+    case " $* " in
     *" /usr/local/bin/kube "*)
       cat > "${dir}/kube-stdin.json"
       case " $* " in
         *" apply "*) echo "deployment.apps/api configured"; [ -n "$FAKE_KUBE_APPLY" ] && { echo "--- pods" >&2; echo "api-7d9 0/1 CrashLoopBackOff" >&2; exit "$FAKE_KUBE_APPLY"; } ;;
         *" status "*) cat "${dir}/status.json" 2>/dev/null ;;
+        *" orbitron-scanner:latest run "*) cp "${dir}/kube-stdin.json" "${dir}/run-stdin.json" ;;
         *" logs "*) echo "app line 1"; echo "app line 2" ;;
       esac ;;
     *" /usr/local/bin/cloud "*) cat > /dev/null; n=0; while [ "$FAKE_SLOW" = 1 ] && [ ! -f "${dir}/stopped" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; [ -f "${dir}/stopped" ] && exit 12 ;;
@@ -253,6 +262,126 @@ test('run only accepts images built for the same deployment', async () => {
     assert.strictEqual(r.status, 200);
     assert.ok(t.calls().some((c) => c.startsWith('run -d') && c.endsWith(' orbitron-app-dep1:v1') && c.includes('-p 0.0.0.0:4510:8080')));
     t.close();
+});
+
+// Values an app is given; none of them may appear in a docker argument, which any process list on the host shows.
+const ENV = { DATABASE_URL: 'postgres://app:s3cret-pw@db:5432/app', GREETING: 'hello world = "quoted" #1' };
+const noValueIn = (calls) => { const all = calls.join('\n'); for (const v of Object.values(ENV)) assert.ok(!all.includes(v), all); assert.ok(!all.includes('s3cret-pw')); };
+const leftovers = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('orbitron-env-'));
+
+test('a release gives the app its variables through a private file that is gone afterwards', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    try {
+        const r = await t.call('POST', '/v1/release', { ...REL, env: ENV });
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        assert.strictEqual(fs.readFileSync(path.join(t.dir, 'env-file'), 'utf8'), `DATABASE_URL=${ENV.DATABASE_URL}\nGREETING=${ENV.GREETING}\n`);
+        assert.strictEqual(fs.readFileSync(path.join(t.dir, 'env-mode'), 'utf8').trim(), '-rw-------');
+        const run = t.calls().find((c) => c.startsWith('run -d'));
+        // the platform's PORT comes after the file, so it wins
+        assert.ok(run.indexOf('--env-file ') > 0 && run.indexOf('-e PORT=3000') > run.indexOf('--env-file '), run);
+        noValueIn(t.calls());
+        assert.deepStrictEqual(leftovers(), []);
+        assert.ok(!JSON.stringify(r.body).includes('s3cret-pw'));
+    } finally {
+        t.close();
+    }
+});
+
+test('the build can read each variable as a secret, outside the source, and a changed value rebuilds a generated Dockerfile', async () => {
+    const src = fakeSource({ withDockerfile: false });
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    try {
+        const dockerfile = 'FROM node:24-alpine\nCMD ["node","index.js"]\n';
+        await t.call('POST', '/v1/release', { ...REL, dockerfile, env: ENV });
+        await t.call('POST', '/v1/release', { ...REL, dockerfile, env: { ...ENV } });
+        await t.call('POST', '/v1/release', { ...REL, dockerfile, env: { ...ENV, GREETING: 'changed' } });
+        const builds = t.calls().filter((c) => c.startsWith('build '));
+        assert.match(builds[0], /--secret id=DATABASE_URL,src=\S+ --secret id=GREETING,src=\S+/);
+        assert.strictEqual(fs.readFileSync(path.join(t.dir, 'secret-DATABASE_URL'), 'utf8'), ENV.DATABASE_URL);
+        const context = builds[0].split(' ').pop();
+        assert.ok(!/src=(\S+?)(,|\s)/.exec(builds[0])[1].startsWith(context), 'the build context must not hold the values');
+        // BuildKit leaves secrets out of its cache key: this argument is what makes a changed value build again
+        const version = builds.map((b) => /--build-arg ORBITRON_VARIABLES=([0-9a-f]{16}) /.exec(b)[1]);
+        assert.strictEqual(version[0], version[1]);
+        assert.notStrictEqual(version[0], version[2]);
+        noValueIn(t.calls());
+        assert.deepStrictEqual(leftovers(), []);
+
+        // a repository's own Dockerfile gets the secrets too, without an argument it does not declare
+        const own = await setup({ release: true, fetchImpl: fakeSource().fetchImpl });
+        await own.call('POST', '/v1/release', { ...REL, env: ENV });
+        const build = own.calls().find((c) => c.startsWith('build '));
+        assert.ok(build.includes('--secret id=GREETING,src=') && !build.includes('--build-arg'), build);
+        own.close();
+    } finally {
+        t.close();
+    }
+});
+
+test('without variables a release uses no file, no secret and no build argument', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    try {
+        for (const env of [undefined, {}]) assert.strictEqual((await t.call('POST', '/v1/release', { ...REL, env })).status, 200);
+        assert.ok(!/--env-file|--secret|--build-arg/.test(t.calls().join('\n')));
+    } finally {
+        t.close();
+    }
+});
+
+test('run gives an earlier image its variables too, and removes the file when docker fails', async () => {
+    const t = await setup({ release: true });
+    try {
+        const body = { name: NAME, image: 'orbitron-app-dep1:v1', port: 4510, containerPort: 8080, env: ENV };
+        assert.strictEqual((await t.call('POST', '/v1/run', body)).status, 200);
+        assert.match(fs.readFileSync(path.join(t.dir, 'env-file'), 'utf8'), /^DATABASE_URL=/);
+        noValueIn(t.calls());
+        await withEnv({ FAKE_RUN_FAILS: '1' }, async () => {
+            const r = await t.call('POST', '/v1/run', body);
+            assert.strictEqual(r.status, 500);
+            assert.ok(!r.body.error.includes('s3cret-pw'));
+        });
+        assert.deepStrictEqual(leftovers(), []);
+    } finally {
+        t.close();
+    }
+});
+
+test('variables are checked before anything is downloaded, and an error names the variable, never its value', async () => {
+    const src = fakeSource();
+    const t = await setup({ release: true, fetchImpl: src.fetchImpl });
+    const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`V${i}`, 'x']));
+    const cases = [
+        [[], /env must be/],
+        ['A=1', /env must be/],
+        [{ 'has space': 'top-secret' }, /not a valid variable name/],
+        [{ '1ST': 'top-secret' }, /not a valid variable name/],
+        [{ 'A=B': 'top-secret' }, /not a valid variable name/],
+        [{ A: 7 }, /A must be text/],
+        [{ A: 'top-secret\nB=1' }, /A has a line break/],
+        [{ A: 'top-secret\r' }, /A has a line break/],
+        [{ A: 'top-secret\0' }, /A has a line break/],
+        [{ A: 'x'.repeat(16 * 1024 + 1) }, /A is larger than 16 KB/],
+        [{ PORT: '1' }, /PORT is set by the runner/],
+        [{ PATH: '/x' }, /PATH is set by the image/],
+        [many, /at most 100/],
+        [Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`V${i}`, 'x'.repeat(15 * 1024)])), /larger than 64 KB together/],
+    ];
+    try {
+        for (const [env, why] of cases) {
+            for (const [route, body] of [['/v1/release', REL], ['/v1/run', { name: NAME, image: 'orbitron-app-dep1:v1', port: 4510, containerPort: 80 }]]) {
+                const r = await t.call('POST', route, { ...body, env });
+                assert.strictEqual(r.status, 400, `${route} ${why}`);
+                assert.match(r.body.error, why);
+                assert.ok(!r.body.error.includes('top-secret'));
+            }
+        }
+        assert.deepStrictEqual(src.seen, []);
+        assert.deepStrictEqual(t.calls(), []);
+    } finally {
+        t.close();
+    }
 });
 
 test('probe only reaches the published port range on the configured host', async () => {
@@ -711,6 +840,60 @@ test('a Kubernetes release is built, loaded into the kind nodes, applied into it
         assert.ok(fwd.includes('--read-only') && fwd.includes('--cap-drop ALL') && fwd.includes('--user 10001:10001') && fwd.includes('--restart always'), fwd);
         assert.ok(fwd.endsWith('--entrypoint /usr/local/bin/kubectl orbitron-scanner:latest --namespace orbitron-dep1 port-forward --address 0.0.0.0 service/api 8080:80'), fwd);
         assert.ok(c.indexOf(fwd) > c.indexOf(job), 'the forward starts after the rollout');
+    } finally {
+        t.close();
+    }
+});
+
+test('a Kubernetes release gets its variables as a Secret of its namespace, and new values roll new pods out', async () => {
+    const src = fakeSource();
+    const t = await setup({ ...KUBE, fetchImpl: src.fetchImpl });
+    const stdin = () => JSON.parse(fs.readFileSync(path.join(t.dir, 'kube-stdin.json'), 'utf8'));
+    const version = (o) => o.template.metadata.annotations['orbitron.dev/variables'];
+    try {
+        const send = async (env) => {
+            const r = await t.call('POST', '/v1/release', { ...KREL, manifests: manifests(), env });
+            assert.strictEqual(r.body.ok, true, JSON.stringify(r.body));
+            assert.ok(!JSON.stringify(r.body).includes('s3cret-pw'));
+            const items = stdin().items;
+            return { secret: items.find((o) => o.kind === 'Secret'), deployment: items.find((o) => o.kind === 'Deployment').spec, kinds: items.map((o) => o.kind) };
+        };
+        const first = await send(ENV);
+        assert.ok(first.kinds.indexOf('Secret') < first.kinds.indexOf('Deployment'));
+        assert.deepStrictEqual(first.secret.metadata, { name: 'orbitron-variables', namespace: 'orbitron-dep1' });
+        assert.strictEqual(Buffer.from(first.secret.data.DATABASE_URL, 'base64').toString(), ENV.DATABASE_URL);
+        const app = first.deployment.template.spec.containers[0];
+        assert.deepStrictEqual(app.envFrom, [{ secretRef: { name: 'orbitron-variables' } }]);
+        assert.deepStrictEqual(app.env, [{ name: 'PORT', value: '3000' }]);
+        assert.strictEqual(version((await send({ ...ENV })).deployment), version(first.deployment));
+        assert.notStrictEqual(version((await send({ ...ENV, GREETING: 'changed' })).deployment), version(first.deployment));
+        // the last variable was removed: the Secret is emptied, not left behind
+        assert.deepStrictEqual((await send({})).secret.data, {});
+        noValueIn(t.calls());
+    } finally {
+        t.close();
+    }
+});
+
+test('running an earlier image on the cluster takes the variables of today along in one rollout', async () => {
+    const t = await setup(KUBE);
+    fs.writeFileSync(path.join(t.dir, 'status.json'), JSON.stringify({ items: [
+        { kind: 'Deployment', metadata: { name: 'api' }, spec: { template: { spec: { containers: [{ name: 'app', image: 'orbitron-app-dep1:abc123' }] } } } },
+        { kind: 'Service', metadata: { name: 'api' }, spec: { ports: [{ name: 'http', port: 80 }] } },
+    ] }));
+    try {
+        const r = await t.call('POST', '/v1/run', { name: NAME, image: 'orbitron-app-dep1:old1', port: 4510, containerPort: 3000, platform: 'kubernetes', env: ENV });
+        assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+        const job = t.calls().find((x) => x.includes(' orbitron-scanner:latest run orbitron-dep1 api '));
+        assert.ok(job.endsWith(' 180'), job);
+        const patch = JSON.parse(job.slice(job.indexOf('{'), job.lastIndexOf('}') + 1));
+        const { annotations } = patch.spec.template.metadata;
+        assert.match(annotations['orbitron.dev/variables'], /^[0-9a-f]{16}$/);
+        assert.deepStrictEqual(patch.spec.template.spec.containers, [{ name: 'app', image: 'orbitron-app-dep1:old1', envFrom: [{ secretRef: { name: 'orbitron-variables' } }] }]);
+        const secret = JSON.parse(fs.readFileSync(path.join(t.dir, 'run-stdin.json'), 'utf8'));
+        assert.strictEqual(secret.kind, 'Secret');
+        assert.strictEqual(Buffer.from(secret.data.GREETING, 'base64').toString(), ENV.GREETING);
+        noValueIn(t.calls());
     } finally {
         t.close();
     }

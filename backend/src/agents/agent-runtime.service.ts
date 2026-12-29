@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { getContainerRuntime } from '../runtime/container-runtime';
 import { TenantsService } from '../tenants/tenants.service';
 import { TokenBudgetService } from '../token-budget/token-budget.service';
+import { VariablesService } from '../variables/variables.service';
 import { AgentDefinition, agentById, AgentId } from './definitions';
 import { describeTools, toolByName } from './tools';
 
@@ -40,6 +41,7 @@ export class AgentRuntimeService {
         private readonly tenants: TenantsService,
         private readonly github: GithubService,
         private readonly events: EventEmitter2,
+        private readonly variables: VariablesService,
     ) {}
 
     private async prepare(
@@ -129,7 +131,14 @@ export class AgentRuntimeService {
         if (deployId && !deployment) throw new NotFoundException('Deployment not found');
 
         const exec = await this.prisma.agentExecution.create({ data: { userId, agentId, task: deployId ? `[${deployId}] ${task}` : task, status: 'running' } });
-        const ctx = { userId, deployId, prisma: this.prisma, runtime: getContainerRuntime(), githubToken: await this.github.getRepoToken(userId) };
+        const ctx = {
+            userId,
+            deployId,
+            prisma: this.prisma,
+            runtime: getContainerRuntime(),
+            variables: this.variables,
+            githubToken: await this.github.getRepoToken(userId),
+        };
         const system = [
             prep.system,
             'You work in steps. Each reply must be exactly one JSON object and nothing else:',

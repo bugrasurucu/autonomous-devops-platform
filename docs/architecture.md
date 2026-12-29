@@ -111,7 +111,7 @@ Every action and its result is written to the incident's remediation log, includ
 | API to runner | Bearer token, a fixed list of operations, input validated on both sides |
 | Runner to Docker | Fixed images and flags; jobs without capabilities, privileges, environment or network |
 | API to the internet | User-supplied addresses must be public `https`, checked after DNS resolution; redirects are not followed |
-| Data at rest | Model keys, Git tokens and 2FA secrets encrypted with AES-256-GCM. Audit metadata redacts secret-looking fields |
+| Data at rest | Model keys, Git tokens, 2FA secrets and the variables of released apps encrypted with AES-256-GCM. Audit metadata redacts secret-looking fields |
 | Tenancy | Every query filters by the signed-in user; integration tests check it against a real database |
 
 ## Data model
@@ -120,6 +120,7 @@ Every action and its result is written to the incident's remediation log, includ
 |-------|-------|
 | `users`, `organizations`, `organization_members` | Accounts, plan, encrypted credentials |
 | `deployments` | Target, status, stage results, the stored bundle, cost report, release address |
+| `deployment_variables` | The names and encrypted values of an app's environment variables |
 | `incidents` | Source, severity, the linked deployment, the remediation log |
 | `agent_configs`, `agent_executions`, `token_usage` | Per-user agent settings, agent runs with every step, token accounting |
 | `api_keys` | Encrypted model keys a user added |

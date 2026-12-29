@@ -80,13 +80,24 @@ const NODE_HEALTHCHECK =
     `HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \\\n` +
     `  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||PORT_VALUE)+'/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]`;
 
-/** One RUN for build and prune (hadolint DL3059). */
-function buildStep(build: string | null, prune: string | null): string | null {
-    const cmds = [build, prune].filter(Boolean);
-    return cmds.length ? `RUN ${cmds.join(' && ')}` : null;
+/**
+ * One RUN for build and prune (hadolint DL3059). The build reads the app's variables as secrets, which stay out of the
+ * image and may be missing. Secrets are not part of the build cache's key either, so the runner passes ORBITRON_VARIABLES,
+ * a fingerprint of the values: a changed value builds again.
+ */
+function buildStep(build: string | null, prune: string | null, variables: string[] = []): string[] {
+    const cmds = [build, prune].filter(Boolean).join(' && ');
+    if (!cmds) return [];
+    if (!build || !variables.length) return [`RUN ${cmds}`];
+    const mounts = variables.map((name) => `--mount=type=secret,id=${name},env=${name}`);
+    return [
+        "# the app's variables, for this step only (empty when not given): docker build --secret id=NAME,env=NAME",
+        'ARG ORBITRON_VARIABLES',
+        `RUN ${[...mounts, cmds].join(' \\\n    ')}`,
+    ];
 }
 
-function nodeServer(a: RepoAnalysis, port: number): string {
+function nodeServer(a: RepoAnalysis, port: number, variables?: string[]): string {
     const pm = nodeInstall(a);
     const v = nodeVersion(a);
     // npm is part of the image and runs any project's start script; pnpm and Yarn exist only in the build stage
@@ -97,7 +108,7 @@ function nodeServer(a: RepoAnalysis, port: number): string {
         `FROM node:${v}-alpine AS build`,
         'WORKDIR /app',
         ...pm.steps,
-        buildStep(a.hasBuildScript ? `${a.packageManager} run build` : null, pm.prune),
+        ...buildStep(a.hasBuildScript ? `${a.packageManager} run build` : null, pm.prune, variables),
         '',
         `FROM node:${v}-alpine`,
         `ENV NODE_ENV=production PORT=${port}`,
@@ -115,7 +126,7 @@ function nodeServer(a: RepoAnalysis, port: number): string {
     );
 }
 
-function staticSite(a: RepoAnalysis): string {
+function staticSite(a: RepoAnalysis, variables?: string[]): string {
     const nginx = 'nginxinc/nginx-unprivileged:1.29-alpine';
     const health = 'HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]';
     if (a.runtime === 'static' && a.packageManager) {
@@ -127,7 +138,7 @@ function staticSite(a: RepoAnalysis): string {
             `FROM node:${nodeVersion(a)}-alpine AS build`,
             'WORKDIR /app',
             ...pm.steps,
-            `RUN ${a.packageManager} run build`,
+            ...buildStep(`${a.packageManager} run build`, null, variables),
             '',
             `FROM ${nginx}`,
             `COPY --from=build ${out} /usr/share/nginx/html`,
@@ -217,7 +228,7 @@ function go(a: RepoAnalysis, port: number): string {
 }
 
 /** Uses the repository's Dockerfile when there is one; otherwise generates one for the stacks it can build reliably. */
-export function planDockerfile(a: RepoAnalysis, port: number): DockerfilePlan {
+export function planDockerfile(a: RepoAnalysis, port: number, variables?: string[]): DockerfilePlan {
     if (a.hasDockerfile && a.dockerfile) return { origin: 'repository', content: a.dockerfile };
     if (a.monorepo)
         return {
@@ -233,11 +244,11 @@ export function planDockerfile(a: RepoAnalysis, port: number): DockerfilePlan {
                     origin: 'missing',
                     reason: 'package.json has no "start" script, and its "main" entry is not a file in the repository, so there is nothing to run. Add a start script or a Dockerfile.',
                 };
-            return { origin: 'generated', content: nodeServer(a, port) };
+            return { origin: 'generated', content: nodeServer(a, port, variables) };
         case 'static':
             if (a.packageManager && !nodeInstall(a))
                 return { origin: 'missing', reason: `Package manager "${a.packageManager}" is not supported. Add a Dockerfile.` };
-            return { origin: 'generated', content: staticSite(a) };
+            return { origin: 'generated', content: staticSite(a, variables) };
         case 'python':
             if (!a.startCommand) {
                 return {

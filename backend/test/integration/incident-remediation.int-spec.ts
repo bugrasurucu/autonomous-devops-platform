@@ -3,6 +3,7 @@ import { ReleaseWatcherService } from '../../src/pipeline/release-watcher.servic
 import { ReleaseService } from '../../src/pipeline/release.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { ContainerInfo, ContainerRuntime, ProbeResult, setContainerRuntime } from '../../src/runtime/container-runtime';
+import { VariablesService } from '../../src/variables/variables.service';
 import { createPrisma, resetDatabase, uniq } from './helpers';
 
 /** A runner stand-in: the app answers or not, a restart or a rollback can bring it back. */
@@ -87,7 +88,7 @@ describe('release watcher and incident recovery (real PostgreSQL)', () => {
         prisma = await createPrisma();
         await resetDatabase(prisma);
         userId = (await prisma.user.create({ data: { email: `${uniq('sre')}@t.test`, passwordHash: 'x' } })).id;
-        releases = new ReleaseService(prisma);
+        releases = new ReleaseService(prisma, new VariablesService(prisma, { get: (_k: string, d?: any) => d } as any));
         releases.startupMs = 50;
         releases.probeEveryMs = 10;
         watcher = new ReleaseWatcherService(prisma, releases, emitter);

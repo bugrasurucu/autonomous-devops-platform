@@ -32,7 +32,7 @@ export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bu
     const files: BundleFile[] = [];
     const notes: string[] = [];
 
-    const df = planDockerfile(analysis, c.port);
+    const df = planDockerfile(analysis, c.port, target.variables);
     if (df.origin === 'repository') files.push({ path: 'Dockerfile', content: df.content, language: 'dockerfile', origin: 'repository' });
     if (df.origin === 'generated') files.push({ path: 'Dockerfile', content: df.content, language: 'dockerfile', origin: 'generated' });
     if (df.origin === 'missing') notes.push(df.reason);
@@ -63,7 +63,7 @@ export function generateBundle(analysis: RepoAnalysis, target: BundleTarget): Bu
     if (other.length) notes.push(`Detected ${other.join(', ')}; the bundle does not provision ${other.length > 1 ? 'these' : 'this'} yet.`);
     if (analysis.envKeys.length)
         notes.push(
-            `The app reads ${analysis.envKeys.length} environment variable(s) from .env.example (${analysis.envKeys.slice(0, 6).join(', ')}${analysis.envKeys.length > 6 ? ', ...' : ''}); set them for the deployed service.`,
+            `The app reads ${analysis.envKeys.length} environment variable(s) from .env.example (${analysis.envKeys.slice(0, 6).join(', ')}${analysis.envKeys.length > 6 ? ', ...' : ''}); give them values under Variables for the release Orbitron runs, and in your own environment for the rest.`,
         );
 
     return {

@@ -1,4 +1,5 @@
 import { AgentRuntimeService } from './agent-runtime.service';
+import { toolByName } from './tools';
 
 describe('AgentRuntimeService.review', () => {
     const make = (answer: Record<string, unknown>) => {
@@ -12,7 +13,7 @@ describe('AgentRuntimeService.review', () => {
         };
         const tokenBudget: any = { checkBudget: jest.fn(async () => undefined), recordUsage: jest.fn(async () => undefined) };
         const tenants: any = { getOrCreateOrgForUser: jest.fn(async () => ({ id: 'org-1' })) };
-        const svc = new AgentRuntimeService(prisma, llm, tokenBudget, tenants, {} as any, { emit: jest.fn() } as any);
+        const svc = new AgentRuntimeService(prisma, llm, tokenBudget, tenants, {} as any, { emit: jest.fn() } as any, {} as any);
         return { svc, llm, tokenBudget };
     };
 
@@ -59,7 +60,7 @@ describe('AgentRuntimeService.runTask', () => {
         const tokenBudget: any = { checkBudget: jest.fn(async () => undefined), recordUsage: jest.fn(async () => undefined) };
         const tenants: any = { getOrCreateOrgForUser: jest.fn(async () => ({ id: 'org-1' })) };
         const github: any = { getRepoToken: jest.fn(async () => null) };
-        const svc = new AgentRuntimeService(prisma, llm, tokenBudget, tenants, github, { emit: jest.fn() } as any);
+        const svc = new AgentRuntimeService(prisma, llm, tokenBudget, tenants, github, { emit: jest.fn() } as any, {} as any);
 
         const run: any = await svc.runTask('user-1', 'finops-agent', 'Which cloud is cheapest?');
         // JSON mode: without it Gemini 3 answers with a native function call and no text (MALFORMED_FUNCTION_CALL)
@@ -69,5 +70,13 @@ describe('AgentRuntimeService.runTask', () => {
         const steps = JSON.parse(run.steps);
         expect(steps[0].error).toBe("not.a.tool is not one of this agent's tools");
         expect(steps[1].answer).toBe('Azure is cheapest.');
+    });
+
+    it("hides the values of an app's variables in the logs a model reads", async () => {
+        const hide = jest.fn(async (_id: string, text: string) => text.replaceAll('hunter2', '[DB_PASSWORD]'));
+        const ctx: any = { runtime: { logs: async () => ['connecting', 'password hunter2 refused'] }, variables: { hide } };
+        const out = await toolByName('release.logs').run({}, ctx, { id: 'd-1', release: { container: 'orbitron-live-x' } });
+        expect(out).toEqual({ lines: ['connecting', 'password [DB_PASSWORD] refused'] });
+        expect(hide).toHaveBeenCalledWith('d-1', expect.any(String));
     });
 });

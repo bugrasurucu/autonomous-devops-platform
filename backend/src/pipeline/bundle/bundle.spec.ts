@@ -174,6 +174,32 @@ describe('generateBundle', () => {
         expect(served({ outputDir: '../backend/app/frontend' })).toBe('/backend/app/frontend');
     });
 
+    it("lets a Node.js build read the app's variables as secrets, and keeps them out of everything else", () => {
+        const variables = ['DATABASE_URL', 'NEXT_PUBLIC_NAME'];
+        const next = file(generateBundle(base, { ...target, variables }), 'Dockerfile');
+        const [build, final] = next.split(/\n\nFROM /);
+        expect(build).toContain(
+            [
+                'ARG ORBITRON_VARIABLES',
+                'RUN --mount=type=secret,id=DATABASE_URL,env=DATABASE_URL \\',
+                '    --mount=type=secret,id=NEXT_PUBLIC_NAME,env=NEXT_PUBLIC_NAME \\',
+                '    npm run build && npm prune --omit=dev',
+            ].join('\n'),
+        );
+        // the install runs other people's scripts: it does not see them
+        expect(build).toMatch(/RUN npm ci --no-audit --no-fund\n/);
+        expect(final).not.toMatch(/DATABASE_URL|NEXT_PUBLIC/);
+
+        const vite = { ...base, runtime: 'static' as const, framework: 'Vite', port: 8080, startCommand: null };
+        expect(file(generateBundle(vite, { ...target, variables: ['VITE_API'] }), 'Dockerfile')).toMatch(
+            /ARG ORBITRON_VARIABLES\nRUN --mount=type=secret,id=VITE_API,env=VITE_API \\\n {4}npm run build\n/,
+        );
+        // nothing is built, or there is nothing to read: the file stays as it was
+        for (const b of [generateBundle({ ...base, hasBuildScript: false }, { ...target, variables }), generateBundle(base, { ...target, variables: [] })]) {
+            expect(file(b, 'Dockerfile')).not.toMatch(/--mount|ORBITRON_VARIABLES/);
+        }
+    });
+
     it('explains why it cannot build a stack instead of writing a guess', () => {
         const b = generateBundle({ ...base, runtime: 'rust', framework: null, packageManager: 'cargo' }, target);
         expect(b.dockerfile).toEqual({ origin: 'missing', reason: expect.stringMatching(/Add a Dockerfile/) });

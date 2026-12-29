@@ -9,7 +9,7 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
-    "test": "npm --prefix backend test && npm --prefix frontend test && node --test runner/server.test.js",
+    "test": "npm --prefix backend test && npm --prefix frontend test && npm --prefix runner test",
     "test:e2e": "npm --prefix e2e test",
     "test:e2e:release": "npm --prefix e2e run test:release",
     "db:migrate": "npm --prefix backend run db:migrate",

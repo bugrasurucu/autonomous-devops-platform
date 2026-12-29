@@ -87,7 +87,13 @@ function fakeRuntime(caps: Partial<RunnerCapabilities>, result: Partial<ReleaseR
     return { rt, released, ran };
 }
 
-function service() {
+/** What the owner stored: the values, and when they last changed. */
+const stored = (values: Record<string, string> = {}, changedAt: string | null = null) => ({
+    of: jest.fn(async () => ({ values, changedAt })),
+    hide: jest.fn(async (_id: string, text: string) => Object.entries(values).reduce((t, [name, value]) => t.replaceAll(value, `[${name}]`), text)),
+});
+
+function service(variables = stored()) {
     const saved: ReleaseState[] = [];
     const prisma = {
         deployment: {
@@ -97,7 +103,7 @@ function service() {
             },
         },
     };
-    const s = new ReleaseService(prisma as never);
+    const s = new ReleaseService(prisma as never, variables as never);
     s.startupMs = 30;
     s.probeEveryMs = 5;
     return { s, saved };
@@ -225,7 +231,9 @@ describe('ReleaseService.release', () => {
             ['kubectl rollout', false],
             ['rollback', true],
         ]);
-        expect(ran).toEqual([{ name: 'orbitron-live-dep42', image: 'orbitron-app-dep42:old', port: 4512, containerPort: 3000, platform: 'kubernetes' }]);
+        expect(ran).toEqual([
+            { name: 'orbitron-live-dep42', image: 'orbitron-app-dep42:old', port: 4512, containerPort: 3000, platform: 'kubernetes', env: {} },
+        ]);
         expect(out.evidence).toMatch(/Cannot find module/);
         expect(out.release).toMatchObject({ status: 'healthy', image: 'orbitron-app-dep42:old' });
     });
@@ -261,5 +269,101 @@ describe('ReleaseService.release', () => {
         expect(ran).toEqual([]);
         expect(out.release).toMatchObject({ status: 'healthy', image: 'orbitron-app-dep42:old', url: 'http://localhost:4512' });
         expect(out.release?.history[out.release.history.length - 1]).toMatchObject({ result: 'not-applied' });
+    });
+});
+
+describe("an app's variables", () => {
+    const changedAt = '2026-12-26T10:00:00.000Z';
+    const values = { DB_PASSWORD: 'hunter2-hunter2' };
+    const previous: ReleaseState = {
+        container: 'orbitron-live-dep42',
+        port: 4512,
+        containerPort: 3000,
+        image: 'orbitron-app-dep42:new',
+        status: 'healthy',
+        url: 'http://localhost:4512',
+        platform: 'docker',
+        history: [
+            { image: 'orbitron-app-dep42:old', commit: 'old', at: '2026-12-01T00:00:00Z', result: 'healthy' },
+            { image: 'orbitron-app-dep42:new', commit: 'new', at: '2026-12-02T00:00:00Z', result: 'healthy' },
+        ],
+    };
+    const changed = (release: ReleaseState) => ({ ...deployment('aws', release), variablesChangedAt: new Date(changedAt) });
+
+    it('go to the runner with a release, which remembers the version it started with and keeps no value', async () => {
+        const { rt, released } = fakeRuntime({}, {});
+        setContainerRuntime(rt);
+        const { s, saved } = service(stored(values, changedAt));
+        const out = await s.release(deployment('aws'), null);
+        expect(released[0].env).toEqual(values);
+        expect(out.release?.variablesAt).toBe(changedAt);
+        expect(JSON.stringify([saved, out])).not.toContain('hunter2');
+    });
+
+    it('are hidden in the build log, the container logs and what the reliability agent reads', async () => {
+        const build = fakeRuntime({}, { ok: false, stage: 'build', log: 'error: login failed for hunter2-hunter2' });
+        setContainerRuntime(build.rt);
+        const failed = service(stored(values, changedAt));
+        const out = await failed.s.release(deployment('aws'), null);
+        expect(out.evidence).toBe('error: login failed for [DB_PASSWORD]');
+        expect(JSON.stringify([failed.saved, out])).not.toContain('hunter2');
+
+        const run = fakeRuntime({}, {}, false);
+        run.rt.logs = async () => ['using hunter2-hunter2', 'exit'];
+        setContainerRuntime(run.rt);
+        const silent = service(stored(values, changedAt));
+        const second = await silent.s.release(deployment('aws'), null);
+        expect(second.evidence).toBe('using [DB_PASSWORD]\nexit');
+        expect(await silent.s.logs(deployment('aws', previous))).toEqual(['using [DB_PASSWORD]', 'exit']);
+        expect(JSON.stringify([silent.saved, second])).not.toContain('hunter2');
+    });
+
+    it('go with a rollback and with a container that has to be made again', async () => {
+        const { rt, ran } = fakeRuntime({}, {});
+        setContainerRuntime(rt);
+        const { s } = service(stored(values, changedAt));
+        const back = await s.rollback(changed(previous));
+        expect(ran[0]).toMatchObject({ image: 'orbitron-app-dep42:old', env: values });
+        expect(back.release.variablesAt).toBe(changedAt);
+        // inspect finds nothing: the container was removed by hand
+        await s.heal(changed(previous));
+        expect(ran[1]).toMatchObject({ image: 'orbitron-app-dep42:new', env: values });
+    });
+
+    it('a restart starts a new container when they changed, with the memory it had, and restarts the old one when not', async () => {
+        const { rt, ran } = fakeRuntime({}, {});
+        const restarts: string[] = [];
+        rt.inspect = async () => ({ id: 'c1', running: true, startedAt: '', status: 'running', memBytes: 1024 * 1024 * 1024, nanoCpus: 0 });
+        rt.restart = async (name) => {
+            restarts.push(name);
+        };
+        setContainerRuntime(rt);
+        const { s, saved } = service(stored(values, changedAt));
+        const first = await s.restart(changed(previous));
+        expect(first).toMatchObject({ ok: true, action: 'restart' });
+        expect(first.summary).toMatch(/new values/);
+        expect(ran).toEqual([
+            { name: 'orbitron-live-dep42', image: 'orbitron-app-dep42:new', port: 4512, containerPort: 3000, platform: 'docker', env: values, memoryMb: 1024 },
+        ]);
+        expect(restarts).toEqual([]);
+        expect(saved.at(-1)).toMatchObject({ status: 'healthy', variablesAt: changedAt });
+
+        await s.restart(changed({ ...previous, variablesAt: changedAt }));
+        expect(ran).toHaveLength(1);
+        expect(restarts).toEqual(['orbitron-live-dep42']);
+    });
+
+    it('a restart that the runner refuses says so and leaves the change pending', async () => {
+        const { rt } = fakeRuntime({}, {}, false);
+        rt.run = async () => {
+            throw new Error(`runner /v1/run failed (404): image not found on this host, ${Object.values(values).join(' ')}`);
+        };
+        setContainerRuntime(rt);
+        const { s, saved } = service(stored(values, changedAt));
+        const out = await s.restart(changed(previous));
+        expect(out).toMatchObject({ executed: true, ok: false });
+        expect(out.summary).toMatch(/image not found/);
+        for (const value of Object.values(values).filter((v) => v.length >= 8)) expect(JSON.stringify([out, saved])).not.toContain(value);
+        expect(saved.at(-1)?.variablesAt).toBeUndefined();
     });
 });

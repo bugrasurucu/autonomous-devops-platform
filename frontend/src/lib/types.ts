@@ -70,7 +70,18 @@ export interface ReleaseState {
     buildSeconds?: number;
     lastProbe?: { at: string; reachable: boolean; status: number | null; ms: number };
     log?: string;
+    /** the change of the variables it was started with */
+    variablesAt?: string | null;
     history: ReleaseEntry[];
+}
+
+/** Names only: the API never returns a value. */
+export interface Variables {
+    variables: Array<{ name: string; updatedAt: string }>;
+    /** from the repository's .env.example, without a value so far */
+    suggested: string[];
+    /** what runs was started before the last change */
+    pending: boolean;
 }
 
 export interface RepoAnalysis {

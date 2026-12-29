@@ -5,7 +5,7 @@ Every setting is in [`.env.example`](../.env.example) with a comment. These are 
 | Variable | Purpose |
 |----------|---------|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `JWT_SECRET`, `ENCRYPTION_KEY` | At least 32 random characters each. The API refuses to start in production without them. `ENCRYPTION_KEY` encrypts stored model keys, GitHub tokens and 2FA secrets |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | At least 32 random characters each. The API refuses to start in production without them. `ENCRYPTION_KEY` encrypts stored model keys, GitHub tokens, 2FA secrets and the variables of released apps. With another key they cannot be read and have to be saved again |
 | `FRONTEND_URL` | Allowed origins for CORS and the socket, comma-separated |
 | `RUNNER_URL`, `RUNNER_TOKEN` | The runner. Without it, builds and scans are `NOT RUN` |
 | `RELEASE_PUBLIC_HOST`, `RELEASE_BIND` | Where people open released apps, and which host address they are published on |

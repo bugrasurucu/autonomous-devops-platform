@@ -81,6 +81,8 @@ export interface ReleaseState {
     buildSeconds?: number;
     lastProbe?: { at: string; reachable: boolean; status: number | null; ms: number };
     log?: string;
+    /** Deployment.variablesChangedAt of the variables it was started with; missing or null when there were none */
+    variablesAt?: string | null;
     history: ReleaseEntry[];
 }
 

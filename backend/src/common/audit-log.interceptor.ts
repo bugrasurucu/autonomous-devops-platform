@@ -4,8 +4,12 @@ import { tap } from 'rxjs/operators';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Field names whose values never reach the audit log: keys, passwords, codes, channel settings. */
-const SECRET = /pass|token|secret|key|code|config|auth|credential|signature|otp/i;
+const SECRET = /pass|token|secret|key|code|config|auth|credential|signature|otp|^value$/i;
 const SKIP = [/^\/api\/billing\/webhook/, /^\/api\/incidents\/hooks\//];
+
+/** An app's variables: the names that changed. Their request holds values, so anything that is not a name is hidden. */
+const variableNames = (v: unknown) =>
+    Array.isArray(v) ? v.slice(0, 100).map((x) => (/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(String(x?.name)) && x?.name ? x.name : '[redacted]')) : '[redacted]';
 
 /** Keeps the shape of a request body for the record, without secret values or large payloads. */
 export function redactBody(body: unknown, depth = 0): unknown {
@@ -16,7 +20,7 @@ export function redactBody(body: unknown, depth = 0): unknown {
     if (Array.isArray(body)) return body.slice(0, 20).map((v) => redactBody(v, depth + 1));
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(body as Record<string, unknown>).slice(0, 30)) {
-        out[k] = SECRET.test(k) ? '[redacted]' : redactBody(v, depth + 1);
+        out[k] = SECRET.test(k) ? '[redacted]' : k === 'variables' ? variableNames(v) : redactBody(v, depth + 1);
     }
     return out;
 }

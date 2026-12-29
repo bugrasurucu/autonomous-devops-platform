@@ -16,6 +16,22 @@ The Trivy image scan is a throw-away job like the other scans: `docker save` is 
 
 Scans, the plan, the pull request and the run page all read the same stored bundle. A failed stage is recorded as failed, the stages after it show `NOT RUN`, and a server restart marks an interrupted run as such.
 
+## Variables
+
+An app's environment variables are set on its deployment's page. The API stores them encrypted and sends them to the runner with each start. How they reach the app:
+
+| Where | How |
+|-------|-----|
+| The app in a container | At start, from a file only the runner can read and removes afterwards, so no value is in a command line |
+| The app in Kubernetes | From a Secret in the release's namespace. A changed value replaces the pods |
+| The build, with a generated Dockerfile | As build secrets of the build step alone. They are not in the image's layers or history, but a value the build writes into its output, such as a `VITE_` or `NEXT_PUBLIC_` name, is in the app for everyone to read |
+| The build, with the repository's own Dockerfile | As build secrets too; the Dockerfile has to ask for them with `RUN --mount=type=secret,id=NAME,env=NAME`. Docker does not count secrets when it looks in its build cache, so a step can keep an earlier value |
+
+- **A change applies with the next start.** Until then the page says the running app does not have it. **Restart** on that page starts a new container of the same image. The watcher's own restarts leave the change waiting, unless it has to start a new container.
+- **A rollback brings back an image, not earlier values.** The older image runs with the variables as they are now.
+- **Names** have letters, digits and `_`. `PORT` and `PATH` are taken. **Values** are one line of up to 16 KB, 100 variables and 64 KB in all.
+- **In logs**, a value of 8 characters or more is replaced by its name in brackets, and so is the password in an address. A value the app has changed, for example by encoding it, is not recognized, and neither is one you replaced while the app still runs with it.
+
 ## Approval
 
 A production deployment stops at the approval stage. The approver sees the Checkov findings, the Hadolint warnings and the cost lines before deciding. `apply` and `destroy` are refused unless the deployment is approved, by the API and again by the runner.

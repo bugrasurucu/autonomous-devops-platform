@@ -16,12 +16,24 @@ function setup({ row = null as any, user = { id: 'u1', email: 'a@b.co', plan: 'f
     const pipeline = { start: jest.fn(), notify: jest.fn(), discardPlan: jest.fn(), isActive: jest.fn(() => active) };
     const releases = {
         rollback: jest.fn(() => Promise.reject(new Error('no earlier image'))),
-        heal: jest.fn(() => Promise.resolve({ ok: true })),
+        restart: jest.fn(() => Promise.resolve({ ok: true })),
         logs: jest.fn((_d: any, _n: number) => Promise.resolve([])),
         removeAll: jest.fn((_d: any) => Promise.resolve()),
     };
     const github = { getRepoToken: jest.fn(() => Promise.resolve(null)) };
-    return { svc: new DeploymentsService(prisma as any, pipeline as any, releases as any, github as any), prisma, pipeline, releases };
+    const updatedAt = new Date('2026-12-26T10:00:00Z');
+    const variables = {
+        list: jest.fn(() => Promise.resolve([{ name: 'DATABASE_URL', updatedAt }])),
+        save: jest.fn(() => Promise.resolve()),
+        remove: jest.fn((_id: string, name: string) => Promise.resolve(name === 'DATABASE_URL')),
+    };
+    return {
+        svc: new DeploymentsService(prisma as any, pipeline as any, releases as any, github as any, variables as any),
+        prisma,
+        pipeline,
+        releases,
+        variables,
+    };
 }
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -73,11 +85,46 @@ describe('DeploymentsService', () => {
     });
 
     it("answers for another user's deployment as if there were none", async () => {
-        const { svc, prisma } = setup({ row: row({ userId: 'u2' }) });
-        for (const call of ['get', 'approve', 'rerun', 'restart', 'stop', 'logs', 'remove', 'pullRequest'] as const) {
+        const { svc, prisma, variables } = setup({ row: row({ userId: 'u2' }) });
+        for (const call of ['get', 'approve', 'rerun', 'restart', 'stop', 'logs', 'remove', 'pullRequest', 'variables'] as const) {
             await expect(svc[call]('u1', 'dep-1')).rejects.toThrow(NotFoundException);
         }
+        await expect(svc.saveVariables('u1', 'dep-1', [{ name: 'A', value: 'x' }])).rejects.toThrow(NotFoundException);
+        await expect(svc.removeVariable('u1', 'dep-1', 'A')).rejects.toThrow(NotFoundException);
+        expect(variables.save).not.toHaveBeenCalled();
+        expect(variables.remove).not.toHaveBeenCalled();
         expect(prisma.deployment.delete).not.toHaveBeenCalled();
+    });
+
+    describe('variables', () => {
+        const analysis = { envKeys: ['DATABASE_URL', 'API_KEY', 'PORT'] };
+
+        it('suggests the names of .env.example that have no value yet, without the ones the platform sets', async () => {
+            const { svc } = setup({ row: row({ analysis }) });
+            await expect(svc.variables('u1', 'dep-1')).resolves.toEqual({
+                variables: [{ name: 'DATABASE_URL', updatedAt: expect.any(Date) }],
+                suggested: ['API_KEY'],
+                pending: false,
+            });
+        });
+
+        it('says when what runs was started with other values', async () => {
+            const at = new Date('2026-12-26T10:00:00Z');
+            const pending = async (status: string, variablesAt?: string) =>
+                (await setup({ row: row({ variablesChangedAt: at, release: { status, image: 'i', variablesAt } }) }).svc.variables('u1', 'dep-1')).pending;
+            expect(await pending('healthy')).toBe(true);
+            expect(await pending('unhealthy', '2026-12-25T00:00:00.000Z')).toBe(true);
+            expect(await pending('healthy', at.toISOString())).toBe(false);
+            expect(await pending('stopped')).toBe(false);
+        });
+
+        it('saves and removes, also while the pipeline runs, and answers a name that is not there', async () => {
+            const { svc, variables } = setup({ row: row(), active: true });
+            await svc.saveVariables('u1', 'dep-1', [{ name: 'A', value: 'x' }]);
+            expect(variables.save).toHaveBeenCalledWith('x', [{ name: 'A', value: 'x' }]);
+            await svc.removeVariable('u1', 'dep-1', 'DATABASE_URL');
+            await expect(svc.removeVariable('u1', 'dep-1', 'NOPE')).rejects.toThrow(NotFoundException);
+        });
     });
 
     it('records who approved, then continues from the approval', async () => {

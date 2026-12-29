@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateDeploymentInput, DeploymentsService } from './deployments.service';
 
@@ -40,6 +40,21 @@ export class DeploymentsController {
     @Get(':id/compare')
     compare(@Request() req: any, @Param('id') id: string) {
         return this.deployments.compare(req.user.userId, id);
+    }
+
+    @Get(':id/variables')
+    variables(@Request() req: any, @Param('id') id: string) {
+        return this.deployments.variables(req.user.userId, id);
+    }
+
+    @Put(':id/variables')
+    saveVariables(@Request() req: any, @Param('id') id: string, @Body() body: { variables?: unknown }) {
+        return this.deployments.saveVariables(req.user.userId, id, body?.variables);
+    }
+
+    @Delete(':id/variables/:name')
+    removeVariable(@Request() req: any, @Param('id') id: string, @Param('name') name: string) {
+        return this.deployments.removeVariable(req.user.userId, id, name);
     }
 
     @Post(':id/approve')
