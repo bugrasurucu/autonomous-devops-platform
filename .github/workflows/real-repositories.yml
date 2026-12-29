@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [node, static, next, python, go]
+        group: [node, bun, static, next, python, go, java]
     steps:
       - uses: actions/checkout@v7
         with:

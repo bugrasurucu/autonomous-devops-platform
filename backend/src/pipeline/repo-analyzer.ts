@@ -39,14 +39,18 @@ export interface RepoAnalysis {
     hasBuildScript: boolean;
     /** Node: package.json has scripts that run during an install (missing in analyses made before this was recorded) */
     installScripts?: boolean;
-    /** pnpm and Yarn: the version the project pins, or for pnpm the major version that reads its lockfile (missing in older analyses) */
+    /** pnpm, Yarn and Bun: the version the project pins, or for pnpm the major version that reads its lockfile (missing in older analyses) */
     packageManagerVersion?: string | null;
     /** Go: a dependency is written in C, so the build needs a C compiler */
     cgo?: boolean;
+    /** Gradle: the repository has the wrapper, which runs the Gradle release the project is written for */
+    gradleWrapper?: boolean;
     /** Vite: the folder the build writes to, relative to the project, when it is not dist */
     outputDir?: string | null;
     startCommand: string | null;
-    /** Python: the ASGI/WSGI target such as `main:app`; Go: the package to build such as `./cmd/api` */
+    /** Bun projects: what the start command runs on; "bun+node" is a Node.js tool called through Bun, such as `bun next start` */
+    startNeeds?: 'bun' | 'bun+node' | 'node';
+    /** Python: the ASGI/WSGI target such as `main:app`; Go: the package to build such as `./cmd/api`; Java: what the build leaves to run such as `target/*.jar` */
     entrypoint: string | null;
     databases: string[];
     /** declared top-level dependencies (Node and Python), at most 80 names */
@@ -267,33 +271,54 @@ export function listsPackages(workspace: string | null): boolean {
 const SCRIPT_FILE = /^[\w@][\w@./-]*$/;
 
 /**
- * The file `node` should run when package.json has no start script: server.js (npm's own default), then "main", then
- * the file the dev script runs. A file counts only when it is in the repository, or when a build may write it.
+ * The command that runs the program when package.json has no start script: server.js (npm's own default), then "main",
+ * then the file the dev script runs. A file counts only when it is in the repository, or when a build may write it.
  */
 async function nodeEntry(pkg: any, scripts: Record<string, string>, files: string[], read: (p: string) => Promise<string | null>): Promise<string | null> {
-    if (has(files, 'server.js')) return 'server.js';
+    if (has(files, 'server.js')) return 'node server.js';
     const exists = async (p: string) => (p.includes('/') ? (await read(p)) !== null : has(files, p));
     const main = typeof pkg.main === 'string' ? pkg.main.replace(/^\.\//, '') : '';
     if (SCRIPT_FILE.test(main) && !main.includes('..')) {
-        for (const p of /\.[cm]?js$/.test(main) ? [main] : [`${main}.js`, `${main.replace(/\/$/, '')}/index.js`]) if (await exists(p)) return p;
-        if (scripts.build && /\.[cm]?js$/.test(main)) return main;
+        for (const p of /\.[cm]?js$/.test(main) ? [main] : [`${main}.js`, `${main.replace(/\/$/, '')}/index.js`]) if (await exists(p)) return `node ${p}`;
+        if (scripts.build && /\.[cm]?js$/.test(main)) return `node ${main}`;
     }
-    const file = ranFile(scripts.dev);
-    return file && (await exists(file)) ? file : null;
+    const ran = ranFile(scripts.dev);
+    return ran?.program === 'node' && (await exists(ran.file)) ? `node ${ran.file}` : null;
 }
 
-/** The JavaScript file a `node` or `nodemon` command runs. */
-function ranFile(command: string | undefined): string | null {
+/** The same for a Bun project. Bun runs TypeScript as it is, and names the program's file in "module". */
+async function bunEntry(pkg: any, scripts: Record<string, string>, files: string[], read: (p: string) => Promise<string | null>): Promise<string | null> {
+    const named = [pkg.module, pkg.main].filter((p) => typeof p === 'string').map((p) => p.replace(/^\.\//, ''));
+    for (const p of [...named, ranFile(scripts.dev)?.file]) {
+        if (!p || !BUN_FILE.test(p) || !SCRIPT_FILE.test(p) || p.includes('..')) continue;
+        if (p.includes('/') ? (await read(p)) !== null : has(files, p)) return `bun ${p}`;
+    }
+    return null;
+}
+
+const BUN_FILE = /\.[cm]?[jt]sx?$/;
+
+/** The file a `node`, `nodemon` or `bun` command runs, and the program that runs it. */
+function ranFile(command: string | undefined): { program: 'node' | 'bun'; file: string } | null {
     const words = String(command ?? '').split(/\s+/);
-    if (words[0] !== 'node' && words[0] !== 'nodemon') return null;
+    if (!['node', 'nodemon', 'bun'].includes(words[0])) return null;
+    const program = words[0] === 'bun' ? 'bun' : 'node';
     const file = words
         .slice(1)
-        .find((w) => /\.[cm]?js$/.test(w))
+        .find((w) => (program === 'bun' ? BUN_FILE : /\.[cm]?js$/).test(w))
         ?.replace(/^\.\//, '');
-    return file && SCRIPT_FILE.test(file) && !file.includes('..') ? file : null;
+    return file && SCRIPT_FILE.test(file) && !file.includes('..') ? { program, file } : null;
 }
 
-const DEV_SERVER = /\b(?:next|nuxt|nuxi|remix|astro) dev\b|\bnodemon\b|\bts-node-dev\b|\btsx watch\b|\bnode --watch\b/;
+/** What the start command of a Bun project runs on: a file given to Bun needs nothing else, a tool or a chain of commands may. */
+function startNeeds(start: string | null, scripts: Record<string, string>): RepoAnalysis['startNeeds'] {
+    const script = /^bun (?:run )?([\w:.-]+)$/.exec(start ?? '')?.[1];
+    const command = (script && scripts[script]) || start || '';
+    if (!/\bbunx?\b/.test(command)) return 'node';
+    return /^(?:\w+=\S+ +)*bun (?:run )?(?:-\S+ +)*[\w@./-]+\.[cm]?[jt]sx?(?: [^&|;]*)?$/.test(command) ? 'bun' : 'bun+node';
+}
+
+const DEV_SERVER = /\b(?:next|nuxt|nuxi|remix|astro) dev\b|\bnodemon\b|\bts-node-dev\b|\btsx watch\b|\bnode --watch\b|\bbun (?:run )?--(?:watch|hot)\b/;
 
 /**
  * The script that starts the built program: start:prod where there is one (a new NestJS project starts with the Nest
@@ -306,21 +331,21 @@ function productionStart(scripts: Record<string, string>, packageManager: string
     if (DEV_SERVER.test(scripts.start)) {
         const next = Object.keys(scripts).find((name) => /^[\w:.-]+$/.test(name) && /\bnext start\b/.test(scripts[name]));
         if (next) return `${packageManager} run ${next}`;
-        const file = ranFile(scripts.start);
-        if (file) return `node ${file}`;
+        const ran = ranFile(scripts.start);
+        if (ran && (ran.program === 'node' || packageManager === 'bun')) return `${ran.program} ${ran.file}`;
     }
     return `${packageManager} start`;
 }
 
 /**
- * pnpm and Yarn: the version package.json pins. Without one, a current pnpm refuses projects written for an older
+ * pnpm, Yarn and Bun: the version package.json pins. Without one, a current pnpm refuses projects written for an older
  * version (it stops at install scripts nobody approved), so the major version that wrote the lockfile is used.
  */
 async function managerVersion(packageManager: string, pkg: any, files: string[], read: (p: string) => Promise<string | null>): Promise<string | null> {
-    if (packageManager !== 'pnpm' && packageManager !== 'yarn') return null;
-    const pinned = /^(pnpm|yarn)@(\d+\.\d+\.\d+(?:-[\w.]+)?)(?:\+|$)/.exec(String(pkg.packageManager ?? ''));
+    if (packageManager === 'npm') return null;
+    const pinned = /^(pnpm|yarn|bun)@(\d+\.\d+\.\d+(?:-[\w.]+)?)(?:\+|$)/.exec(String(pkg.packageManager ?? ''));
     if (pinned?.[1] === packageManager) return pinned[2];
-    if (packageManager === 'yarn') return null;
+    if (packageManager !== 'pnpm') return null;
     const lock = /^lockfileVersion:\s*['"]?(\d+)/m.exec((await read('pnpm-lock.yaml')) || '')?.[1];
     // 9 and 10 share a lockfile version; settings in pnpm-workspace.yaml are read from 10 on
     const wrote = lock === '5' ? 7 : lock === '6' ? 8 : lock === '9' && !has(files, 'pnpm-workspace.yaml') ? 9 : 10;
@@ -353,8 +378,10 @@ interface Detected {
     installScripts?: boolean;
     packageManagerVersion?: string | null;
     cgo?: boolean;
+    gradleWrapper?: boolean;
     outputDir?: string | null;
     startCommand: string | null;
+    startNeeds?: RepoAnalysis['startNeeds'];
     entrypoint: string | null;
     databases: string[];
     dependencies: string[];
@@ -406,11 +433,12 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
     const scripts: Record<string, string> = pkg.scripts || {};
     const nvmrc = has(files, '.nvmrc') ? await read('.nvmrc') : null;
     const runtimeVersion = major(nvmrc) || engineVersion(pkg.engines?.node);
+    const usesBun = /^bun@/.test(String(pkg.packageManager ?? '')) || Boolean(deps['@types/bun']) || /\bbun\b/.test(`${scripts.start} ${scripts.dev}`);
     const packageManager = has(files, 'pnpm-lock.yaml')
         ? 'pnpm'
         : has(files, 'yarn.lock')
           ? 'yarn'
-          : has(files, 'bun.lockb') || has(files, 'bun.lock')
+          : has(files, 'bun.lockb') || has(files, 'bun.lock') || (!has(files, 'package-lock.json') && usesBun)
             ? 'bun'
             : 'npm';
     const monorepo =
@@ -430,7 +458,7 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         (deps.vite || deps['react-scripts']) &&
         scripts.build &&
         !scripts.start &&
-        !['fastify', 'express', 'hono', 'koa'].some((name) => pkg.dependencies?.[name])
+        !['fastify', 'express', 'hono', 'koa', 'elysia'].some((name) => pkg.dependencies?.[name])
     ) {
         // a client-side app: built to static files and served by nginx
         runtime = 'static';
@@ -439,6 +467,7 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
     else if (deps.express) framework = 'Express';
     else if (deps.hono) framework = 'Hono';
     else if (deps.koa) framework = 'Koa';
+    else if (deps.elysia) framework = 'Elysia';
 
     const databases = new Set<string>();
     if (deps.pg || deps.postgres || deps['@neondatabase/serverless']) databases.add('postgresql');
@@ -451,8 +480,8 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         if (provider === 'postgresql' || provider === 'mysql' || provider === 'mongodb') databases.add(provider);
     }
 
-    const start = productionStart(scripts, packageManager);
-    const entry = runtime === 'node' && !start ? await nodeEntry(pkg, scripts, files, read) : null;
+    const bun = packageManager === 'bun';
+    const start = runtime === 'static' ? null : (productionStart(scripts, packageManager) ?? (await (bun ? bunEntry : nodeEntry)(pkg, scripts, files, read)));
     return {
         runtime,
         framework,
@@ -463,7 +492,8 @@ async function detectNode(files: string[], read: (p: string) => Promise<string |
         hasBuildScript: Boolean(scripts.build),
         outputDir: framework === 'Vite' ? await viteOutput(files, String(scripts.build), read) : null,
         installScripts: ['preinstall', 'install', 'postinstall', 'prepare'].some((name) => Boolean(scripts[name])),
-        startCommand: runtime === 'static' ? null : (start ?? (entry ? `node ${entry}` : null)),
+        startCommand: start,
+        ...(bun && runtime === 'node' ? { startNeeds: startNeeds(start, scripts) } : {}),
         entrypoint: null,
         databases: [...databases],
         dependencies: Object.keys(deps).slice(0, 80),
@@ -591,6 +621,106 @@ async function detectGo(files: string[], read: (p: string) => Promise<string | n
     };
 }
 
+/** The value of the first <name> element in a Maven file. */
+function element(xml: string, name: string): string | null {
+    const at = xml.indexOf(`<${name}>`);
+    const end = at < 0 ? -1 : xml.indexOf(`</${name}>`, at);
+    return end < 0 ? null : xml.slice(at + name.length + 2, end).trim();
+}
+
+/** What a Java project uses while it runs: the text to look for libraries and plugins in, without comments and test libraries. */
+function mavenUses(pom: string): string {
+    const [head, ...blocks] = pom.split('<dependency>');
+    return [
+        head,
+        ...blocks.map((block) => {
+            const [inside, after = ''] = block.split('</dependency>');
+            return element(inside, 'scope') === 'test' ? after : `${element(inside, 'groupId')}:${element(inside, 'artifactId')}\n${after}`;
+        }),
+    ].join('\n');
+}
+
+function gradleUses(build: string, catalog: string): string {
+    const lines = build.split('\n').filter((l) => !/^[ \t]*(?:\/\/|test|integrationTest|developmentOnly)/.test(l));
+    // libs.spring.boot in the build file is the entry spring-boot of the version catalog
+    const used = new Set(lines.flatMap((l) => [...l.matchAll(/\blibs\.(?:plugins\.)?([\w.]+)/g)].map((m) => m[1])));
+    const entries = catalog.split('\n').filter((l) => used.has((/^([\w-]+)[ \t]*=/.exec(l)?.[1] ?? '').replace(/[-_]/g, '.')));
+    return [...lines, ...entries].join('\n');
+}
+
+async function detectJava(files: string[], read: (p: string) => Promise<string | null>, list: (dir: string) => Promise<string[]>): Promise<Detected> {
+    const maven = has(files, 'pom.xml');
+    let uses: string;
+    let declared: string | null;
+    let monorepo: boolean;
+    let gradleWrapper: boolean | undefined;
+    if (maven) {
+        const pom = ((await read('pom.xml')) || '')
+            .split('<!--')
+            .map((part, i) => (i ? part.split('-->').slice(1).join('-->') : part))
+            .join('');
+        uses = mavenUses(pom);
+        declared =
+            ['java.version', 'maven.compiler.release', 'maven.compiler.target', 'maven.compiler.source', 'release', 'jvmTarget']
+                .map((name) => /^(?:1\.)?(\d+)\b/.exec(element(pom, name) ?? '')?.[1])
+                .find(Boolean) ?? null;
+        monorepo = Boolean(element(pom, 'modules')?.includes('<module>'));
+    } else {
+        const build = (await read(has(files, 'build.gradle') ? 'build.gradle' : 'build.gradle.kts')) || '';
+        const settings = ['settings.gradle', 'settings.gradle.kts'].find((name) => has(files, name));
+        uses = gradleUses(build, (hasDir(files, 'gradle') && (await read('gradle/libs.versions.toml'))) || '');
+        declared =
+            /(?:JavaLanguageVersion\.of|jvmToolchain)\(["']?(\d+)/.exec(uses)?.[1] ??
+            /sourceCompatibility[ \t]{0,9}=?[ \t]{0,9}(?:JavaVersion\.VERSION_|["'])?(?:1[._])?(\d+)/.exec(uses)?.[1] ??
+            null;
+        monorepo = /^[ \t]*include[ \t]*[("']/m.test((settings && (await read(settings))) || '');
+        gradleWrapper = has(files, 'gradlew') && hasDir(files, 'gradle') && (await list('gradle/wrapper')).includes('gradle-wrapper.jar');
+    }
+
+    let framework: string | null = null;
+    let entrypoint: string | null = null;
+    if (maven ? uses.includes('quarkus-maven-plugin') : /["']io\.quarkus["']/.test(uses)) {
+        framework = 'Quarkus';
+        entrypoint = maven ? 'target/quarkus-app' : 'build/quarkus-app';
+    } else if (uses.includes('org.springframework.boot')) {
+        framework = 'Spring Boot';
+        // its plugin puts the libraries into the jar; without it there is nothing to run
+        if (maven && uses.includes('spring-boot-maven-plugin')) entrypoint = element(uses, 'packaging') === 'war' ? 'target/*.war' : 'target/*.jar';
+        if (!maven && /["']org\.springframework\.boot["']/.test(uses)) entrypoint = 'build/libs/*.jar';
+    }
+    const boot =
+        framework === 'Spring Boot'
+            ? /<artifactId>spring-boot-(?:starter-parent|dependencies)<\/artifactId>\s{0,99}<version>(\d+)|["']org\.springframework\.boot["'][^\n]{0,40}\bversion\b[ \t=(]{0,9}["'](\d+)/.exec(
+                  uses,
+              )
+            : null;
+
+    const databases = new Set<string>();
+    // with an embedded database the program starts without a server; the drivers next to it are for other setups
+    if (!/com\.h2database|jdbc-h2|\bhsqldb\b|org\.apache\.derby|sqlite-jdbc/.test(uses)) {
+        if (/org\.postgresql|(?:jdbc|r2dbc)-postgresql|reactive-pg-client/.test(uses)) databases.add('postgresql');
+        if (/mysql-connector|mariadb|jdbc-mysql|reactive-mysql/.test(uses)) databases.add('mysql');
+    }
+    if (/data-mongodb|mongodb-driver|quarkus-mongodb/.test(uses)) databases.add('mongodb');
+    if (/data-redis|\bjedis\b|lettuce-core|quarkus-redis/.test(uses)) databases.add('redis');
+
+    return {
+        runtime: 'java',
+        framework,
+        // Spring Boot 1 and 2 compile for Java 8 unless told otherwise, later releases for 17
+        runtimeVersion: declared ?? (boot ? (Number(boot[1] ?? boot[2]) < 3 ? '8' : '17') : null),
+        packageManager: maven ? 'maven' : 'gradle',
+        gradleWrapper,
+        port: 8080,
+        hasBuildScript: true,
+        startCommand: null,
+        entrypoint,
+        databases: [...databases],
+        dependencies: [],
+        monorepo,
+    };
+}
+
 /** Pure detection from a root listing and a file reader; exported for tests. */
 export async function detectStack(
     files: string[],
@@ -621,20 +751,7 @@ export async function detectStack(
             dependencies: [],
             monorepo: false,
         };
-    else if (has(files, 'pom.xml') || has(files, 'build.gradle') || has(files, 'build.gradle.kts'))
-        d = {
-            runtime: 'java',
-            framework: null,
-            runtimeVersion: null,
-            packageManager: has(files, 'pom.xml') ? 'maven' : 'gradle',
-            port: 8080,
-            hasBuildScript: true,
-            startCommand: null,
-            entrypoint: null,
-            databases: [],
-            dependencies: [],
-            monorepo: false,
-        };
+    else if (has(files, 'pom.xml') || has(files, 'build.gradle') || has(files, 'build.gradle.kts')) d = await detectJava(files, read, list);
     else if (has(files, 'index.html'))
         d = {
             runtime: 'static',
