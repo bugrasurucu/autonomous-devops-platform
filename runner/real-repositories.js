@@ -56,7 +56,6 @@ const PROJECTS = [
     { group: 'go', repo: 'heroku/go-getting-started', commit: '3a914bfe0d79451d4f7506ef041d3fe0a94fd97c', expect: 'answers' },
     { group: 'go', repo: 'gothinkster/golang-gin-realworld-example-app', commit: 'de2be2ab883217c609a22b3872f200d9fad9cfb9', expect: 'answers' },
     { group: 'go', repo: 'traefik/whoami', commit: '1ce75d01b6978863647da42557a707a479da3a51', expect: 'answers' },
-    { group: 'go', repo: 'spring-projects/spring-petclinic', commit: '3be767b4d6ebde5e331302c546d31a3e6884737c', expect: 'no-dockerfile', log: /java/ },
     { group: 'go', repo: 'fastapi/full-stack-fastapi-template', commit: '7578e890e346fad139e34ce8900fd6b72ef7ccb1', expect: 'no-dockerfile', log: /monorepo/ },
     { group: 'java', repo: 'spring-projects/spring-petclinic', commit: '3be767b4d6ebde5e331302c546d31a3e6884737c', expect: 'answers' },
     { group: 'java', repo: 'heroku/java-getting-started', commit: '64f2be1e6035bc7bd39e3a128b4293ba18b49cb5', expect: 'answers' },
@@ -64,12 +63,14 @@ const PROJECTS = [
     { group: 'java', repo: 'quarkusio/quarkus-quickstarts', directory: 'getting-started', commit: '89a14d405a4b73bf25efaf31ed6f6fff0a56c408', expect: 'answers' },
     { group: 'java', repo: 'thombergs/buckpal', commit: 'dc819c66640be4f42100a622b9e97b1e82ad75a7', expect: 'answers' },
     { group: 'java', repo: 'sdeleuze/spring-kotlin-functional', commit: '026c2cf8c84f4dbb208d966ed7b66c8022946638', expect: 'answers' },
+    { group: 'java', repo: 'codecentric/spring-boot-admin', commit: '8d249ff6ea2178d551f42a1be6105f4085543753', expect: 'no-dockerfile', log: /several modules/ },
     // its package.json asks for another TypeScript than its lockfile has
     { group: 'bun', repo: 'WhizUs/bun-starter', commit: 'fc7524b604358342aca25054c5bb39d4abcb11bf', expect: 'build-fails', log: /lockfile had changes, but lockfile is frozen/ },
     { group: 'bun', repo: 'gian-gg/icon-marquee', commit: '8d28a0d1efdc4a9a632fe4f4272e622c5dc5b6bd', env: { APP_NAME: 'Marquee' }, expect: 'answers' },
     { group: 'bun', repo: 'open-rpc/website', commit: '559a49b7b42d00827dc0f842bca8d24455551249', expect: 'answers' },
     { group: 'bun', repo: 'pydantic/logfire-js', directory: 'examples/nextjs-bun', commit: '75039a8bab9287ff809c739834ce4f8aca9bf0fd', expect: 'answers' },
-    { group: 'bun', repo: 'yournextstore/yournextstore', commit: '830dbbdce31ff6807a5fe0d90d4b0e0e40938b04', expect: 'answers' },
+    // Next.js reads its shop's API key while it builds the pages
+    { group: 'bun', repo: 'yournextstore/yournextstore', commit: '830dbbdce31ff6807a5fe0d90d4b0e0e40938b04', expect: 'build-fails', log: /Missing YNS_API_KEY environment variable/ },
 ];
 
 const call = async (method, route, body) => {

@@ -370,6 +370,14 @@ describe('generateBundle', () => {
         expect(main).toContain('cpu_idle = false');
     });
 
+    it('gives a slow start, such as Java on a quarter of a processor, three minutes before a cloud gives up on it', () => {
+        expect(file(generateBundle(base, target), 'infra/service.tf')).toContain('health_check_grace_period_seconds = 180');
+        const run = file(generateBundle(base, { ...target, provider: 'gcp', region: 'europe-west1' }), 'infra/main.tf');
+        const probe = /startup_probe \{([\s\S]*?)tcp_socket/.exec(run)?.[1] ?? '';
+        const [period, failures] = ['period_seconds', 'failure_threshold'].map((name) => Number(new RegExp(`${name}\\s+= (\\d+)`).exec(probe)?.[1]));
+        expect(period * failures).toBe(180);
+    });
+
     it('writes restricted Kubernetes manifests for the Kubernetes target', () => {
         const b = generateBundle(base, { ...target, provider: 'kubernetes', region: 'default' });
         expect(b.infraDir).toBeNull();
