@@ -278,8 +278,8 @@ function java(a: RepoAnalysis, port: number): string {
         ...(quarkus
             ? [`RUN ${build.command}`]
             : [
-                  '# the largest file is the one with the libraries inside; sources and plain classes may lie next to it',
-                  `RUN ${build.command} \\\n && cp "$(ls -S ${a.entrypoint} | head -n 1)" /${file}`,
+                  '# the file with the Spring Boot loader is the one that runs; sources or plain classes may lie next to it',
+                  `RUN ${build.command} \\\n && cp "$(grep -l org/springframework/boot/loader ${a.entrypoint})" /${file}`,
               ]),
         '',
         `FROM eclipse-temurin:${v}-jre`,

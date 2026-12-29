@@ -230,7 +230,8 @@ describe('generateBundle', () => {
             const [build, final] = stages({});
             expect(build).toContain('FROM maven:3.9-eclipse-temurin-21 AS build');
             expect(build).toContain('mvn -B -ntp -DskipTests package');
-            expect(build).toContain('target/*.jar');
+            // sources, or the project's classes alone, may lie next to the jar that runs
+            expect(build).toContain('cp "$(grep -l org/springframework/boot/loader target/*.jar)" /app.jar');
             expect(final).toMatch(/^eclipse-temurin:21-jre\n/);
             expect(final).toContain('ENV PORT=8080 SERVER_PORT=8080');
             expect(final).toContain('USER 10001');
